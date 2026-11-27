@@ -90,6 +90,30 @@ export function saveCachedAnnouncementTranslation(text: string, lang: LanguageCo
   } catch {}
 }
 
+function toGtxLang(lang: LanguageCode): string {
+  if (lang === 'fil') return 'tl';
+  if (lang === 'he') return 'iw';
+  return lang;
+}
+
+async function translateSingleViaPublicFallback(text: string, lang: LanguageCode): Promise<string | null> {
+  try {
+    const tl = encodeURIComponent(toGtxLang(lang));
+    const q = encodeURIComponent(text);
+    const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=${q}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+    const translated = data[0]
+      .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+      .join('')
+      .trim();
+    return translated || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function requestAnnouncementTranslations(
   text: string,
   targetLangs: LanguageCode[]
@@ -121,19 +145,35 @@ export async function requestAnnouncementTranslations(
         targetLangs: missing,
       }),
     });
-    if (!res.ok) return out;
-    const data = await res.json();
-    const trMap = data?.translations || {};
-    for (const [k, v] of Object.entries(trMap)) {
-      if (typeof v === 'string' && v.trim()) {
-        const norm = normalizeLanguageCode(k);
-        out[norm] = v.trim();
-        saveCachedAnnouncementTranslation(clean, norm, v.trim());
+    if (res.ok) {
+      const data = await res.json();
+      const trMap = data?.translations || {};
+      for (const [k, v] of Object.entries(trMap)) {
+        if (typeof v === 'string' && v.trim()) {
+          const norm = normalizeLanguageCode(k);
+          out[norm] = v.trim();
+          saveCachedAnnouncementTranslation(clean, norm, v.trim());
+        }
       }
     }
   } catch {
-    // Graceful fallback if offline
+    // Graceful fallback below
   }
+
+  // Direct client fallback for on-demand viewing if backend route failed or returned partial results
+  const remaining = missing.filter((lang) => !out[lang]);
+  if (remaining.length > 0 && remaining.length <= 4) {
+    await Promise.all(
+      remaining.map(async (lang) => {
+        const tr = await translateSingleViaPublicFallback(clean, lang);
+        if (tr) {
+          out[lang] = tr;
+          saveCachedAnnouncementTranslation(clean, lang, tr);
+        }
+      })
+    );
+  }
+
   return out;
 }
 

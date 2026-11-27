@@ -67,10 +67,6 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
   useEffect(() => {
     if (!originalText) return;
     if (directFirestoreTranslation) return;
-    if (sourceLang && normalizeLanguageCode(sourceLang) === normalizedLang) {
-      setFetchedTranslation(originalText);
-      return;
-    }
 
     const cached = getCachedAnnouncementTranslation(originalText, normalizedLang);
     if (cached) {

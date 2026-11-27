@@ -630,6 +630,7 @@ const MobileChatMessageItem = React.memo<MobileChatMessageItemProps>(({
                   roomId={activeRoomId}
                   messageId={msg.id}
                   rawText={getCachedCleanMessageText(msg.text, false)}
+                  sourceLang={msg.sourceLang}
                   translations={msg.translations}
                   currentLang={currentLang}
                 />
@@ -1537,7 +1538,7 @@ export const MobileChatView: React.FC = () => {
         ? {
             updateLevel: announcementUpdateLevel,
             sourceLang: currentLang,
-            translations: sanitizedText.trim() ? { [currentLang]: sanitizedText.trim() } : {},
+            translations: {},
           }
         : {}),
     };
@@ -1559,14 +1560,10 @@ export const MobileChatView: React.FC = () => {
       // Auto-translate official announcement into all 33 languages in background (zero commands)
       if (isAnnouncementRoom && sanitizedText.trim()) {
         const sourceText = sanitizedText.trim();
-        const initialLang = currentLang;
         translateAnnouncementAllLanguages(sourceText)
           .then((allTranslations) => {
-            const mergedTranslations = {
-              ...allTranslations,
-              [initialLang]: allTranslations[initialLang] || sourceText,
-            };
-            updateDoc(docRef, { translations: mergedTranslations }).catch(() => {});
+            if (Object.keys(allTranslations).length === 0) return;
+            updateDoc(docRef, { translations: allTranslations }).catch(() => {});
           })
           .catch(() => {});
       }

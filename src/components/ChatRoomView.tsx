@@ -2488,7 +2488,7 @@ const ChatRoomViewComponent: React.FC = () => {
         ? {
             updateLevel: announcementUpdateLevel,
             sourceLang: currentLang,
-            translations: textToSend.trim() ? { [currentLang]: textToSend.trim() } : {},
+            translations: {},
           }
         : {}),
     };
@@ -2527,15 +2527,11 @@ const ChatRoomViewComponent: React.FC = () => {
       // Auto-translate official announcement into all 33 languages in the background (zero commands needed)
       if (isAnnouncementRoom && textToSend.trim()) {
         const sourceText = textToSend.trim();
-        const initialLang = currentLang;
         translateAnnouncementAllLanguages(sourceText)
           .then((allTranslations) => {
-            const mergedTranslations = {
-              ...allTranslations,
-              [initialLang]: allTranslations[initialLang] || sourceText,
-            };
+            if (Object.keys(allTranslations).length === 0) return;
             updateDoc(doc(db, 'rooms', activeRoomId, 'messages', docRef.id), {
-              translations: mergedTranslations,
+              translations: allTranslations,
             }).catch(() => {});
           })
           .catch(() => {});

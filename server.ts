@@ -4417,6 +4417,31 @@ Return strictly valid JSON:
     announcementTranslationCache.set(key, translatedText);
   }
 
+  function toGtxLangCode(lang: string): string {
+    if (lang === 'fil') return 'tl';
+    if (lang === 'he') return 'iw';
+    return lang;
+  }
+
+  async function translateAnnouncementViaGtx(text: string, targetLang: string): Promise<string | null> {
+    try {
+      const tl = encodeURIComponent(toGtxLangCode(targetLang));
+      const q = encodeURIComponent(text);
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=${q}`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+      const translated = data[0]
+        .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+        .join('')
+        .trim();
+      return translated || null;
+    } catch {
+      return null;
+    }
+  }
+
   app.post('/api/announcements/translate', async (req, res) => {
     try {
       const { text, targetLangs } = req.body || {};
@@ -4450,28 +4475,21 @@ Return strictly valid JSON:
       }
 
       const ai = getAiClient();
-      if (!ai) {
-        return res.json({
-          success: false,
-          translations: resultMap,
-          error: 'GEMINI_API_KEY chưa được cấu hình trên máy chủ.'
-        });
-      }
+      if (ai) {
+        // Split into manageable batches of up to 11 languages for reliable structured JSON output
+        const CHUNK_SIZE = 11;
+        const chunks: string[][] = [];
+        for (let i = 0; i < missingLangs.length; i += CHUNK_SIZE) {
+          chunks.push(missingLangs.slice(i, i + CHUNK_SIZE));
+        }
 
-      // Split into manageable batches of up to 11 languages for reliable structured JSON output
-      const CHUNK_SIZE = 11;
-      const chunks: string[][] = [];
-      for (let i = 0; i < missingLangs.length; i += CHUNK_SIZE) {
-        chunks.push(missingLangs.slice(i, i + CHUNK_SIZE));
-      }
+        await Promise.all(
+          chunks.map(async (chunkLangs) => {
+            const langSpec = chunkLangs
+              .map((code) => `- "${code}": ${ANNOUNCEMENT_LANG_NAMES[code]}`)
+              .join('\n');
 
-      await Promise.all(
-        chunks.map(async (chunkLangs) => {
-          const langSpec = chunkLangs
-            .map((code) => `- "${code}": ${ANNOUNCEMENT_LANG_NAMES[code]}`)
-            .join('\n');
-
-          const prompt = `You are the official multilingual localization engine for ClSend announcements.
+            const prompt = `You are the official multilingual localization engine for ClSend announcements.
 Translate the announcement text below accurately and naturally into each requested target language.
 
 Rules:
@@ -4488,50 +4506,69 @@ Announcement text:
 ${cleanText}
 """`;
 
-          try {
-            const response = await ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: prompt,
-              config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  properties: {
-                    translations: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          lang: { type: Type.STRING },
-                          text: { type: Type.STRING },
+            try {
+              const response = await ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: prompt,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                      translations: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            lang: { type: Type.STRING },
+                            text: { type: Type.STRING },
+                          },
+                          required: ['lang', 'text'],
                         },
-                        required: ['lang', 'text'],
                       },
                     },
+                    required: ['translations'],
                   },
-                  required: ['translations'],
                 },
-              },
-            });
+              });
 
-            const rawJson = response?.text;
-            if (!rawJson) return;
-            const parsed = JSON.parse(rawJson);
-            const items = Array.isArray(parsed?.translations) ? parsed.translations : [];
-            for (const item of items) {
-              const langCode = String(item?.lang || '').trim();
-              const translated = String(item?.text || '').trim();
-              if (langCode && translated && chunkLangs.includes(langCode)) {
-                resultMap[langCode] = translated;
-                setAnnouncementCacheEntry(langCode, cleanText, translated);
+              const rawJson = response?.text;
+              if (!rawJson) return;
+              const parsed = JSON.parse(rawJson);
+              const items = Array.isArray(parsed?.translations) ? parsed.translations : [];
+              for (const item of items) {
+                const langCode = String(item?.lang || '').trim();
+                const translated = String(item?.text || '').trim();
+                if (langCode && translated && chunkLangs.includes(langCode)) {
+                  resultMap[langCode] = translated;
+                  setAnnouncementCacheEntry(langCode, cleanText, translated);
+                }
               }
+            } catch (chunkErr) {
+              console.warn('Announcement translation chunk warning:', chunkErr);
             }
-          } catch (chunkErr) {
-            console.warn('Announcement translation chunk warning:', chunkErr);
-          }
-        })
-      );
+          })
+        );
+      }
+
+      // Fallback via Google Translate GTX for any missing languages (works even without GEMINI_API_KEY)
+      const stillMissing = missingLangs.filter((lang) => !resultMap[lang]);
+      if (stillMissing.length > 0) {
+        const CONCURRENCY = 6;
+        for (let i = 0; i < stillMissing.length; i += CONCURRENCY) {
+          const batch = stillMissing.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            batch.map(async (lang) => {
+              const tr = await translateAnnouncementViaGtx(cleanText, lang);
+              if (tr) {
+                resultMap[lang] = tr;
+                setAnnouncementCacheEntry(lang, cleanText, tr);
+              }
+            })
+          );
+        }
+      }
 
       return res.json({
         success: Object.keys(resultMap).length > 0,

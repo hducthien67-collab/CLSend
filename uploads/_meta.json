@@ -144,5 +144,26 @@
     "mimeType": "application/octet-stream",
     "createdAt": "2026-11-17T13:05:40.320Z",
     "isHeic": false
+  },
+  "1795158685911_rehn6gb.bin": {
+    "originalName": "smoke_test.bin",
+    "size": 12000,
+    "mimeType": "application/octet-stream",
+    "createdAt": "2026-11-20T07:11:25.914Z",
+    "isHeic": false
+  },
+  "1795327531457_nvqcf41.txt": {
+    "originalName": "verify_test.txt",
+    "size": 59,
+    "mimeType": "text/plain",
+    "createdAt": "2026-11-22T06:05:31.469Z",
+    "isHeic": false
+  },
+  "1795327556909_g5y18q3.txt": {
+    "originalName": "verify_test.txt",
+    "size": 59,
+    "mimeType": "text/plain",
+    "createdAt": "2026-11-22T06:05:56.911Z",
+    "isHeic": false
   }
 }

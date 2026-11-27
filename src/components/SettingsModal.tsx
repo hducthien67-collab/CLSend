@@ -33,18 +33,34 @@ import {
   Bell,
   Phone,
   Globe,
-  Code2
+  Code2,
+  Upload,
+  Image as ImageIcon,
+  Award,
+  ChevronRight,
+  Trophy,
+  ShieldAlert,
+  Ban,
+  Unlock
 } from 'lucide-react';
 import { LoginSession } from './types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../utils/device';
 import { playReceiveSound } from '../utils/sound';
 import { triggerIncomingChatMessageNotification } from '../utils/tabNotification';
 import { getPwaStorageEstimate, cleanAllPwaCachesAndBloat, StorageEstimateInfo } from '../utils/pwaStorageCleaner';
+import { processProfileImageFile, ProfileMediaTarget } from '../utils/profileMedia';
 
 import { isDevUser } from '../utils/devModeration';
 import { useLocalDevMode } from '../utils/localDevMode';
 import { DeveloperModePanel } from './DeveloperModePanel';
 import { MobileSettingsView } from './mobile/MobileSettingsView';
+import { BadgePickerModal } from './BadgePickerModal';
+import { AchievementsShowcase } from './AchievementsShowcase';
+import { UserBadgeTag, getBadgeLabel, resolveEffectiveBadge, ProfileBadgeDef, PROFILE_BADGES } from '../utils/badges';
+import { useAchievements } from '../context/AchievementContext';
+import { usePeerSafety } from '../utils/peerSafety';
+
+import { pushPageRoute } from '../utils/urlRoute';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -52,11 +68,22 @@ interface SettingsModalProps {
   onOpenRules?: () => void;
   onOpenDevConsole?: () => void;
   onOpenDevPage?: () => void;
+  onOpenAchievementsPage?: () => void;
+  basePage?: string;
+  initialTab?: string;
+  initialBadgePickerOpen?: boolean;
   showDataChannelAvatars?: boolean;
   forceMobileLayout?: boolean;
 }
 
-type SettingsTab = 'account' | 'appearance' | 'notifications' | 'developer';
+type SettingsTab = 'account' | 'appearance' | 'notifications' | 'achievements' | 'developer';
+
+function normalizeDesktopSettingsTab(raw?: string): SettingsTab {
+  if (raw === 'appearance' || raw === 'profile') return 'appearance';
+  if (raw === 'notifications' || raw === 'security' || raw === 'sessions') return 'notifications';
+  if (raw === 'developer') return 'developer';
+  return 'account';
+}
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ 
   isOpen, 
@@ -64,6 +91,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenRules, 
   onOpenDevConsole,
   onOpenDevPage,
+  onOpenAchievementsPage,
+  basePage = 'send',
+  initialTab,
+  initialBadgePickerOpen = false,
   forceMobileLayout = false,
 }) => {
   const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() => {
@@ -100,9 +131,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const pick = (vi: string, en: string, zh: string) => pickLang(currentLang, vi, en, zh);
   
   // Tab Management
-  const [activeTab, setActiveTab] = useState<SettingsTab>('account');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => normalizeDesktopSettingsTab(initialTab));
   const isDev = isDevUser(currentUser?.email);
+  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
+  const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
+
+  const syncSettingsRoute = (tab: SettingsTab, badgeOpen = false) => {
+    const tabSeg = tab === 'notifications' ? 'security' : tab;
+    const segs = [basePage || 'send', 'settings', tabSeg];
+    if (badgeOpen) segs.push('badges');
+    pushPageRoute(segs);
+  };
+
+  const handleSelectSettingsTab = (tab: SettingsTab) => {
+    setActiveTab(tab);
+    syncSettingsRoute(tab, false);
+  };
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(normalizeDesktopSettingsTab(initialTab));
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (isOpen && initialBadgePickerOpen) {
+      setIsBadgeModalOpen(true);
+    }
+  }, [isOpen, initialBadgePickerOpen]);
 
   useEffect(() => {
     if (activeTab === 'developer' && !canAccessDevTab) {
@@ -121,8 +178,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [customBio, setCustomBio] = useState<string>(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed file transfer.', '随时准备高速收发文件。'));
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | undefined>(settings.customAvatarUrl);
   const [customBannerUrl, setCustomBannerUrl] = useState<string | undefined>(settings.bannerUrl);
-  const [isDraggingAvatarFile, setIsDraggingAvatarFile] = useState(false);
-  const [isDraggingBannerFile, setIsDraggingBannerFile] = useState(false);
+  const [equippedBadgeId, setEquippedBadgeId] = useState<string | null>(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
+  const [isBadgeModalOpen, setIsBadgeModalOpen] = useState(Boolean(initialBadgePickerOpen));
+  const [activeDropZone, setActiveDropZone] = useState<'avatar' | 'banner' | 'avatar-card' | 'banner-card' | null>(null);
+  const [isDraggingOverSettings, setIsDraggingOverSettings] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState<ProfileMediaTarget | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -212,6 +273,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomBio(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed file transfer.', '随时准备高速收发文件。'));
       setCustomAvatarUrl(settings.customAvatarUrl);
       setCustomBannerUrl(settings.bannerUrl);
+      setEquippedBadgeId(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
       setEditDisplayName(currentUser?.displayName || userProfile?.displayName || '');
       setLinkEmailInput(isLinkedEmail ? (currentUser?.email || userProfile?.linkedEmail || '') : '');
       setPhoneInput(currentLinkedPhone);
@@ -219,9 +281,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setLinkEmailSuccess(null);
       setPhoneLinkError(null);
       setPhoneLinkSuccess(null);
+      setMediaError(null);
+      setActiveDropZone(null);
+      setIsDraggingOverSettings(false);
       getPwaStorageEstimate().then(setStorageInfo).catch(() => {});
     }
   }, [isOpen, settings, currentUser, userProfile, isLinkedEmail, currentLinkedPhone]);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const clearDragState = () => {
+      setIsDraggingOverSettings(false);
+      setActiveDropZone(null);
+    };
+    window.addEventListener('dragend', clearDragState);
+    window.addEventListener('drop', clearDragState);
+    return () => {
+      window.removeEventListener('dragend', clearDragState);
+      window.removeEventListener('drop', clearDragState);
+    };
+  }, [isOpen]);
 
   const fetchSessions = async () => {
     setIsLoadingSessions(true);
@@ -271,75 +350,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const compressProfileImage = (file: File, maxDim: number, quality: number): Promise<string> => {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const rawData = e.target?.result as string;
-        if (!rawData) {
-          resolve('');
-          return;
-        }
-        const img = new Image();
-        img.onload = () => {
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, width);
-          canvas.height = Math.max(1, height);
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const compressed = canvas.toDataURL('image/jpeg', quality);
-            resolve(compressed);
-          } else {
-            resolve(rawData);
-          }
-        };
-        img.onerror = () => resolve(rawData);
-        img.src = rawData;
-      };
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
-    });
+  const handleProfileMediaFile = async (file: File, target: ProfileMediaTarget) => {
+    setMediaError(null);
+    setIsUploadingMedia(target);
+    try {
+      const result = await processProfileImageFile(file, target);
+      if (!result) return;
+      if (target === 'avatar') {
+        setCustomAvatarUrl(result);
+        await updateSettings({ customAvatarUrl: result });
+      } else {
+        setCustomBannerUrl(result);
+        await updateSettings({ bannerUrl: result });
+      }
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2000);
+    } catch (err: any) {
+      setMediaError(
+        err?.message ||
+          pick(
+            'Không thể xử lý tệp ảnh này. Vui lòng thử ảnh PNG, JPG, WebP hoặc GIF khác.',
+            'Could not process this image file. Please try another PNG, JPG, WebP or GIF.',
+            '无法处理该图片文件，请尝试其他 PNG、JPG、WebP 或 GIF。'
+          )
+      );
+    } finally {
+      setIsUploadingMedia(null);
+    }
   };
 
   const handleAvatarFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setDisplayNameError(pick('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP...)', 'Please select a valid image file (PNG, JPG, WebP...)', '请选择有效的图片文件（PNG、JPG、WebP 等）'));
-      return;
-    }
-    const result = await compressProfileImage(file, 256, 0.85);
-    if (result) {
-      setCustomAvatarUrl(result);
-      updateSettings({ customAvatarUrl: result });
-    }
     e.target.value = '';
+    if (!file) return;
+    await handleProfileMediaFile(file, 'avatar');
   };
 
   const handleBannerFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setDisplayNameError(pick('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP...)', 'Please select a valid image file (PNG, JPG, WebP...)', '请选择有效的图片文件（PNG、JPG、WebP 等）'));
-      return;
-    }
-    const result = await compressProfileImage(file, 800, 0.82);
-    if (result) {
-      setCustomBannerUrl(result);
-      updateSettings({ bannerUrl: result });
-    }
     e.target.value = '';
+    if (!file) return;
+    await handleProfileMediaFile(file, 'banner');
   };
 
   const handleCleanStorage = async () => {
@@ -375,6 +426,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       customBio: customBio.trim(),
       customAvatarUrl,
       bannerUrl: customBannerUrl,
+      equippedBadgeId: equippedBadgeId || null,
     });
     if (syncedName && (!currentUser?.displayName || currentUser.displayName !== syncedName)) {
       try {
@@ -567,6 +619,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onOpenRules={onOpenRules}
         onOpenDevConsole={onOpenDevConsole}
         onOpenDevPage={onOpenDevPage}
+        onOpenAchievementsPage={onOpenAchievementsPage}
+        basePage={basePage}
+        initialScreen={initialTab}
+        initialBadgePickerOpen={initialBadgePickerOpen}
       />
     );
   }
@@ -576,12 +632,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const displayAvatar = customAvatarUrl || currentUser?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(displayName)}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+      onDragEnter={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeTab === 'appearance') {
+          setIsDraggingOverSettings(true);
+        }
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDragLeave={(e) => {
+        e.stopPropagation();
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsDraggingOverSettings(false);
+          setActiveDropZone(null);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDraggingOverSettings(false);
+        setActiveDropZone(null);
+      }}
+    >
       
       {/* Main Settings Frame Modal */}
       <div 
         id="settings-modal-card"
-        className="relative w-full max-w-5xl h-[86vh] min-h-[480px] md:min-h-[620px] max-h-[90vh] bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 flex flex-col md:flex-row overflow-hidden z-10"
+        data-modal-drop-boundary="true"
+        className={`relative w-full ${activeTab === 'achievements' ? 'max-w-6xl' : 'max-w-5xl'} h-[86vh] min-h-[480px] md:min-h-[620px] max-h-[90vh] bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 flex flex-col md:flex-row overflow-hidden z-10`}
       >
         
         {/* NÚT THOÁT Ở TRÊN GÓC PHẢI */}
@@ -618,7 +701,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <nav className="mt-4 space-y-1.5">
               <button
                 type="button"
-                onClick={() => setActiveTab('account')}
+                onClick={() => handleSelectSettingsTab('account')}
                 className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'account'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
@@ -631,7 +714,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('appearance')}
+                onClick={() => handleSelectSettingsTab('appearance')}
                 className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'appearance'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
@@ -644,7 +727,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('notifications')}
+                onClick={() => handleSelectSettingsTab('notifications')}
                 className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'notifications'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
@@ -655,11 +738,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>{t('settings.tab_security')}</span>
               </button>
 
+              <button
+                id="settings-tab-achievements"
+                type="button"
+                onClick={() => {
+                  if (onOpenAchievementsPage) {
+                    onClose();
+                    onOpenAchievementsPage();
+                  } else {
+                    handleSelectSettingsTab('achievements');
+                  }
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
+                  activeTab === 'achievements'
+                    ? 'bg-emerald-600 text-white shadow-sm font-bold'
+                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Trophy className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{pick('Thành tựu', 'Achievements', '成就')}</span>
+                </div>
+                <span className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                  activeTab === 'achievements' ? 'text-emerald-100' : 'text-slate-500'
+                }`}>
+                  {unlocked100Count}/100
+                </span>
+              </button>
+
               {canAccessDevTab && (
                 <button
                   id="settings-tab-developer"
                   type="button"
-                  onClick={() => setActiveTab('developer')}
+                  onClick={() => handleSelectSettingsTab('developer')}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                     activeTab === 'developer'
                       ? 'bg-emerald-600 text-white shadow-sm font-bold'
@@ -700,8 +811,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </aside>
 
-        {/* NỘI DUNG TƯƠNG ỨNG CỦA 3 TAB PHÍA BÊN PHẢI */}
-        <main className="flex-1 min-h-0 p-6 md:p-8 overflow-y-auto no-scrollbar space-y-5">
+        {/* NỘI DUNG TƯƠNG ỨNG CỦA CÁC TAB PHÍA BÊN PHẢI */}
+        <main className={activeTab === 'achievements' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'flex-1 min-h-0 p-6 md:p-8 overflow-y-auto no-scrollbar space-y-5'}>
           
           {/* TAB 1: TÀI KHOẢN & THIẾT BỊ */}
           {activeTab === 'account' && (
@@ -806,6 +917,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* Khiên: Chỉ nhận từ nick xác minh */}
+                <div className="pt-3 border-t border-slate-800 space-y-3">
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
+                        guardMode === 'verified_only'
+                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}>
+                        {guardMode === 'verified_only' ? (
+                          <ShieldCheck className="w-4 h-4" />
+                        ) : (
+                          <ShieldAlert className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white">
+                          {pick('Khiên: Chỉ nick xác minh', 'Shield: Verified accounts only', '防护：仅接收已验证账号')}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {pick(
+                            'Chặn tệp và yêu cầu gửi từ tài khoản Khách ẩn danh (luôn tự động lọc .exe/.apk nguy hiểm)',
+                            'Block transfers from anonymous Guest accounts (dangerous .exe/.apk files are always blocked)',
+                            '屏蔽匿名访客账号的传输请求（始终自动拦截危险 .exe/.apk 文件）'
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <input
+                      id="settings-verified-shield-toggle"
+                      type="checkbox"
+                      checked={guardMode === 'verified_only'}
+                      onChange={(e) => setGuardMode(e.target.checked ? 'verified_only' : 'standard')}
+                      className="w-4 h-4 rounded text-emerald-500 bg-slate-950 border-slate-700 cursor-pointer shrink-0"
+                    />
+                  </label>
+
+                  {blockedPeers.length > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-rose-300 flex items-center gap-1.5">
+                          <Ban className="w-3.5 h-3.5" />
+                          {pick('Đã chặn ({count} thiết bị)', 'Blocked ({count} devices)', '已屏蔽 ({count} 台设备)').replace('{count}', String(blockedPeers.length))}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                        {blockedPeers.map((bp) => (
+                          <div
+                            key={bp.uid}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800"
+                          >
+                            <span className="text-[11px] text-slate-200 truncate">
+                              {bp.deviceName || bp.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => unblockPeer(bp.uid)}
+                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Unlock className="w-3 h-3" />
+                              <span>{pick('Bỏ chặn', 'Unblock', '解除屏蔽')}</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Bộ nhớ đệm PWA */}
@@ -864,13 +1044,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 2: HỒ SƠ & GIAO DIỆN */}
           {activeTab === 'appearance' && (
             <div className="space-y-4 animate-in fade-in duration-150">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Palette className="w-4 h-4 text-emerald-400" />
-                  <span>{pick('Cài đặt Hồ sơ & Giao diện', 'Profile & Appearance Settings', '个人资料与外观设置')}</span>
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">{pick('Tùy chỉnh ảnh đại diện, ảnh bìa và thẻ thông tin cá nhân.', 'Customize avatar, banner image, and personal profile card.', '自定义头像、横幅图片和个人资料卡。')}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <Palette className="w-4 h-4 text-emerald-400" />
+                    <span>{pick('Cài đặt Hồ sơ & Giao diện', 'Profile & Appearance Settings', '个人资料与外观设置')}</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {pick(
+                      'Hỗ trợ ảnh tĩnh (PNG, JPG, WebP, SVG) và ảnh GIF động. Kéo thả ảnh trực tiếp vào khung Ảnh Đại Diện hoặc Ảnh Bìa.',
+                      'Supports static images (PNG, JPG, WebP, SVG) and animated GIFs. Drag & drop directly onto the Avatar or Banner frame.',
+                      '支持静态图片（PNG、JPG、WebP、SVG）和动态 GIF。可直接将图片拖放到头像框或横幅框中。'
+                    )}
+                  </p>
+                </div>
               </div>
+
+              {mediaError && (
+                <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{mediaError}</span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                 {/* Cột trái: Form chỉnh sửa */}
@@ -890,24 +1085,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
 
-                  <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-white">{pick('Ảnh Đại Diện (Avatar)', 'Avatar Image', '头像图片')}</span>
-                      <div className="flex items-center gap-1.5">
-                        <input type="file" ref={avatarFileInputRef} onChange={handleAvatarFileUpload} accept="image/*" className="hidden" />
+                  {/* Khung Ảnh Đại Diện (hỗ trợ kéo thả + GIF) */}
+                  <div
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingOverSettings(true);
+                      setActiveDropZone('avatar-card');
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (activeDropZone !== 'avatar-card') setActiveDropZone('avatar-card');
+                    }}
+                    onDragLeave={(e) => {
+                      e.stopPropagation();
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setActiveDropZone((prev) => (prev === 'avatar-card' ? null : prev));
+                      }
+                    }}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingOverSettings(false);
+                      setActiveDropZone(null);
+                      const droppedFile = e.dataTransfer?.files?.[0];
+                      if (droppedFile) {
+                        await handleProfileMediaFile(droppedFile, 'avatar');
+                      }
+                    }}
+                    className={`rounded-xl p-4 space-y-2.5 border transition-all ${
+                      activeDropZone === 'avatar-card'
+                        ? 'bg-emerald-500/15 border-emerald-400 ring-2 ring-emerald-400/40'
+                        : isDraggingOverSettings
+                        ? 'bg-slate-950/80 border-dashed border-emerald-500/50'
+                        : 'bg-slate-950/60 border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-white">{pick('Ảnh Đại Diện (Avatar)', 'Avatar Image', '头像图片')}</span>
+                        <p className="text-[10px] text-slate-400">
+                          {activeDropZone === 'avatar-card'
+                            ? pick('Thả ảnh / GIF vào đây để đổi Avatar', 'Drop image / GIF here for Avatar', '松开以更换头像')
+                            : pick('Kéo thả ảnh hoặc GIF vào đây · PNG, JPG, WebP, GIF', 'Drag & drop image or GIF here · PNG, JPG, WebP, GIF', '拖放图片或 GIF 到此 · PNG, JPG, WebP, GIF')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="file"
+                          ref={avatarFileInputRef}
+                          onChange={handleAvatarFileUpload}
+                          accept="image/*,.gif,.png,.jpg,.jpeg,.webp,.avif,.bmp,.svg"
+                          className="hidden"
+                        />
                         <button
                           type="button"
                           onClick={() => avatarFileInputRef.current?.click()}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-semibold flex items-center gap-1"
+                          disabled={isUploadingMedia === 'avatar'}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-300 text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                         >
-                          <Camera className="w-3 h-3" />
-                          <span>{pick('Tải ảnh', 'Upload image', '上传头像')}</span>
+                          {isUploadingMedia === 'avatar' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />}
+                          <span>{isUploadingMedia === 'avatar' ? pick('Đang tải...', 'Uploading...', '上传中...') : pick('Tải ảnh', 'Upload image', '上传头像')}</span>
                         </button>
                         {customAvatarUrl && (
                           <button
                             type="button"
                             onClick={() => { setCustomAvatarUrl(undefined); updateSettings({ customAvatarUrl: undefined }); }}
-                            className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-300 text-xs font-semibold"
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold cursor-pointer"
                           >
                             {pick('Xóa', 'Remove', '移除')}
                           </button>
@@ -922,31 +1167,144 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           key={col}
                           type="button"
                           onClick={() => setAvatarColor(col)}
-                          className={`w-6 h-6 rounded-md transition-all ${avatarColor === col ? 'ring-2 ring-white scale-110' : 'opacity-70'}`}
+                          className={`w-6 h-6 rounded-md transition-all cursor-pointer ${avatarColor === col ? 'ring-2 ring-white scale-110' : 'opacity-70'}`}
                           style={{ backgroundColor: col }}
                         />
                       ))}
                     </div>
                   </div>
 
-                  <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-white">{pick('Ảnh Bìa Thẻ (Banner)', 'Profile Banner Image', '个人资料横幅')}</span>
-                      <input type="file" ref={bannerFileInputRef} onChange={handleBannerFileUpload} accept="image/*" className="hidden" />
-                      <button
-                        type="button"
-                        onClick={() => bannerFileInputRef.current?.click()}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-semibold flex items-center gap-1"
-                      >
-                        <Camera className="w-3 h-3" />
-                        <span>{pick('Tải ảnh bìa', 'Upload banner', '上传横幅')}</span>
-                      </button>
+                  {/* Khung Ảnh Bìa Thẻ (hỗ trợ kéo thả + GIF) */}
+                  <div
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingOverSettings(true);
+                      setActiveDropZone('banner-card');
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (activeDropZone !== 'banner-card') setActiveDropZone('banner-card');
+                    }}
+                    onDragLeave={(e) => {
+                      e.stopPropagation();
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setActiveDropZone((prev) => (prev === 'banner-card' ? null : prev));
+                      }
+                    }}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingOverSettings(false);
+                      setActiveDropZone(null);
+                      const droppedFile = e.dataTransfer?.files?.[0];
+                      if (droppedFile) {
+                        await handleProfileMediaFile(droppedFile, 'banner');
+                      }
+                    }}
+                    className={`rounded-xl p-4 space-y-2 border transition-all ${
+                      activeDropZone === 'banner-card'
+                        ? 'bg-sky-500/15 border-sky-400 ring-2 ring-sky-400/40'
+                        : isDraggingOverSettings
+                        ? 'bg-slate-950/80 border-dashed border-sky-500/50'
+                        : 'bg-slate-950/60 border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-white">{pick('Ảnh Bìa Thẻ (Banner)', 'Profile Banner Image', '个人资料横幅')}</span>
+                        <p className="text-[10px] text-slate-400">
+                          {activeDropZone === 'banner-card'
+                            ? pick('Thả ảnh / GIF vào đây để đổi Ảnh Bìa', 'Drop image / GIF here for Banner', '松开以更换横幅')
+                            : pick('Kéo thả ảnh hoặc GIF vào đây · Hỗ trợ ảnh bìa GIF động', 'Drag & drop image or GIF here · Supports animated GIF banners', '拖放图片或 GIF 到此 · 支持动态 GIF 横幅')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="file"
+                          ref={bannerFileInputRef}
+                          onChange={handleBannerFileUpload}
+                          accept="image/*,.gif,.png,.jpg,.jpeg,.webp,.avif,.bmp,.svg"
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => bannerFileInputRef.current?.click()}
+                          disabled={isUploadingMedia === 'banner'}
+                          className="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 text-sky-300 text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          {isUploadingMedia === 'banner' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <ImageIcon className="w-3 h-3" />}
+                          <span>{isUploadingMedia === 'banner' ? pick('Đang tải...', 'Uploading...', '上传中...') : pick('Tải ảnh bìa', 'Upload banner', '上传横幅')}</span>
+                        </button>
+                        {customBannerUrl && (
+                          <button
+                            type="button"
+                            onClick={() => { setCustomBannerUrl(undefined); updateSettings({ bannerUrl: undefined }); }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold cursor-pointer"
+                          >
+                            {pick('Xóa', 'Remove', '移除')}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
+                    {/* Nút mở kho 10 Huy hiệu trang bị */}
+                    <div className="flex items-center justify-between gap-2.5 flex-wrap">
+                      <div className="min-w-0">
+                        <span className="block text-xs font-bold text-white">
+                          {pick(
+                            `Huy hiệu thành tựu (${unlockedBadgeIds.length}/${PROFILE_BADGES.length} đã mở)`,
+                            `Achievement Badges (${unlockedBadgeIds.length}/${PROFILE_BADGES.length} unlocked)`,
+                            `成就徽章（已解锁 ${unlockedBadgeIds.length}/${PROFILE_BADGES.length}）`
+                          )}
+                        </span>
+                        <span className="block text-[10px] text-slate-400">
+                          {pick(
+                            'Mở khóa theo nhiệm vụ & cấp độ khó · Hiển thị cạnh tên bạn',
+                            'Unlock by missions & difficulty tiers · Shown beside your name',
+                            '按任务与难度解锁 · 展示在您的名字旁'
+                          )}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        id="open-badge-picker-btn"
+                        onClick={() => {
+                          setIsBadgeModalOpen(true);
+                          syncSettingsRoute(activeTab, true);
+                        }}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>{pick('Huy hiệu', 'Badges', '徽章')}</span>
+                        <span className="text-[10px] font-mono text-amber-300/90 tabular-nums">
+                          {unlockedBadgeIds.length}/{PROFILE_BADGES.length}
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 opacity-75" />
+                      </button>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-400 shrink-0">
+                        {pick('Đang trang bị:', 'Equipped:', '当前装备：')}
+                      </span>
+                      {resolveEffectiveBadge({ equippedBadgeId, isDev, isWebAdmin }) ? (
+                        <UserBadgeTag badgeId={equippedBadgeId} isDev={isDev} isWebAdmin={isWebAdmin} lang={currentLang} />
+                      ) : (
+                        <span className="text-[11px] text-slate-500 italic">
+                          {pick('Chưa chọn huy hiệu', 'None selected', '暂未选择徽章')}
+                        </span>
+                      )}
+                    </div>
+
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">{pick('Huy hiệu', 'Badge', '徽章')}</label>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                        {pick('Danh hiệu phụ trên ảnh bìa', 'Banner Tagline', '横幅标签文本')}
+                      </label>
                       <input
                         type="text"
                         value={customBadgeText}
@@ -966,38 +1324,225 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Cột phải: Xem trước thẻ Profile Discord style */}
+                {/* Cột phải: Xem trước thẻ Profile Discord style (Frame kéo thả trực tiếp tách biệt Ảnh Bìa & Avatar) */}
                 <div className="md:col-span-5 flex flex-col">
                   <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3 h-full">
-                    <div className="text-xs font-bold text-slate-300 border-b border-slate-800 pb-2">
-                      {pick('Xem Trước Thẻ Hồ Sơ', 'Profile Card Preview', '个人资料卡预览')}
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                      <span className="text-xs font-bold text-slate-300">
+                        {pick('Xem Trước & Kéo Thả Trực Tiếp', 'Live Preview & Direct Drop', '实时预览与直接拖放')}
+                      </span>
+                      <span className="text-[10px] text-emerald-400/90 font-semibold">
+                        JPG · PNG · WebP · GIF
+                      </span>
                     </div>
 
-                    <div className="my-auto py-2">
+                    <div className="my-auto py-1 space-y-2.5">
                       <div className="w-full bg-[#1e1f22] text-slate-100 rounded-2xl shadow-xl border border-slate-800 overflow-hidden relative">
-                        <div 
-                          className="h-24 w-full bg-cover bg-center relative"
-                          style={{ background: customBannerUrl ? `url(${customBannerUrl}) center/cover no-repeat` : 'linear-gradient(to right, #059669, #0d9488)' }}
+                        {/* FRAME ẢNH BÌA (z-10, độc lập hoàn toàn với frame Avatar z-30) */}
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => bannerFileInputRef.current?.click()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              bannerFileInputRef.current?.click();
+                            }
+                          }}
+                          onDragEnter={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsDraggingOverSettings(true);
+                            setActiveDropZone('banner');
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (activeDropZone !== 'banner') setActiveDropZone('banner');
+                          }}
+                          onDragLeave={(e) => {
+                            e.stopPropagation();
+                            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                              setActiveDropZone((prev) => (prev === 'banner' ? null : prev));
+                            }
+                          }}
+                          onDrop={async (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsDraggingOverSettings(false);
+                            setActiveDropZone(null);
+                            const droppedFile = e.dataTransfer?.files?.[0];
+                            if (droppedFile) {
+                              await handleProfileMediaFile(droppedFile, 'banner');
+                            }
+                          }}
+                          title={pick('Bấm hoặc kéo thả ảnh / GIF vào khung này để đổi Ảnh Bìa', 'Click or drop an image / GIF here to change Banner', '点击或拖放图片 / GIF 到此框更换横幅')}
+                          className={`h-28 w-full relative overflow-hidden cursor-pointer group z-10 transition-all ${
+                            activeDropZone === 'banner'
+                              ? 'ring-2 ring-inset ring-sky-400'
+                              : isDraggingOverSettings && activeDropZone !== 'avatar'
+                              ? 'ring-2 ring-inset ring-dashed ring-sky-400/60'
+                              : ''
+                          }`}
+                          style={{ background: 'linear-gradient(to right, #059669, #0d9488)' }}
                         >
-                          <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/50 backdrop-blur-xs rounded-full text-[9.5px] text-amber-300 font-bold">
+                          {customBannerUrl && (
+                            <img
+                              src={customBannerUrl}
+                              alt={pick('Ảnh bìa hồ sơ', 'Profile banner', '个人横幅')}
+                              className="absolute inset-0 w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          )}
+
+                          <span className="absolute top-2 left-2 z-10 px-2 py-0.5 bg-black/55 backdrop-blur-xs rounded-full text-[9.5px] text-amber-300 font-bold pointer-events-none">
                             {customBadgeText || 'ClSend'}
                           </span>
-                        </div>
-                        <div className="px-3.5 pb-3.5 pt-8 relative bg-[#1e1f22]">
-                          <div className="absolute -top-7 left-3.5">
-                            {customAvatarUrl ? (
-                              <img src={customAvatarUrl} alt="Avatar" className="w-14 h-14 rounded-full object-cover ring-3 ring-[#1e1f22] shadow-lg" />
+
+                          {/* Nhãn hướng dẫn khung Ảnh Bìa khi rê chuột hoặc kéo thả */}
+                          <div
+                            className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 transition-opacity pointer-events-none ${
+                              activeDropZone === 'banner'
+                                ? 'opacity-100 bg-sky-950/75 backdrop-blur-[2px]'
+                                : isDraggingOverSettings && activeDropZone !== 'avatar'
+                                ? 'opacity-90 bg-slate-950/55'
+                                : isUploadingMedia === 'banner'
+                                ? 'opacity-100 bg-slate-950/70'
+                                : 'opacity-0 group-hover:opacity-100 bg-black/45'
+                            }`}
+                          >
+                            {isUploadingMedia === 'banner' ? (
+                              <RefreshCw className="w-5 h-5 text-sky-300 animate-spin" />
                             ) : (
-                              <div className="w-14 h-14 rounded-full flex items-center justify-center font-bold text-white text-lg ring-3 ring-[#1e1f22] shadow-lg" style={{ backgroundColor: avatarColor }}>
-                                {(editDisplayName || 'U')[0].toUpperCase()}
-                              </div>
+                              <Upload className="w-4 h-4 text-sky-300" />
                             )}
+                            <span className="text-[11px] font-bold text-white px-2 text-center">
+                              {isUploadingMedia === 'banner'
+                                ? pick('Đang xử lý ảnh bìa...', 'Processing banner...', '正在处理横幅...')
+                                : activeDropZone === 'banner'
+                                ? pick('Thả để đổi Ảnh Bìa', 'Drop to update Banner', '松开更换横幅')
+                                : pick('Ảnh Bìa (Kéo thả / Bấm)', 'Banner (Drop / Click)', '横幅（拖放 / 点击）')}
+                            </span>
                           </div>
-                          <h4 className="text-sm font-bold text-white truncate">{editDisplayName || displayName}</h4>
+                        </div>
+
+                        {/* Phần thân thẻ + FRAME ẢNH ĐẠI DIỆN (z-30 độc lập, nằm trên hẳn frame Ảnh Bìa) */}
+                        <div className="px-3.5 pb-3.5 pt-10 relative bg-[#1e1f22]">
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              avatarFileInputRef.current?.click();
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                avatarFileInputRef.current?.click();
+                              }
+                            }}
+                            onDragEnter={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setIsDraggingOverSettings(true);
+                              setActiveDropZone('avatar');
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (activeDropZone !== 'avatar') setActiveDropZone('avatar');
+                            }}
+                            onDragLeave={(e) => {
+                              e.stopPropagation();
+                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                setActiveDropZone((prev) => (prev === 'avatar' ? null : prev));
+                              }
+                            }}
+                            onDrop={async (e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setIsDraggingOverSettings(false);
+                              setActiveDropZone(null);
+                              const droppedFile = e.dataTransfer?.files?.[0];
+                              if (droppedFile) {
+                                await handleProfileMediaFile(droppedFile, 'avatar');
+                              }
+                            }}
+                            title={pick('Bấm hoặc kéo thả ảnh / GIF vào vòng tròn này để đổi Ảnh Đại Diện', 'Click or drop an image / GIF here to change Avatar', '点击或拖放图片 / GIF 到此圆框更换头像')}
+                            className={`absolute -top-9 left-3.5 z-30 w-[72px] h-[72px] rounded-full cursor-pointer group transition-transform ${
+                              activeDropZone === 'avatar' ? 'scale-110' : 'hover:scale-105'
+                            }`}
+                          >
+                            <div
+                              className={`w-full h-full rounded-full flex items-center justify-center font-bold text-white text-xl shadow-lg overflow-hidden relative transition-all ${
+                                activeDropZone === 'avatar'
+                                  ? 'ring-4 ring-emerald-400'
+                                  : isDraggingOverSettings
+                                  ? 'ring-4 ring-dashed ring-emerald-400/80'
+                                  : 'ring-4 ring-[#1e1f22]'
+                              }`}
+                              style={{ backgroundColor: avatarColor }}
+                            >
+                              <span>{(editDisplayName || 'U')[0].toUpperCase()}</span>
+                              {customAvatarUrl && (
+                                <img
+                                  src={customAvatarUrl}
+                                  alt="Avatar"
+                                  className="absolute inset-0 w-full h-full object-cover z-10"
+                                  onError={(e) => {
+                                    (e.target as HTMLElement).style.display = 'none';
+                                  }}
+                                />
+                              )}
+
+                              {/* Lớp overlay khung Avatar khi rê chuột hoặc kéo thả */}
+                              <div
+                                className={`absolute inset-0 z-20 flex flex-col items-center justify-center rounded-full transition-opacity pointer-events-none ${
+                                  activeDropZone === 'avatar'
+                                    ? 'opacity-100 bg-emerald-950/80'
+                                    : isUploadingMedia === 'avatar'
+                                    ? 'opacity-100 bg-slate-950/75'
+                                    : isDraggingOverSettings
+                                    ? 'opacity-85 bg-slate-950/60'
+                                    : 'opacity-0 group-hover:opacity-100 bg-black/55'
+                                }`}
+                              >
+                                {isUploadingMedia === 'avatar' ? (
+                                  <RefreshCw className="w-4 h-4 text-emerald-300 animate-spin" />
+                                ) : (
+                                  <Camera className="w-4 h-4 text-emerald-300" />
+                                )}
+                                <span className="text-[8.5px] font-bold text-white leading-tight mt-0.5 px-1 text-center">
+                                  {activeDropZone === 'avatar'
+                                    ? pick('Thả Avatar', 'Drop Avatar', '松开换头像')
+                                    : 'Avatar'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h4 className="text-sm font-bold text-white truncate">{editDisplayName || displayName}</h4>
+                            <UserBadgeTag badgeId={equippedBadgeId} isDev={isDev} isWebAdmin={isWebAdmin} lang={currentLang} compact />
+                          </div>
                           <p className="text-[10.5px] text-slate-400 font-medium">@{displayUsername}</p>
                           <div className="my-2 h-px w-full bg-slate-800" />
                           <p className="text-[11px] text-slate-300 italic">"{customBio}"</p>
                         </div>
+                      </div>
+
+                      <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2 text-[10.5px] text-slate-400 flex items-center gap-2">
+                        <Upload className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>
+                          {pick(
+                            'Mẹo: Kéo ảnh/GIF thả trúng vòng tròn sẽ đổi Ảnh Đại Diện; thả lên nền phía trên sẽ đổi Ảnh Bìa.',
+                            'Tip: Drop on the circle to change Avatar; drop on the top banner area to change Banner.',
+                            '提示：拖放到圆形区域可更换头像；拖放到上方背景区域可更换横幅。'
+                          )}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -1161,7 +1706,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 4 (ẨN): CHẾ ĐỘ NHÀ PHÁT TRIỂN CỤC BỘ */}
+          {/* TAB 4: 100 THÀNH TỰU CLSEND */}
+          {activeTab === 'achievements' && (
+            <AchievementsShowcase />
+          )}
+
+          {/* TAB 5 (ẨN): CHẾ ĐỘ NHÀ PHÁT TRIỂN CỤC BỘ */}
           {activeTab === 'developer' && canAccessDevTab && (
             <DeveloperModePanel
               isDev={isDev}
@@ -1172,6 +1722,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </main>
 
       </div>
+
+      <BadgePickerModal
+        isOpen={isBadgeModalOpen}
+        onClose={() => {
+          setIsBadgeModalOpen(false);
+          syncSettingsRoute(activeTab, false);
+        }}
+        equippedBadgeId={equippedBadgeId}
+        isDev={isDev}
+        isWebAdmin={isWebAdmin}
+        isVerified={isVerified}
+        unlockedBadgeIds={unlockedBadgeIds}
+        achievementStats={achievementStats}
+        onSelectBadge={async (badge: ProfileBadgeDef | null) => {
+          const nextId = badge ? badge.id : null;
+          const nextLabel = badge ? getBadgeLabel(badge, currentLang) : customBadgeText;
+          setEquippedBadgeId(nextId);
+          if (badge) setCustomBadgeText(nextLabel);
+          await updateSettings({
+            equippedBadgeId: nextId,
+            ...(badge ? { customBadgeText: nextLabel } : {}),
+          });
+          setSavedSuccess(true);
+          setTimeout(() => setSavedSuccess(false), 1800);
+        }}
+      />
     </div>
   );
 };

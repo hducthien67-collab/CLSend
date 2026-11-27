@@ -25,7 +25,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, LanguageCode, pickLang } from '../context/LanguageContext';
 import AllInOneVideoPlayer from './AllInOneVideoPlayer';
-import { downloadFileSafely } from '../utils/fileDownload';
+import { downloadFileSafely, registerDownloadToast } from '../utils/fileDownload';
 import { formatFileSize, isGifFile } from '../utils/fileUpload';
 import { subscribeUserCloudFiles } from '../utils/cloudSync';
 import { doc, getDoc } from 'firebase/firestore';
@@ -157,12 +157,27 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
   const hasCenteredMobileStripOnceRef = useRef<boolean>(false);
   const [mobileFocusedId, setMobileFocusedId] = useState<string | null>(null);
   const [isWhiteBoxCaught, setIsWhiteBoxCaught] = useState(false);
-  const [toastText, setToastText] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{ text: string; type: 'info' | 'success' | 'error' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = (txt: string) => {
-    setToastText(txt);
-    setTimeout(() => setToastText(null), 2600);
+  const showToast = (txt: string, type: 'info' | 'success' | 'error' = 'success') => {
+    setToastState({ text: txt, type });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(
+      () => setToastState(null),
+      type === 'error' ? 4800 : type === 'info' ? 3500 : 2600
+    );
   };
+
+  useEffect(() => {
+    const unregister = registerDownloadToast((msg) => {
+      showToast(msg.text, msg.type);
+    });
+    return () => {
+      unregister();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Sync fullscreen listener
   useEffect(() => {
@@ -602,13 +617,13 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
       return;
     }
 
-    if (itemToDl.src) {
-      let dlUrl = itemToDl.src;
+    const rawSource = itemToDl.downloadUrl || itemToDl.src;
+    if (rawSource) {
+      let dlUrl = rawSource;
       if (dlUrl.includes('/api/files/view/')) {
         dlUrl = dlUrl.replace('/api/files/view/', '/api/files/download/');
       }
       downloadFileSafely(dlUrl, itemToDl.name, undefined, [itemToDl.id].filter(Boolean));
-      showToast(t('player.downloading_toast', 'Đang tải "{name}"...').replace('{name}', itemToDl.name));
     }
   };
 
@@ -956,10 +971,24 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
         onChange={(e) => handlePickLocalFiles(e.target.files)}
       />
 
-      {toastText && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[#161c26]/95 border border-emerald-500/40 text-emerald-200 text-xs font-medium shadow-2xl flex items-center gap-2 animate-in fade-in">
-          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span>{toastText}</span>
+      {toastState && (
+        <div
+          className={`fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg border text-xs font-medium shadow-2xl flex items-center gap-2 max-w-[90vw] animate-in fade-in ${
+            toastState.type === 'error'
+              ? 'bg-[#211018]/95 border-rose-500/50 text-rose-200'
+              : toastState.type === 'info'
+              ? 'bg-[#121c2c]/95 border-sky-500/40 text-sky-200'
+              : 'bg-[#161c26]/95 border-emerald-500/40 text-emerald-200'
+          }`}
+        >
+          {toastState.type === 'error' ? (
+            <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+          ) : toastState.type === 'info' ? (
+            <RefreshCw className="w-3.5 h-3.5 text-sky-400 animate-spin shrink-0" />
+          ) : (
+            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          )}
+          <span className="truncate">{toastState.text}</span>
         </div>
       )}
 

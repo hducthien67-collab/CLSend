@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, startTransition } from 'react';
 import { yieldToMain } from '../utils/scheduler';
 import { useAuth, getClientDeviceId } from '../context/AuthContext';
+import { sanitizeSocialAvatarUrl } from '../utils/authHelper';
+import { trackAchievementActivity } from '../utils/achievements';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import { 
   collection, 
@@ -34,7 +36,10 @@ import {
   Radio,
   FileUp,
   RefreshCw,
-  Sparkles,
+  ShieldCheck,
+  ShieldAlert,
+  Ban,
+  Unlock,
   Trash2,
   Eye,
   X,
@@ -72,6 +77,13 @@ import {
 } from '../utils/fileUpload';
 import { downloadFileSafely } from '../utils/fileDownload';
 import { inspectFileSecurity } from '../utils/fileSecurity';
+import {
+  usePeerSafety,
+  isDeviceVerified,
+  isDeviceGuest,
+  checkOutgoingRateLimit,
+  recordOutgoingTransfer,
+} from '../utils/peerSafety';
 import { FileDocIcon, getDocumentTypeInfo } from './FileDocIcon';
 import { CloudDrivePickerModal } from './CloudDrivePickerModal';
 import { VideoPreviewPlayer } from './VideoPreviewPlayer';
@@ -79,6 +91,7 @@ import { SmoothSpaceTextarea } from './SmoothSpaceTextarea';
 import { RichChatInput } from './RichChatInput';
 import { CloudDriveFile } from './types';
 import { useLanguage, pickLang } from '../context/LanguageContext';
+import { clsendWebRtcClient } from '../utils/webrtcP2P';
 
 export interface SendFileItem {
   id: string;
@@ -98,11 +111,16 @@ const SendViewComponent: React.FC = () => {
   const { currentUser, userProfile, settings, updatePresence } = useAuth();
   const { t, currentLang } = useLanguage();
   const pick = <T,>(vi: T, en: T, zh: T): T => pickLang(currentLang, vi, en, zh);
-  const activeAvatarUrl = settings.customAvatarUrl || userProfile?.customAvatarUrl || currentUser?.photoURL;
+  const activeAvatarUrl = sanitizeSocialAvatarUrl(
+    settings.customAvatarUrl || userProfile?.customAvatarUrl || currentUser?.photoURL
+  );
   const [onlineDevices, setOnlineDevices] = useState<PresenceDevice[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [peerFilter, setPeerFilter] = useState<'all' | 'verified' | 'blocked'>('all');
+  const [copiedMyCode, setCopiedMyCode] = useState(false);
   const [mode, setMode] = useState<'file' | 'text'>('file');
   const [isRescanning, setIsRescanning] = useState(false);
+  const { blockedPeers, blockedSet, blockPeer, unblockPeer } = usePeerSafety();
 
   // File state (supports multiple local & Cloud Drive files seamlessly on both phone and PC)
   const [selectedFiles, setSelectedFiles] = useState<SendFileItem[]>([]);
@@ -204,22 +222,9 @@ const SendViewComponent: React.FC = () => {
       document.body.style.overflow = 'hidden';
       document.body.classList.add('modal-open');
 
-      const preventBackgroundScroll = (e: Event) => {
-        const target = e.target as HTMLElement | null;
-        if (target && (target.tagName === 'TEXTAREA' || target.closest('textarea') || target.closest('.modal-scrollable-content'))) {
-          return;
-        }
-        e.preventDefault();
-      };
-
-      window.addEventListener('wheel', preventBackgroundScroll, { passive: false });
-      window.addEventListener('touchmove', preventBackgroundScroll, { passive: false });
-
       return () => {
         document.body.style.overflow = originalOverflow;
         document.body.classList.remove('modal-open');
-        window.removeEventListener('wheel', preventBackgroundScroll);
-        window.removeEventListener('touchmove', preventBackgroundScroll);
       };
     }
   }, [isTextModalOpen, showQuickChoiceModal, isCloudPickerOpen, viewingImage, viewingVideo, isUrlModalOpen]);
@@ -349,7 +354,7 @@ const SendViewComponent: React.FC = () => {
       console.warn('Presence listener notice:', error);
     });
 
-    // Background freshness ticker: runs continuously without pausing
+    // Background freshness ticker: runs at 15s cadence (TTL is 180s) to avoid unnecessary docSnap scans
     const tickerInterval = setInterval(() => {
       if (latestPresenceDocsRef.current.length > 0) {
         const { liveDevices } = processPresenceDocs(latestPresenceDocsRef.current, currentDevId, currentUser.uid);
@@ -371,7 +376,7 @@ const SendViewComponent: React.FC = () => {
           return liveDevices;
         });
       }
-    }, 5000);
+    }, 15000);
 
     return () => {
       unsubscribe();
@@ -448,13 +453,28 @@ const SendViewComponent: React.FC = () => {
 
   // Global drag & drop handler for the entire window
   useEffect(() => {
+    const isModalDropOpen = () =>
+      Boolean(
+        document.getElementById('settings-modal-card') ||
+          document.getElementById('mobile-settings-frame')
+      );
+
     const handleWindowDragOver = (e: DragEvent) => {
+      if (isModalDropOpen()) {
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       setIsDragOver(true);
     };
 
     const handleWindowDrop = (e: DragEvent) => {
+      if (isModalDropOpen()) {
+        e.preventDefault();
+        setIsDragOver(false);
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       setIsDragOver(false);
@@ -767,6 +787,22 @@ const SendViewComponent: React.FC = () => {
   // Direct send text to a target peer
   const sendDirectTextToPeer = async (target: PresenceDevice, textToSend: string) => {
     if (!currentUser || !textToSend.trim()) return;
+    if (blockedSet.has(target.uid)) {
+      setStatusMessage(pick('Thiết bị này đang nằm trong danh sách chặn.', 'This device is blocked.', '此设备已被屏蔽。'));
+      return;
+    }
+    const rateCheck = checkOutgoingRateLimit(target.uid);
+    if (!rateCheck.allowed) {
+      setStatusMessage(
+        pick(
+          'Bạn đang gửi quá nhanh. Vui lòng đợi {sec}s để tránh spam.',
+          'Sending too fast. Please wait {sec}s.',
+          '发送过于频繁，请等待 {sec} 秒。'
+        ).replace('{sec}', String(rateCheck.waitSeconds))
+      );
+      return;
+    }
+    recordOutgoingTransfer(target.uid);
 
     setSendingTargetId(target.uid);
     setTransferStatus(prev => ({ ...prev, [target.uid]: 'sending' }));
@@ -785,6 +821,7 @@ const SendViewComponent: React.FC = () => {
         textContent: censorProfanity(textToSend.trim()).cleanText
       };
       await addDoc(collection(db, 'transfers'), payload);
+      trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
 
       if (settings.soundEnabled) {
         playSendSound();
@@ -836,6 +873,10 @@ const SendViewComponent: React.FC = () => {
   // Perform send to target device (files, text, or both)
   const sendToPeer = async (target: PresenceDevice, overrideFiles?: SendFileItem[]) => {
     if (!currentUser) return;
+    if (blockedSet.has(target.uid)) {
+      setStatusMessage(pick('Thiết bị này đang nằm trong danh sách chặn.', 'This device is blocked.', '此设备已被屏蔽。'));
+      return;
+    }
     const targetFiles = (overrideFiles && overrideFiles.length > 0) ? overrideFiles : selectedFiles;
     const hasFiles = targetFiles.length > 0;
     const hasText = textContent.trim().length > 0;
@@ -848,6 +889,19 @@ const SendViewComponent: React.FC = () => {
       ));
       return;
     }
+
+    const rateCheck = checkOutgoingRateLimit(target.uid);
+    if (!rateCheck.allowed) {
+      setStatusMessage(
+        pick(
+          'Bạn đang gửi quá nhanh. Vui lòng đợi {sec}s để tránh spam.',
+          'Sending too fast. Please wait {sec}s.',
+          '发送过于频繁，请等待 {sec} 秒。'
+        ).replace('{sec}', String(rateCheck.waitSeconds))
+      );
+      return;
+    }
+    recordOutgoingTransfer(target.uid);
 
     setSendingTargetId(target.uid);
     setTransferStatus(prev => ({ ...prev, [target.uid]: 'sending' }));
@@ -891,18 +945,73 @@ const SendViewComponent: React.FC = () => {
               '已准备好 {source} 文件 {current}/{total}：“{name}”...'
             ).replace('{source}', item.isTeraBox ? 'TeraBox' : pick('Cloud', 'cloud', '云端')).replace('{current}', String(currentNumber)).replace('{total}', String(totalFiles)).replace('{name}', item.name));
           } else if (item.file) {
-            // Local file: upload to server
-            try {
-              const uploaded = await uploadFileToServer(item.file, (pct) => {
-                const fileShare = 100 / totalFiles;
-                const overall = Math.min(99, Math.round(i * fileShare + (pct / 100) * fileShare));
-                setUploadProgress(overall);
-                setUploadProgressText(pick(
-                  'Đang gửi tệp {current}/{total}: "{name}" ({pct}%)...',
-                  'Sending file {current}/{total}: "{name}" ({pct}%)...',
-                  '正在发送文件 {current}/{total}：“{name}” ({pct}%)...'
-                ).replace('{current}', String(currentNumber)).replace('{total}', String(totalFiles)).replace('{name}', item.name).replace('{pct}', String(pct)));
+            // Strategy 1: Real WebRTC P2P DataChannel direct device-to-device (0 Cloud quota used!)
+            const p2pAttempt = await clsendWebRtcClient
+              .sendFileToPeer({
+                file: item.file,
+                targetUid: target.uid,
+                targetDeviceId: target.deviceId,
+                senderUid: currentUser.uid,
+                senderName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
+                senderDevice: settings.deviceName,
+                onProgress: (pct) => {
+                  const fileShare = 100 / totalFiles;
+                  const overall = Math.min(99, Math.round(i * fileShare + (pct / 100) * fileShare));
+                  setUploadProgress(overall);
+                  setUploadProgressText(
+                    `⚡ P2P ${currentNumber}/${totalFiles}: "${item.name}" (${pct}%)...`
+                  );
+                },
+              })
+              .catch(() => ({ ok: false, reason: 'p2p_error' }));
+
+            if (p2pAttempt.ok) {
+              clearInterval(progressInterval);
+              const safeP2PThumb =
+                serverThumbnail && serverThumbnail.length < 400000
+                  ? serverThumbnail
+                  : isImageFile(item.file)
+                  ? await generateImageThumbnail(item.file, 360, 0.72).catch(() => '')
+                  : '';
+
+              await addDoc(collection(db, 'transfers'), {
+                senderId: currentUser.uid,
+                senderName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
+                senderDevice: settings.deviceName,
+                receiverId: target.uid,
+                receiverName: target.displayName || target.deviceName,
+                status: 'completed',
+                transferMode: 'p2p_webrtc',
+                createdAt: new Date().toISOString(),
+                fileName: item.name,
+                fileSize: item.size,
+                fileType: item.type || (isImageFile(item) ? 'image/jpeg' : 'application/octet-stream'),
+                fileUrl: '',
+                fileData: safeP2PThumb && safeP2PThumb.length < 400000 ? safeP2PThumb : '',
+                isTeraBox: false,
+                isUrlLink: false,
               });
+              trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
+              trackAchievementActivity(currentUser.uid, 'file').catch(() => {});
+              continue;
+            }
+
+            // Strategy 2: Cloud Relay Fallback (Telegram Primary -> Backblaze B2 Secondary / Local Disk 72h TTL)
+            try {
+              const uploaded = await uploadFileToServer(
+                item.file,
+                (pct) => {
+                  const fileShare = 100 / totalFiles;
+                  const overall = Math.min(99, Math.round(i * fileShare + (pct / 100) * fileShare));
+                  setUploadProgress(overall);
+                  setUploadProgressText(pick(
+                    'Đang gửi tệp {current}/{total}: "{name}" ({pct}%)...',
+                    'Sending file {current}/{total}: "{name}" ({pct}%)...',
+                    '正在发送文件 {current}/{total}：“{name}” ({pct}%)...'
+                  ).replace('{current}', String(currentNumber)).replace('{total}', String(totalFiles)).replace('{name}', item.name).replace('{pct}', String(pct)));
+                },
+                { userId: currentUser.uid, isTemporary: true }
+              );
               clearInterval(progressInterval);
               fileUrl = uploaded.url;
               if (uploaded.thumbnail) {
@@ -910,6 +1019,10 @@ const SendViewComponent: React.FC = () => {
               }
             } catch (uploadErr: any) {
               clearInterval(progressInterval);
+              if (uploadErr?.isPolicyError) {
+                setStatusMessage(uploadErr.message);
+                throw uploadErr;
+              }
               console.warn(`Server upload notice for ${item.name}, using resilient direct fallback:`, uploadErr);
               const fallback = await createClientFallbackFileInfo(item.file);
               fileUrl = fallback.url || '';
@@ -931,6 +1044,7 @@ const SendViewComponent: React.FC = () => {
             continue;
           }
 
+          const shouldSetB2Ttl = !item.isUrlLink && !item.isTeraBox && !safeUrl.includes('/api/telegram/') && (safeUrl.includes('/api/storage/') || safeUrl.includes('/api/files/'));
           const payload: any = {
             senderId: currentUser.uid,
             senderName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
@@ -938,6 +1052,8 @@ const SendViewComponent: React.FC = () => {
             receiverId: target.uid,
             receiverName: target.displayName || target.deviceName,
             status: 'pending',
+            transferMode: 'cloud_relay',
+            ...(shouldSetB2Ttl ? { expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString() } : {}),
             createdAt: new Date().toISOString(),
             fileName: item.name,
             fileSize: item.size,
@@ -949,6 +1065,8 @@ const SendViewComponent: React.FC = () => {
           };
 
           await addDoc(collection(db, 'transfers'), payload);
+          trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
+          trackAchievementActivity(currentUser.uid, 'file').catch(() => {});
         }
 
         setUploadProgress(100);
@@ -971,6 +1089,7 @@ const SendViewComponent: React.FC = () => {
           textContent: censorProfanity(textContent.trim()).cleanText
         };
         await addDoc(collection(db, 'transfers'), payload);
+        trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
       }
 
       if (settings.soundEnabled) {
@@ -1197,96 +1316,97 @@ const SendViewComponent: React.FC = () => {
     }
   };
 
+  const visibleOnlineDevices = onlineDevices.filter((d) => !blockedSet.has(d.uid));
+  const verifiedOnlineCount = visibleOnlineDevices.filter((d) => isDeviceVerified(d)).length;
+
   const filteredDevices = (() => {
     const q = searchQuery.toLowerCase().trim();
-    const baseFiltered = onlineDevices.filter(d => 
+    const sourceList = peerFilter === 'verified'
+      ? visibleOnlineDevices.filter((d) => isDeviceVerified(d))
+      : visibleOnlineDevices;
+
+    const baseFiltered = sourceList.filter(d => 
       d.deviceName.toLowerCase().includes(q) ||
       d.displayName.toLowerCase().includes(q) ||
       (d.connectCode && d.connectCode.toLowerCase().includes(q))
     );
 
     const wantsClsend = q.includes('clsend') || q.includes('cl') || q.includes('cloudsend');
-    if (wantsClsend && !baseFiltered.some(d => d.connectCode === 'CLSEND')) {
+    if (peerFilter !== 'blocked' && wantsClsend && !baseFiltered.some(d => d.connectCode === 'CLSEND')) {
       return [CLSEND_DEMO_DEVICE, ...baseFiltered];
     }
     return baseFiltered;
   })();
 
+  const handleCopyMyCode = () => {
+    if (!myConnectCode) return;
+    navigator.clipboard?.writeText(myConnectCode).catch(() => {});
+    setCopiedMyCode(true);
+    setTimeout(() => setCopiedMyCode(false), 1800);
+  };
+
   return (
-    <div className="w-full max-w-6xl 2xl:max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-6 sm:space-y-8">
-      {/* Your Device Online Status Banner */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
+    <div className="w-full max-w-6xl 2xl:max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+      {/* Compact Device Bar */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div
-            className="w-12 h-12 rounded-xl flex items-center justify-center text-white shrink-0 shadow-md ring-2 ring-emerald-500/20 overflow-hidden relative"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 overflow-hidden relative"
             style={{ backgroundColor: settings.avatarColor || '#10B981' }}
           >
-            {activeAvatarUrl ? (
+            {renderDeviceIcon(settings.deviceType)}
+            {activeAvatarUrl && (
               <img 
                 src={activeAvatarUrl} 
                 alt={currentUser?.displayName || 'Avatar'} 
-                className="w-full h-full object-cover" 
+                className="absolute inset-0 w-full h-full object-cover z-10" 
                 referrerPolicy="no-referrer"
-                crossOrigin="anonymous"
                 onError={(e) => {
                   (e.target as HTMLElement).style.display = 'none';
                 }}
               />
-            ) : (
-              renderDeviceIcon(settings.deviceType)
             )}
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm sm:text-base font-bold text-white truncate">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm font-bold text-white truncate">
                 {settings.deviceName}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                {t('send.device_online')}
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300 bg-slate-950 px-2 py-0.5 rounded-lg border border-emerald-500/30" title={pick('Mã ghép nhanh 6 số của thiết bị này để máy khác kết nối ngay', '6-digit quick pairing code for this device so others can connect right away', '此设备的 6 位快速配对码，方便其他设备立即连接')}>
-                <span className="text-slate-400 font-sans">{t('send.pair_code_label')}</span>
-                <strong>{myConnectCode}</strong>
+              <button
+                type="button"
+                onClick={handleCopyMyCode}
+                title={pick('Sao chép mã ghép', 'Copy pair code', '复制配对码')}
+                className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer shrink-0"
+              >
+                <span>#{myConnectCode}</span>
+                {copiedMyCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3 opacity-70" />}
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-slate-400 truncate">
+              <span className="truncate">{currentUser?.displayName || currentUser?.email?.split('@')[0]}</span>
+              <span aria-hidden="true">·</span>
+              <span className={currentUser?.uid.startsWith('guest_') ? 'text-slate-400' : 'text-emerald-400'}>
+                {currentUser?.uid.startsWith('guest_')
+                  ? pick('Khách', 'Guest', '访客')
+                  : pick('Đã xác minh', 'Verified', '已验证')}
               </span>
             </div>
-            <p className="text-xs text-slate-400 truncate mt-0.5">
-              {pick(
-                'Đang phát sóng trên Cloud Relay • Người khác có thể tìm thấy tên hoặc nhập mã {code} để gửi tệp',
-                'Broadcasting on Cloud Relay • Others can find your name or enter code {code} to send files',
-                '正在 Cloud Relay 上广播 • 其他人可搜索您的名称或输入代码 {code} 向您发送文件'
-              ).replace('{code}', myConnectCode)}
-            </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-slate-400 self-end sm:self-auto bg-slate-950/60 px-3 py-1.5 rounded-xl border border-slate-800">
-          <span>{t('send.account_label')}</span>
-          <span className="font-semibold text-white">{currentUser?.displayName || currentUser?.email?.split('@')[0]}</span>
         </div>
       </div>
 
-      {/* Top Bar / Content Selector (Compact & Sleek) */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3 sm:p-4 shadow-lg">
+      {/* Content Picker Card */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-              <UploadCloud className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-white tracking-tight leading-tight">
-                {t('send.content_title')}
-              </h2>
-              <p className="text-[11px] text-slate-400 hidden sm:block">
-                {t('send.content_sub')}
-              </p>
-            </div>
-          </div>
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <UploadCloud className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{pick('Nội dung gửi', 'Send content', '发送内容')}</span>
+          </h2>
 
           <button
             type="button"
             onClick={() => setIsCloudPickerOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 shadow-sm"
+            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-sky-300 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap cursor-pointer min-h-[36px]"
           >
             <Cloud className="w-3.5 h-3.5 text-sky-400" />
             <span>{t('nav.drive')}</span>
@@ -1594,15 +1714,14 @@ const SendViewComponent: React.FC = () => {
                   </div>
                 )}
 
-                <p className="text-[11px] text-emerald-400 font-medium text-center pt-0.5">
-                  ✓ {pick('Chọn thiết bị ở danh sách bên dưới để truyền ngay', 'Select a device from the list below to send now', '从下方列表选择设备即可立即发送')}
+                <p className="text-xs text-emerald-400 font-medium text-center pt-0.5">
+                  {pick('Chọn thiết bị bên dưới để gửi', 'Select a device below to send', '在下方选择设备即可发送')}
                 </p>
               </div>
             ) : (
-              /* Compact Sleek Action Grid (4 Buttons) */
-              <div className="py-1 sm:py-1.5 space-y-2.5 text-left">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-                  {/* 1. Tập tin */}
+              /* Clean 4-tile quick picker with minimal labels */
+              <div className="py-1 space-y-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <button
                     id="pick-file-btn"
                     type="button"
@@ -1610,21 +1729,14 @@ const SendViewComponent: React.FC = () => {
                       e.stopPropagation();
                       fileInputRef.current?.click();
                     }}
-                    className="p-2.5 sm:p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/70 hover:border-emerald-500/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-sm group focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none"
-                    style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
+                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 group-hover:bg-emerald-500/20 flex items-center justify-center text-slate-200 group-hover:text-emerald-400 transition-colors duration-150 shrink-0">
-                      <FileText className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-slate-200 group-hover:text-white block leading-tight">
-                        {t('send.file')}
-                      </span>
-                      <span className="text-[10px] text-slate-400 hidden sm:block">{t('send.file_sub')}</span>
-                    </div>
+                    <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
+                      {t('send.file')}
+                    </span>
                   </button>
 
-                  {/* 2. Thư mục */}
                   <button
                     id="pick-folder-btn"
                     type="button"
@@ -1632,21 +1744,14 @@ const SendViewComponent: React.FC = () => {
                       e.stopPropagation();
                       folderInputRef.current?.click();
                     }}
-                    className="p-2.5 sm:p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/70 hover:border-amber-500/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-sm group focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none"
-                    style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
+                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 group-hover:bg-amber-500/20 flex items-center justify-center text-slate-200 group-hover:text-amber-400 transition-colors duration-150 shrink-0">
-                      <Folder className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-slate-200 group-hover:text-white block leading-tight">
-                        {t('send.folder')}
-                      </span>
-                      <span className="text-[10px] text-slate-400 hidden sm:block">{t('send.folder_sub')}</span>
-                    </div>
+                    <Folder className="w-5 h-5 text-amber-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
+                      {t('send.folder')}
+                    </span>
                   </button>
 
-                  {/* 3. Văn bản -> opens Text Modal (INP optimized < 20ms) */}
                   <button
                     id="pick-text-btn"
                     type="button"
@@ -1656,21 +1761,14 @@ const SendViewComponent: React.FC = () => {
                         handleOpenTextModal();
                       });
                     }}
-                    className="p-2.5 sm:p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/70 hover:border-sky-500/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-sm group focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
-                    style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
+                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-sky-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 group-hover:bg-sky-500/20 flex items-center justify-center text-slate-200 group-hover:text-sky-400 transition-colors duration-150 shrink-0">
-                      <AlignLeft className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-slate-200 group-hover:text-white block leading-tight">
-                        {t('send.text')}
-                      </span>
-                      <span className="text-[10px] text-slate-400 hidden sm:block">{t('send.text_sub')}</span>
-                    </div>
+                    <AlignLeft className="w-5 h-5 text-sky-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
+                      {t('send.text')}
+                    </span>
                   </button>
 
-                  {/* 4. Dán */}
                   <button
                     id="pick-paste-btn"
                     type="button"
@@ -1680,25 +1778,18 @@ const SendViewComponent: React.FC = () => {
                         handlePasteAction();
                       });
                     }}
-                    className="p-2.5 sm:p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/70 hover:border-teal-500/50 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-sm group focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:outline-none"
-                    style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
+                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-teal-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:outline-none"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 group-hover:bg-teal-500/20 flex items-center justify-center text-slate-200 group-hover:text-teal-400 transition-colors duration-150 shrink-0">
-                      <Clipboard className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-slate-200 group-hover:text-white block leading-tight">
-                        {t('send.paste')}
-                      </span>
-                      <span className="text-[10px] text-slate-400 hidden sm:block">{t('send.paste_sub')}</span>
-                    </div>
+                    <Clipboard className="w-5 h-5 text-teal-400 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
+                      {t('send.paste')}
+                    </span>
                   </button>
                 </div>
 
-                {/* Dropzone subtle helper */}
-                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                  <span>{t('send.drop_hint')}</span>
-                  <span className="hidden sm:inline">{t('send.size_hint')}</span>
+                <div className="hidden sm:flex items-center justify-between text-[11px] text-slate-500 px-1">
+                  <span>{pick('Kéo thả tệp hoặc nhấn Ctrl+V', 'Drop files or press Ctrl+V', '拖放文件或按 Ctrl+V')}</span>
+                  <span>{pick('Tự động chặn tệp mã lệnh (.bat, .vbs, .apk) nguy hiểm', 'Auto-blocks unsafe script/package files (.bat, .vbs, .apk)', '自动拦截危险脚本/安装包文件 (.bat, .vbs, .apk)')}</span>
                 </div>
               </div>
             )}
@@ -1706,17 +1797,17 @@ const SendViewComponent: React.FC = () => {
 
           {/* Upload Progress Bar */}
           {uploadProgress !== null && (
-            <div className="mt-3 p-3 bg-slate-900/90 border border-emerald-500/40 rounded-xl space-y-1.5 shadow-lg animate-fadeIn">
-              <div className="flex items-center justify-between text-xs">
+            <div className="mt-3 p-3 bg-slate-950/80 border border-emerald-500/40 rounded-xl space-y-1.5">
+              <div className="flex items-center justify-between text-xs gap-2">
                 <span className="text-emerald-400 font-semibold flex items-center gap-1.5 truncate">
-                  <UploadCloud className="w-3.5 h-3.5 animate-bounce shrink-0" />
-                  <span>{uploadProgressText || pick('Đang tải tệp lên máy chủ...', 'Uploading file to server...', '正在上传文件到服务器...')}</span>
+                  <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{uploadProgressText || pick('Đang tải tệp...', 'Uploading...', '正在上传...')}</span>
                 </span>
-                <span className="text-white font-mono font-bold shrink-0">{uploadProgress}%</span>
+                <span className="text-white font-mono tabular-nums font-bold shrink-0">{uploadProgress}%</span>
               </div>
-              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
                 <div 
-                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-200 rounded-full"
+                  className="h-full bg-emerald-500 transition-all duration-200 rounded-full"
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
@@ -1726,44 +1817,78 @@ const SendViewComponent: React.FC = () => {
 
         {/* Status notice */}
         {statusMessage && (
-          <div className="mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-            <Sparkles className="w-4 h-4 shrink-0" />
+          <div className={`mt-3 px-3 py-2.5 rounded-xl border text-xs flex items-center gap-2 ${
+            statusMessage.includes('🚫') || statusMessage.includes('⚠️') || statusMessage.includes('chặn')
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+          }`}>
+            <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{statusMessage}</span>
           </div>
         )}
       </div>
 
-      {/* Target Devices (Nearby / Online on Internet Relay) */}
+      {/* Target Devices Section */}
       <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
-                <Globe className="w-5 h-5 text-teal-400 shrink-0" />
-                <span>{t('send.nearby_title')}</span>
-              </h2>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono whitespace-nowrap shrink-0">
-                {onlineDevices.length} {t('nav.devices', 'thiết bị')}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <h2 className="text-base font-bold text-white flex items-center gap-2 whitespace-nowrap">
+              <Globe className="w-4 h-4 text-teal-400 shrink-0" />
+              <span>{pick('Thiết bị', 'Devices', '设备')}</span>
+              <span className="text-xs font-mono tabular-nums text-slate-400 font-medium">
+                {visibleOnlineDevices.length}
               </span>
+            </h2>
+
+            {/* Segmented Filter: All / Verified / Blocked */}
+            <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setPeerFilter('all')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  peerFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {pick('Tất cả', 'All', '全部')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeerFilter('verified')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                  peerFilter === 'verified' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{pick('Xác minh', 'Verified', '已验证')}</span>
+                <span className="tabular-nums opacity-75">{verifiedOnlineCount}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeerFilter('blocked')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                  peerFilter === 'blocked' ? 'bg-rose-500/20 text-rose-300' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Ban className="w-3.5 h-3.5" />
+                <span>{pick('Đã chặn', 'Blocked', '已屏蔽')}</span>
+                {blockedPeers.length > 0 && <span className="tabular-nums opacity-75">{blockedPeers.length}</span>}
+              </button>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {t('send.nearby_sub')}
-            </p>
           </div>
 
           {/* Search bar & Refresh */}
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2 w-full md:w-auto">
             <button
               type="button"
               onClick={handleRescan}
               disabled={isRescanning}
               title={t('send.rescan')}
-              className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/40 text-slate-300 hover:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/40 text-slate-300 hover:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer disabled:opacity-50 min-h-[38px]"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRescanning ? 'animate-spin text-emerald-400' : ''}`} />
-              <span className="hidden sm:inline">{isRescanning ? t('send.rescanning') : t('send.rescan')}</span>
+              <span className="hidden sm:inline">{t('send.rescan')}</span>
             </button>
-            <div className="relative flex-1 sm:w-72 flex items-center gap-1.5">
+            <div className="relative flex-1 md:w-64 flex items-center gap-1.5">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -1776,8 +1901,8 @@ const SendViewComponent: React.FC = () => {
                       handleDirectCodeConnect();
                     }
                   }}
-                  placeholder={t('send.search_placeholder')}
-                  className="w-full pl-9 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  placeholder={pick('Tên hoặc mã #...', 'Name or #code...', '名称或配对码...')}
+                  className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
               </div>
               {searchQuery.trim().length >= 4 && (
@@ -1785,125 +1910,192 @@ const SendViewComponent: React.FC = () => {
                   type="button"
                   onClick={() => handleDirectCodeConnect()}
                   disabled={isSearchingCode}
-                  title={pick('Tìm và kết nối trực tiếp đến mã này trên Cloud', 'Find and connect directly to this code on Cloud', '在云端查找并直接连接到此代码')}
-                  className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
-                  {isSearchingCode ? (
-                    <RefreshCw className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Radio className="w-3 h-3" />
-                  )}
-                  <span>{t('send.pair_code')}</span>
+                  {isSearchingCode ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
+                  <span>{pick('Kết nối', 'Connect', '连接')}</span>
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Devices Grid (LocalSend style) */}
-        {filteredDevices.length === 0 ? (
-          <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-8 sm:p-10 text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-slate-800/60 text-slate-400 mx-auto flex items-center justify-center animate-pulse">
-              <Radio className="w-7 h-7" />
+        {/* Blocked Peers Management Tab */}
+        {peerFilter === 'blocked' ? (
+          blockedPeers.length === 0 ? (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center space-y-2">
+              <ShieldCheck className="w-8 h-8 text-emerald-400 mx-auto" />
+              <p className="text-sm font-semibold text-white">{pick('Chưa chặn thiết bị nào', 'No blocked devices', '暂无已屏蔽设备')}</p>
             </div>
-            <div className="space-y-1">
-              <h3 className="text-base font-semibold text-white">{t('send.scanning_title')}</h3>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
-                {t('send.scanning_sub')}
-              </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {blockedPeers.map((bp) => (
+                <div
+                  key={bp.uid}
+                  className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">{bp.deviceName || bp.name}</p>
+                    <p className="text-xs text-slate-400 truncate">{bp.name}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unblockPeer(bp.uid);
+                      setStatusMessage(pick('Đã bỏ chặn "{name}".', 'Unblocked "{name}".', '已取消屏蔽 “{name}”。').replace('{name}', bp.deviceName || bp.name));
+                      setTimeout(() => setStatusMessage(null), 2500);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-emerald-500/20 text-slate-200 hover:text-emerald-300 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>{pick('Bỏ chặn', 'Unblock', '取消屏蔽')}</span>
+                  </button>
+                </div>
+              ))}
             </div>
+          )
+        ) : filteredDevices.length === 0 ? (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center space-y-2">
+            <Radio className="w-8 h-8 text-slate-500 mx-auto" />
+            <h3 className="text-sm font-semibold text-white">
+              {peerFilter === 'verified'
+                ? pick('Chưa thấy thiết bị đã xác minh', 'No verified devices online', '暂无已验证设备在线')
+                : pick('Đang dò thiết bị...', 'Scanning devices...', '正在搜索设备...')}
+            </h3>
+            <p className="text-xs text-slate-400 max-w-sm mx-auto">
+              {pick('Mở ClSend trên máy khác hoặc nhập mã 6 ký tự ở ô tìm kiếm.', 'Open ClSend on another device or enter a 6-digit code.', '在其他设备上打开 ClSend 或输入 6 位配对码。')}
+            </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filteredDevices.map((device) => {
               const status = transferStatus[device.uid] || 'idle';
               const isSendingToThis = sendingTargetId === device.uid;
+              const verified = isDeviceVerified(device);
+              const guest = isDeviceGuest(device);
 
               return (
                 <div
                   key={device.uid}
                   id={`peer-card-${device.uid}`}
-                  className="bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-5 shadow-lg transition-all flex flex-col justify-between group relative overflow-hidden"
+                  className="bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-4 transition-colors flex flex-col justify-between gap-3.5 group"
                 >
-                  <div className="flex items-start gap-3.5">
-                    {/* Device Icon Avatar */}
-                    <div
-                      className="w-12 h-12 rounded-xl flex items-center justify-center text-white shrink-0 shadow-md group-hover:scale-105 transition-transform overflow-hidden relative"
-                      style={{ backgroundColor: device.avatarColor || '#10B981' }}
-                    >
-                      {device.customAvatarUrl ? (
-                        <img 
-                          src={device.customAvatarUrl} 
-                          alt={device.displayName || 'Device'} 
-                          className="w-full h-full object-cover" 
-                          referrerPolicy="no-referrer"
-                          crossOrigin="anonymous"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        renderDeviceIcon(device.deviceType)
-                      )}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h4 className="text-sm font-bold text-white truncate">
-                          {device.deviceName}
-                        </h4>
-                        {device.connectCode && (
-                          <span className="text-[10px] font-mono text-emerald-300 bg-slate-950 px-1.5 py-0.5 rounded border border-emerald-500/30">
-                            #{device.connectCode}
-                          </span>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className="w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0 overflow-hidden relative"
+                        style={{ backgroundColor: device.avatarColor || '#10B981' }}
+                      >
+                        {renderDeviceIcon(device.deviceType)}
+                        {sanitizeSocialAvatarUrl(device.customAvatarUrl) && (
+                          <img 
+                            src={sanitizeSocialAvatarUrl(device.customAvatarUrl)} 
+                            alt={device.displayName || 'Device'} 
+                            className="absolute inset-0 w-full h-full object-cover z-10" 
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              (e.target as HTMLElement).style.display = 'none';
+                            }}
+                          />
                         )}
                       </div>
-                      <p className="text-xs text-slate-400 truncate">
-                        {device.displayName}
-                      </p>
-                      <div className="flex items-center gap-2 mt-2">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          {pick('Mạng Cục Bộ (LAN) & Relay', 'LAN & Cloud Relay', '局域网 (LAN) 与中继')}
-                        </span>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h4 className="text-sm font-bold text-white truncate">
+                            {device.deviceName}
+                          </h4>
+                          {verified ? (
+                            <span
+                              title={pick('Tài khoản đã xác minh', 'Verified account', '已验证账号')}
+                              className="text-emerald-400 shrink-0 inline-flex items-center"
+                            >
+                              <ShieldCheck className="w-4 h-4" />
+                            </span>
+                          ) : (
+                            <span
+                              title={pick('Tài khoản khách chưa xác minh', 'Unverified guest', '未验证访客')}
+                              className="text-amber-400/80 shrink-0 inline-flex items-center"
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-400 truncate mt-0.5">
+                          <span className="truncate">{device.displayName}</span>
+                          {device.connectCode && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums text-slate-300">#{device.connectCode}</span>
+                            </>
+                          )}
+                          {guest && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-400/90 shrink-0">{pick('Khách', 'Guest', '访客')}</span>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
+
+                    {device.uid !== 'u_clsend_official' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          blockPeer({
+                            uid: device.uid,
+                            name: device.displayName,
+                            deviceName: device.deviceName,
+                          });
+                          setStatusMessage(
+                            pick(
+                              'Đã chặn "{name}". Bạn có thể bỏ chặn ở mục Đã chặn.',
+                              'Blocked "{name}". Unblock anytime in Blocked tab.',
+                              '已屏蔽 “{name}”，可随时在已屏蔽列表中解除。'
+                            ).replace('{name}', device.deviceName)
+                          );
+                          setTimeout(() => setStatusMessage(null), 3500);
+                        }}
+                        title={pick('Chặn thiết bị này', 'Block this device', '屏蔽此设备')}
+                        className="p-2 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Ban className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
 
-                  {/* Send Action Button */}
-                  <div className="mt-5 pt-3 border-t border-slate-800/80 flex items-center justify-end">
-                    <button
-                      id={`send-to-${device.uid}`}
-                      type="button"
-                      disabled={isSendingToThis}
-                      onClick={() => handleDeviceClick(device)}
-                      className={`w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 will-change-transform transform-gpu select-none transition-transform duration-75 ease-out ${
-                        status === 'success'
-                          ? 'bg-emerald-500 text-slate-950 font-bold'
-                          : status === 'error'
-                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                          : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm active:scale-[0.98]'
-                      }`}
-                      style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
-                    >
-                      {status === 'sending' ? (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          <span>{t('send.sending_server')}</span>
-                        </>
-                      ) : status === 'success' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{t('send.sent_success')}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send className="w-3.5 h-3.5" />
-                          <span>{t('send.send_to_device')}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  {/* Primary Send Action */}
+                  <button
+                    id={`send-to-${device.uid}`}
+                    type="button"
+                    disabled={isSendingToThis}
+                    onClick={() => handleDeviceClick(device)}
+                    className={`w-full min-h-[40px] py-2 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 select-none transition-colors cursor-pointer whitespace-nowrap ${
+                      status === 'success'
+                        ? 'bg-emerald-500 text-slate-950 font-bold'
+                        : status === 'error'
+                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white active:scale-[0.99]'
+                    }`}
+                  >
+                    {status === 'sending' ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>{pick('Đang gửi...', 'Sending...', '发送中...')}</span>
+                      </>
+                    ) : status === 'success' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{pick('Đã gửi', 'Sent', '已发送')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{pick('Gửi', 'Send', '发送')}</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               );
             })}
@@ -1911,38 +2103,33 @@ const SendViewComponent: React.FC = () => {
         )}
       </div>
 
-      {/* Sent History (Lịch sử các tệp và ảnh bạn đã gửi đi) */}
+      {/* Sent History (Compact rows) */}
       {sentTransfers.length > 0 && (
         <div className="space-y-3 pt-4 border-t border-slate-800/60">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <UploadCloud className="w-4 h-4 text-emerald-400" />
-              {pick('Lịch sử tệp bạn đã gửi ({count})', 'Sent files history ({count})', '已发送文件记录 ({count})').replace('{count}', String(sentTransfers.length))}
+              <Clock className="w-4 h-4 text-emerald-400" />
+              <span>{pick('Đã gửi gần đây', 'Recent sent', '最近发送')}</span>
+              <span className="text-xs font-mono tabular-nums text-slate-400 font-normal">{sentTransfers.length}</span>
             </h3>
-            <span className="text-[11px] text-slate-400">{pick('Ảnh và tệp gần đây', 'Recent photos and files', '最近的照片和文件')}</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {sentTransfers.map((item) => {
               const isImage = item.fileType?.startsWith('image/') && !!item.fileData;
 
               return (
                 <div
                   key={item.id}
-                  className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 shadow-sm hover:border-slate-700 transition-all"
+                  className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    {/* Thumbnail for sent image */}
                     {isImage ? (
                       <div 
                         onClick={() => setViewingImage(item.fileData)}
-                        className="relative group cursor-pointer w-12 h-12 rounded-lg overflow-hidden border border-slate-700 bg-slate-950 shrink-0"
-                        title={pick('Bấm để xem ảnh lớn', 'Click to view full image', '点击查看大图')}
+                        className="relative group cursor-pointer w-10 h-10 rounded-lg overflow-hidden border border-slate-700 bg-slate-950 shrink-0"
                       >
-                        <img src={item.fileData} alt={item.fileName} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                        <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <Eye className="w-3 h-3 text-white" />
-                        </div>
+                        <img src={item.fileData} alt={item.fileName} className="w-full h-full object-cover" />
                       </div>
                     ) : (
                       <div className="w-10 h-10 rounded-lg bg-slate-800 text-slate-400 flex items-center justify-center shrink-0">
@@ -1951,50 +2138,45 @@ const SendViewComponent: React.FC = () => {
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-white block truncate">
+                      <div className="text-xs font-semibold text-white truncate">
                         {item.fileName ? (
                           <span>{item.fileName}</span>
                         ) : item.textContent ? (
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-slate-400 font-normal">{pick('Gửi:', 'Sent:', '发送：')}</span>
-                            {renderClickableText(item.textContent, true, 'text-emerald-300 underline font-semibold hover:text-white inline-flex items-center gap-1')}
-                          </div>
+                          renderClickableText(item.textContent, true, 'text-emerald-300 underline font-semibold hover:text-white inline-flex items-center gap-1')
                         ) : (
                           pick('Tệp tin', 'File', '文件')
                         )}
                       </div>
-                      <p className="text-[10px] text-slate-400 truncate mt-0.5">
-                        {pick('Tới:', 'To:', '发送给：')} <strong className="text-slate-300">{item.receiverName}</strong> • {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </p>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400 truncate mt-0.5 tabular-nums">
+                        <span className="truncate text-slate-300">{item.receiverName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={
+                          item.status === 'completed'
+                            ? 'text-emerald-400'
+                            : item.status === 'declined'
+                            ? 'text-rose-400'
+                            : 'text-amber-300'
+                        }>
+                          {item.status === 'completed'
+                            ? pick('Đã nhận', 'Received', '已接收')
+                            : item.status === 'declined'
+                            ? pick('Từ chối', 'Declined', '已拒绝')
+                            : pick('Chờ', 'Pending', '等待')}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {item.status === 'completed' && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> {pick('Đã nhận', 'Received', '已接收')}
-                      </span>
-                    )}
-                    {item.status === 'pending' && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 font-semibold">
-                        {pick('Đang chờ', 'Pending', '等待中')}
-                      </span>
-                    )}
-                    {item.status === 'declined' && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-300 border border-rose-500/20 font-semibold">
-                        {pick('Từ chối', 'Declined', '已拒绝')}
-                      </span>
-                    )}
-
-                    <button
-                      type="button"
-                      title={pick('Xóa bản ghi này', 'Delete this record', '删除此记录')}
-                      onClick={() => handleDeleteSentItem(item.id)}
-                      className="p-1 rounded text-slate-500 hover:text-rose-400 transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    title={pick('Xóa', 'Delete', '删除')}
+                    onClick={() => handleDeleteSentItem(item.id)}
+                    className="p-2 rounded-lg text-slate-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               );
             })}

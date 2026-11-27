@@ -5,13 +5,15 @@ import fs from 'fs';
 import multer from 'multer';
 import sharp from 'sharp';
 import nodemailer from 'nodemailer';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import { Readable } from 'stream';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
+import { registerStorageEngineRoutes } from './server/storageEngine.ts';
+import { attachWebRtcSignalingHub } from './server/signalingHub.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -97,10 +99,11 @@ function saveMetaFile() {
 
 // Dangerous extension blacklist
 const DANGEROUS_EXTENSIONS = new Set([
-  'exe', 'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'msc',
+  'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'msc',
   'ps1', 'ps1xml', 'ps2', 'ps2xml', 'psc1', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml',
   'sh', 'bash', 'csh', 'ksh', 'zsh',
   'msi', 'msp', 'mst', 'reg', 'scr', 'pif', 'com', 'hta', 'cpl', 'jar',
+  'apk', 'apkm', 'xapk', 'aab', 'dmg', 'pkg', 'appimage', 'deb', 'rpm', 'cab', 'crx', 'xpi',
   'dll', 'drv', 'sys', 'ocx', 'vxd',
   'iso', 'img', 'vhd', 'vhdx', 'lnk', 'gadget'
 ]);
@@ -401,8 +404,15 @@ async function startServer() {
       status: 'ok',
       service: 'CLSend API Server',
       timestamp: new Date().toISOString(),
-      maxUploadBytes: 250 * 1024 * 1024
+      maxUploadBytes: 2 * 1024 * 1024 * 1024
     });
+  });
+
+  // Backblaze B2 S3 Storage, Quota (1GB/user) & Zero-Trust SHA-256 Deduplication Engine
+  registerStorageEngineRoutes(app, {
+    uploadsDir: UPLOADS_DIR,
+    sanitizeFilename: sanitizeServerFilename,
+    checkDangerousExtension,
   });
 
   // Robust Multer error wrapper middleware for /api/upload
@@ -529,9 +539,10 @@ async function startServer() {
     });
   };
 
-  // Assembled chunk cache & concurrency lock for race-free multi-worker uploads
+  // Assembled chunk cache, O(1) chunk index tracker & concurrency lock for race-free multi-worker uploads
   const assembledFilesMap = new Map<string, any>();
   const assemblingSet = new Set<string>();
+  const uploadedChunkTracker = new Map<string, Set<number>>();
 
   const processChunkUpload = async (req: express.Request, res: express.Response) => {
     try {
@@ -577,13 +588,30 @@ async function startServer() {
       } catch {}
       fs.renameSync(chunkFile.path, indexedChunkPath);
 
-      // Check if all chunks from 0 to totalChunks - 1 are present
-      let allChunksPresent = true;
-      for (let i = 0; i < totalChunks; i++) {
-        const checkPath = path.join(CHUNKS_DIR, `${uploadId}_chunk_${i}`);
-        if (!fs.existsSync(checkPath)) {
-          allChunksPresent = false;
-          break;
+      // O(1) in-memory tracking eliminates O(N^2) stat syscalls on 1GB+ chunked uploads
+      let receivedSet = uploadedChunkTracker.get(uploadId);
+      if (!receivedSet) {
+        receivedSet = new Set<number>();
+        uploadedChunkTracker.set(uploadId, receivedSet);
+        if (uploadedChunkTracker.size > 500) {
+          const oldestKey = uploadedChunkTracker.keys().next().value;
+          if (oldestKey) uploadedChunkTracker.delete(oldestKey);
+        }
+      }
+      receivedSet.add(chunkIndex);
+
+      let allChunksPresent = receivedSet.size >= totalChunks;
+      if (allChunksPresent) {
+        // Verify on disk once tracker hits totalChunks (safety check against stale/restarted uploads)
+        for (let i = 0; i < totalChunks; i++) {
+          if (!receivedSet.has(i)) {
+            const checkPath = path.join(CHUNKS_DIR, `${uploadId}_chunk_${i}`);
+            if (!fs.existsSync(checkPath)) {
+              allChunksPresent = false;
+              break;
+            }
+            receivedSet.add(i);
+          }
         }
       }
 
@@ -592,7 +620,8 @@ async function startServer() {
           success: true,
           assembled: false,
           chunkIndex,
-          totalChunks
+          totalChunks,
+          receivedChunks: receivedSet.size
         });
       }
 
@@ -681,7 +710,8 @@ async function startServer() {
           throw pipeErr;
         }
 
-        // Clean up temporary chunk files concurrently in background
+        // Clean up temporary chunk files & tracker entry concurrently in background
+        uploadedChunkTracker.delete(uploadId);
         void Promise.all(
           Array.from({ length: totalChunks }, (_, i) =>
             fs.promises.unlink(path.join(CHUNKS_DIR, `${uploadId}_chunk_${i}`)).catch(() => {})
@@ -774,7 +804,8 @@ async function startServer() {
       return res.json({ success: true, assembled: true, file: assembledFilesMap.get(uploadId) });
     }
     const isAssembling = assemblingSet.has(uploadId);
-    return res.json({ success: true, assembled: false, isAssembling });
+    const receivedChunks = uploadedChunkTracker.get(uploadId)?.size || 0;
+    return res.json({ success: true, assembled: false, isAssembling, receivedChunks });
   });
 
   // Direct Base64 / JSON Upload Endpoint (Fail-safe fallback when multipart is blocked by Cloud Run proxy/IFrame)
@@ -1218,7 +1249,22 @@ async function startServer() {
   } catch {}
 
   const tgManifestCache = new Map<string, any>();
+  const tgManifestFetchInFlight = new Map<string, Promise<any | null>>();
   const tgFilePathCache = new Map<string, { fileUrl: string; fileSize?: number; expiresAt: number }>();
+
+  const fetchWithAbortTimeout = async (
+    url: string,
+    init: RequestInit = {},
+    timeoutMs = 30000
+  ): Promise<globalThis.Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const getSafeManifestId = (fileId: string) => fileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 
@@ -1271,7 +1317,11 @@ async function startServer() {
 
     if (fileId && botToken) {
       try {
-        const getFileRes = await fetch(`https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`);
+        const getFileRes = await fetchWithAbortTimeout(
+          `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`,
+          {},
+          15000
+        );
         const getFileData: any = await getFileRes.json();
         if (getFileData.ok && getFileData.result?.file_path) {
           const freshUrl = `https://api.telegram.org/file/bot${botToken}/${getFileData.result.file_path}`;
@@ -1335,7 +1385,7 @@ async function startServer() {
     try {
       const file = (req as any).file as Express.Multer.File | undefined;
       const botToken = String(req.body?.botToken || '').trim();
-      const chatId = String(req.body?.chatId || '@ClsendStorage').trim();
+      const chatId = String(req.body?.chatId || '-1003955291371').trim();
       const endpoint = ['sendAudio', 'sendVideo', 'sendDocument'].includes(req.body?.endpoint)
         ? req.body.endpoint
         : 'sendDocument';
@@ -1352,10 +1402,14 @@ async function startServer() {
       if (caption) form.append('caption', caption);
       if (endpoint === 'sendVideo') form.append('supports_streaming', 'true');
 
-      const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/${endpoint}`, {
-        method: 'POST',
-        body: form as any
-      });
+      const tgRes = await fetchWithAbortTimeout(
+        `https://api.telegram.org/bot${botToken}/${endpoint}`,
+        {
+          method: 'POST',
+          body: form as any
+        },
+        90000
+      );
       const data: any = await tgRes.json();
       return res.status(tgRes.ok ? 200 : tgRes.status).json(data);
     } catch (err: any) {
@@ -1372,20 +1426,57 @@ async function startServer() {
 
   const tgShardFetchInFlight = new Map<string, Promise<string | null>>();
 
+  // In-memory LRU hot slice cache (<= 20MB total) for instant <video> moov/mfra header & seek probes
+  const tgHotSliceCache = new Map<string, Buffer>();
+  let tgHotSliceCacheBytes = 0;
+  const MAX_TG_HOT_SLICE_BYTES = 20 * 1024 * 1024;
+  const MAX_HOT_SLICE_ENTRY_BYTES = 2 * 1024 * 1024;
+
+  const getHotSlice = (key: string): Buffer | undefined => {
+    const hit = tgHotSliceCache.get(key);
+    if (hit) {
+      // Refresh LRU order
+      tgHotSliceCache.delete(key);
+      tgHotSliceCache.set(key, hit);
+    }
+    return hit;
+  };
+
+  const setHotSlice = (key: string, buf: Buffer) => {
+    if (!buf || buf.length === 0 || buf.length > MAX_HOT_SLICE_ENTRY_BYTES) return;
+    const prev = tgHotSliceCache.get(key);
+    if (prev) {
+      tgHotSliceCacheBytes -= prev.length;
+      tgHotSliceCache.delete(key);
+    }
+    while (tgHotSliceCacheBytes + buf.length > MAX_TG_HOT_SLICE_BYTES && tgHotSliceCache.size > 0) {
+      const oldestKey = tgHotSliceCache.keys().next().value;
+      if (!oldestKey) break;
+      const oldestBuf = tgHotSliceCache.get(oldestKey);
+      if (oldestBuf) tgHotSliceCacheBytes -= oldestBuf.length;
+      tgHotSliceCache.delete(oldestKey);
+    }
+    tgHotSliceCache.set(key, buf);
+    tgHotSliceCacheBytes += buf.length;
+  };
+
   const trimTgCacheIfNeeded = () => {
     try {
+      const now = Date.now();
       const files = fs.readdirSync(TG_CACHE_DIR).map((f) => {
         const p = path.join(TG_CACHE_DIR, f);
         const st = fs.statSync(p);
         return { p, size: st.size, mtime: st.mtimeMs };
       });
       const total = files.reduce((acc, f) => acc + f.size, 0);
-      const MAX_TG_CACHE = 600 * 1024 * 1024;
+      const MAX_TG_CACHE = 550 * 1024 * 1024;
       if (total > MAX_TG_CACHE) {
         files.sort((a, b) => a.mtime - b.mtime);
         let freed = 0;
         for (const f of files) {
-          if (total - freed <= 400 * 1024 * 1024) break;
+          if (total - freed <= 350 * 1024 * 1024) break;
+          // Never evict shards touched/written in the last 30 seconds (actively streaming or downloading)
+          if (now - f.mtime < 30000) continue;
           try {
             fs.unlinkSync(f.p);
             freed += f.size;
@@ -1399,7 +1490,8 @@ async function startServer() {
     fileId: string,
     botToken: string,
     fallbackUrl = '',
-    headers: Record<string, string> = {}
+    headers: Record<string, string> = {},
+    timeoutMs = 35000
   ): Promise<globalThis.Response> => {
     let resolved = await resolveTelegramFileUrl(fileId, botToken, fallbackUrl, false);
     if (!resolved.fileUrl || !resolved.fileUrl.startsWith('https://api.telegram.org/file/bot')) {
@@ -1408,11 +1500,18 @@ async function startServer() {
     if (!resolved.fileUrl) {
       throw new Error('Could not resolve Telegram file URL');
     }
-    let upstreamRes = await fetch(resolved.fileUrl, { headers });
-    if (!upstreamRes.ok && (upstreamRes.status === 404 || upstreamRes.status === 403 || upstreamRes.status === 400) && fileId && botToken) {
+    let upstreamRes: globalThis.Response;
+    try {
+      upstreamRes = await fetchWithAbortTimeout(resolved.fileUrl, { headers }, timeoutMs);
+    } catch {
+      const refreshed = await resolveTelegramFileUrl(fileId, botToken, '', true);
+      if (!refreshed.fileUrl) throw new Error('Telegram upstream timeout');
+      upstreamRes = await fetchWithAbortTimeout(refreshed.fileUrl, { headers }, timeoutMs);
+    }
+    if (!upstreamRes.ok && upstreamRes.status !== 206 && (upstreamRes.status === 404 || upstreamRes.status === 403 || upstreamRes.status === 400) && fileId && botToken) {
       const refreshed = await resolveTelegramFileUrl(fileId, botToken, '', true);
       if (refreshed.fileUrl) {
-        upstreamRes = await fetch(refreshed.fileUrl, { headers });
+        upstreamRes = await fetchWithAbortTimeout(refreshed.fileUrl, { headers }, timeoutMs);
       }
     }
     return upstreamRes;
@@ -1496,21 +1595,73 @@ async function startServer() {
       return tgShardFetchInFlight.get(safeKey) || null;
     }
     const task = (async () => {
-      const tmpPath = `${targetPath}.tmp_${Date.now()}`;
+      const tmpPath = `${targetPath}.tmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       try {
-        const res = await fetchTelegramWithRetry(fileId, botToken, fallbackUrl);
-        if (!res.ok) return null;
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length === 0) return null;
-        fs.writeFileSync(tmpPath, buf);
-        if (fastStartExt && ['.mp4', '.m4v', '.mov'].includes(fastStartExt)) {
-          await ensureFastStartVideo(tmpPath).catch(() => {});
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            let finalBuf: Buffer | null = null;
+            const resolved = await resolveTelegramFileUrl(fileId, botToken, fallbackUrl, attempt > 0);
+            const totalSize = Number(resolved.fileSize || 0);
+
+            // Multi-socket 4x parallel Range fetch for files >= 3MB (Telegram throttles per TCP socket to ~0.5-1.5MB/s)
+            if (
+              totalSize >= 3 * 1024 * 1024 &&
+              resolved.fileUrl &&
+              resolved.fileUrl.startsWith('https://api.telegram.org/file/bot')
+            ) {
+              try {
+                const segCount = 4;
+                const segSize = Math.ceil(totalSize / segCount);
+                const segBuffers = await Promise.all(
+                  Array.from({ length: segCount }, async (_, idx) => {
+                    const start = idx * segSize;
+                    const end = Math.min(totalSize - 1, start + segSize - 1);
+                    if (start > end) return Buffer.alloc(0);
+                    const expected = end - start + 1;
+                    const segRes = await fetchWithAbortTimeout(
+                      resolved.fileUrl,
+                      { headers: { Range: `bytes=${start}-${end}` } },
+                      35000
+                    );
+                    if (segRes.status !== 206) {
+                      throw new Error(`SEGMENT_NON_206_${segRes.status}`);
+                    }
+                    const ab = await segRes.arrayBuffer();
+                    const b = Buffer.from(ab);
+                    if (b.length !== expected) {
+                      throw new Error(`SEGMENT_LEN_${b.length}_${expected}`);
+                    }
+                    return b;
+                  })
+                );
+                const joined = Buffer.concat(segBuffers);
+                if (joined.length === totalSize) {
+                  finalBuf = joined;
+                }
+              } catch {
+                finalBuf = null;
+              }
+            }
+
+            if (!finalBuf) {
+              const res = await fetchTelegramWithRetry(fileId, botToken, fallbackUrl, {}, 40000);
+              if (!res.ok) continue;
+              const buf = Buffer.from(await res.arrayBuffer());
+              if (buf.length === 0) continue;
+              finalBuf = buf;
+            }
+
+            fs.writeFileSync(tmpPath, finalBuf);
+            if (fastStartExt && ['.mp4', '.m4v', '.mov'].includes(fastStartExt)) {
+              await ensureFastStartVideo(tmpPath).catch(() => {});
+            }
+            fs.renameSync(tmpPath, targetPath);
+            trimTgCacheIfNeeded();
+            return targetPath;
+          } catch {
+            try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+          }
         }
-        fs.renameSync(tmpPath, targetPath);
-        trimTgCacheIfNeeded();
-        return targetPath;
-      } catch {
-        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
         return null;
       } finally {
         tgShardFetchInFlight.delete(safeKey);
@@ -1570,138 +1721,179 @@ async function startServer() {
         }
       }
 
-      // Check manifest cache first so Range requests on sharded videos never accidentally skip manifest resolution
+      // Check manifest cache first (with in-flight deduplication so concurrent <video> Range probes don't hit Telegram repeatedly)
       let manifest: any = fileId ? loadCachedManifest(fileId) : null;
       let resolvedFileSize: number | undefined;
 
-      if (!manifest) {
-        const resolved = await resolveTelegramFileUrl(fileId, effectiveBotToken, fileUrl, false);
-        fileUrl = resolved.fileUrl;
-        resolvedFileSize = resolved.fileSize;
+      // Fast path: if a >256KB single file is already cached on disk, skip remote Telegram getFile completely (3ms TTFB even after restart!)
+      const singleExt = path.extname(originalName).toLowerCase();
+      const preSingleKey = `single_${fileId}${singleExt || '.bin'}`.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140);
+      const preSinglePath = fileId ? path.join(TG_CACHE_DIR, preSingleKey) : '';
+      const hasPreCachedSingle = Boolean(
+        !manifest &&
+        preSinglePath &&
+        fs.existsSync(preSinglePath) &&
+        fs.statSync(preSinglePath).size > 256 * 1024
+      );
 
-        if (!fileUrl || !fileUrl.startsWith('https://api.telegram.org/file/bot')) {
+      if (!manifest && fileId && tgManifestFetchInFlight.has(fileId)) {
+        manifest = await tgManifestFetchInFlight.get(fileId);
+      }
+
+      if (!manifest && !hasPreCachedSingle) {
+        const resolvePromise = (async () => {
+          const resolved = await resolveTelegramFileUrl(fileId, effectiveBotToken, fileUrl, false);
+          let currentUrl = resolved.fileUrl;
+          resolvedFileSize = resolved.fileSize;
+
+          if (!currentUrl || !currentUrl.startsWith('https://api.telegram.org/file/bot')) {
+            return { manifest: null, fileUrl: currentUrl, resolvedFileSize, smallProbe: null as { probeRes: globalThis.Response; probeBuf: Buffer; totalKnownSize: number } | null };
+          }
+
+          if (
+            resolvedFileSize === undefined ||
+            resolvedFileSize <= 256 * 1024 ||
+            originalName.includes('.clsend_manifest')
+          ) {
+            let probeRes = await fetchWithAbortTimeout(currentUrl, { headers: { Range: 'bytes=0-65535' } }, 20000);
+            if (!probeRes.ok && probeRes.status !== 206 && (probeRes.status === 404 || probeRes.status === 403 || probeRes.status === 400) && fileId && effectiveBotToken) {
+              const refreshed = await resolveTelegramFileUrl(fileId, effectiveBotToken, '', true);
+              if (refreshed.fileUrl) {
+                currentUrl = refreshed.fileUrl;
+                probeRes = await fetchWithAbortTimeout(currentUrl, { headers: { Range: 'bytes=0-65535' } }, 20000);
+              }
+            }
+            if (probeRes.ok || probeRes.status === 206) {
+              const contentRangeHdr = probeRes.headers.get('content-range') || '';
+              const totalFromRange = contentRangeHdr.match(/\/(\d+)/)?.[1];
+              const totalKnownSize = totalFromRange
+                ? Number(totalFromRange)
+                : Number(probeRes.headers.get('content-length') || resolvedFileSize || 0);
+
+              if (totalKnownSize === 0 || totalKnownSize <= 256 * 1024 || originalName.includes('.clsend_manifest')) {
+                let probeBuf = Buffer.from(await probeRes.arrayBuffer());
+                if (probeRes.status === 206 && totalKnownSize > probeBuf.length && totalKnownSize <= 256 * 1024) {
+                  const fullProbeRes = await fetchWithAbortTimeout(currentUrl, {}, 20000);
+                  if (fullProbeRes.ok) {
+                    probeBuf = Buffer.from(await fullProbeRes.arrayBuffer());
+                  }
+                }
+
+                if (probeBuf.length > 0 && probeBuf.length <= 256 * 1024) {
+                  const firstByte = probeBuf.toString('utf-8', 0, Math.min(32, probeBuf.length)).trimStart();
+                  if (firstByte.startsWith('{')) {
+                    try {
+                      const parsed = JSON.parse(probeBuf.toString('utf-8'));
+                      if (
+                        parsed &&
+                        (parsed.schema === 'clsend_tg_manifest_v2' ||
+                          (Array.isArray(parsed.shards) && parsed.shards.length > 0) ||
+                          (parsed.totalParts && Array.isArray(parsed.parts)))
+                      ) {
+                        if (fileId) saveCachedManifest(fileId, parsed);
+                        return { manifest: parsed, fileUrl: currentUrl, resolvedFileSize, smallProbe: null };
+                      }
+                    } catch {}
+                  }
+                }
+
+                const isCompleteSmallPayload =
+                  probeRes.status === 200 || (totalKnownSize > 0 && probeBuf.length >= totalKnownSize);
+                if (isCompleteSmallPayload && probeBuf.length > 0 && probeBuf.length <= 256 * 1024) {
+                  return { manifest: null, fileUrl: currentUrl, resolvedFileSize, smallProbe: { probeRes, probeBuf, totalKnownSize } };
+                }
+              }
+            }
+          }
+
+          return { manifest: null, fileUrl: currentUrl, resolvedFileSize, smallProbe: null };
+        })();
+
+        if (fileId) {
+          tgManifestFetchInFlight.set(
+            fileId,
+            resolvePromise.then((r) => r.manifest).catch(() => null)
+          );
+        }
+        let resolvedOutcome: Awaited<typeof resolvePromise>;
+        try {
+          resolvedOutcome = await resolvePromise;
+        } finally {
+          if (fileId) tgManifestFetchInFlight.delete(fileId);
+        }
+
+        manifest = resolvedOutcome.manifest;
+        fileUrl = resolvedOutcome.fileUrl;
+        resolvedFileSize = resolvedOutcome.resolvedFileSize;
+
+        if (!manifest && (!fileUrl || !fileUrl.startsWith('https://api.telegram.org/file/bot'))) {
           return res.status(400).json({ success: false, error: 'URL Telegram không hợp lệ hoặc thiếu fileId/botToken.' });
         }
 
-        // Probe tiny or unknown-size Telegram payloads via Range=0-65535 so sharded video manifests are ALWAYS detected
-        // even when file_size metadata is absent or Range headers are present on <video>.
-        if (
-          resolvedFileSize === undefined ||
-          resolvedFileSize <= 256 * 1024 ||
-          originalName.includes('.clsend_manifest')
-        ) {
-          let probeRes = await fetch(fileUrl, { headers: { Range: 'bytes=0-65535' } });
-          if (!probeRes.ok && probeRes.status !== 206 && (probeRes.status === 404 || probeRes.status === 403 || probeRes.status === 400) && fileId && effectiveBotToken) {
-            const refreshed = await resolveTelegramFileUrl(fileId, effectiveBotToken, '', true);
-            if (refreshed.fileUrl) {
-              fileUrl = refreshed.fileUrl;
-              probeRes = await fetch(fileUrl, { headers: { Range: 'bytes=0-65535' } });
-            }
+        if (!manifest && resolvedOutcome.smallProbe) {
+          const { probeRes, probeBuf } = resolvedOutcome.smallProbe;
+          let outBuf = probeBuf;
+          let magicMime = detectMagicMime(outBuf);
+          if (
+            isInline &&
+            originalName.toLowerCase().endsWith('.gif') &&
+            (magicMime === 'video/mp4' || magicMime === 'video/webm')
+          ) {
+            const tempSrc = path.join(TG_CACHE_DIR, `small_${(fileId || 'tmp').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)}.mp4`);
+            try {
+              if (!fs.existsSync(tempSrc) || fs.statSync(tempSrc).size === 0) {
+                fs.writeFileSync(tempSrc, probeBuf);
+              }
+              const convertedGif = await ensureGifFromCachedMedia(tempSrc);
+              if (convertedGif && fs.existsSync(convertedGif)) {
+                outBuf = fs.readFileSync(convertedGif);
+                magicMime = 'image/gif';
+              }
+            } catch {}
           }
-          if (probeRes.ok || probeRes.status === 206) {
-            const contentRangeHdr = probeRes.headers.get('content-range') || '';
-            const totalFromRange = contentRangeHdr.match(/\/(\d+)/)?.[1];
-            const totalKnownSize = totalFromRange
-              ? Number(totalFromRange)
-              : Number(probeRes.headers.get('content-length') || resolvedFileSize || 0);
 
-            if (totalKnownSize === 0 || totalKnownSize <= 256 * 1024 || originalName.includes('.clsend_manifest')) {
-              let probeBuf = Buffer.from(await probeRes.arrayBuffer());
-              // If upstream returned a partial 206 slice of a small JSON (>64KB up to 256KB), fetch full JSON
-              if (probeRes.status === 206 && totalKnownSize > probeBuf.length && totalKnownSize <= 256 * 1024) {
-                const fullProbeRes = await fetch(fileUrl);
-                if (fullProbeRes.ok) {
-                  probeBuf = Buffer.from(await fullProbeRes.arrayBuffer());
-                }
-              }
+          const smallSize = outBuf.length;
+          const smallMime = magicMime || resolveMimeFromFilename(originalName, probeRes.headers.get('content-type') || 'application/octet-stream');
+          const safeAscii = originalName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '');
+          const dispositionType = isInline ? 'inline' : 'attachment';
 
-              if (probeBuf.length > 0 && probeBuf.length <= 256 * 1024) {
-                const firstByte = probeBuf.toString('utf-8', 0, Math.min(32, probeBuf.length)).trimStart();
-                if (firstByte.startsWith('{')) {
-                  try {
-                    const parsed = JSON.parse(probeBuf.toString('utf-8'));
-                    if (
-                      parsed &&
-                      (parsed.schema === 'clsend_tg_manifest_v2' ||
-                        (Array.isArray(parsed.shards) && parsed.shards.length > 0) ||
-                        (parsed.totalParts && Array.isArray(parsed.parts)))
-                    ) {
-                      manifest = parsed;
-                      if (fileId) saveCachedManifest(fileId, manifest);
-                    }
-                  } catch {}
-                }
-              }
+          res.setHeader('Content-Type', smallMime);
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+          res.setHeader(
+            'Content-Disposition',
+            `${dispositionType}; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(originalName)}`
+          );
 
-              // If it was NOT a manifest and we already have the full payload (<= 256KB), serve directly
-              const isCompleteSmallPayload =
-                probeRes.status === 200 || (totalKnownSize > 0 && probeBuf.length >= totalKnownSize);
-              if (!manifest && isCompleteSmallPayload && probeBuf.length > 0 && probeBuf.length <= 256 * 1024) {
-                let outBuf = probeBuf;
-                let magicMime = detectMagicMime(outBuf);
-                if (
-                  isInline &&
-                  originalName.toLowerCase().endsWith('.gif') &&
-                  (magicMime === 'video/mp4' || magicMime === 'video/webm')
-                ) {
-                  const tempSrc = path.join(TG_CACHE_DIR, `small_${(fileId || 'tmp').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)}.mp4`);
-                  try {
-                    if (!fs.existsSync(tempSrc) || fs.statSync(tempSrc).size === 0) {
-                      fs.writeFileSync(tempSrc, probeBuf);
-                    }
-                    const convertedGif = await ensureGifFromCachedMedia(tempSrc);
-                    if (convertedGif && fs.existsSync(convertedGif)) {
-                      outBuf = fs.readFileSync(convertedGif);
-                      magicMime = 'image/gif';
-                    }
-                  } catch {}
-                }
-
-                const smallSize = outBuf.length;
-                const smallMime = magicMime || resolveMimeFromFilename(originalName, probeRes.headers.get('content-type') || 'application/octet-stream');
-                const safeAscii = originalName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '');
-                const dispositionType = isInline ? 'inline' : 'attachment';
-
-                res.setHeader('Content-Type', smallMime);
-                res.setHeader('Accept-Ranges', 'bytes');
-                res.setHeader('Cache-Control', 'public, max-age=3600');
-                res.setHeader('Access-Control-Allow-Origin', '*');
-                res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
-                res.setHeader(
-                  'Content-Disposition',
-                  `${dispositionType}; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(originalName)}`
-                );
-
-                if (req.method === 'HEAD') {
-                  res.setHeader('Content-Length', smallSize);
-                  return res.status(200).end();
-                }
-
-                const rangeHeader = req.headers.range;
-                if (rangeHeader && smallSize > 0) {
-                  const parsedRange = parseByteRange(rangeHeader, smallSize, smallSize);
-                  if (!parsedRange.valid) {
-                    res.status(416).setHeader('Content-Range', `bytes */${smallSize}`);
-                    return res.end();
-                  }
-                  const slice = outBuf.subarray(parsedRange.start, parsedRange.end + 1);
-                  res.status(206);
-                  res.setHeader('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${smallSize}`);
-                  res.setHeader('Content-Length', slice.length);
-                  return res.send(slice);
-                }
-
-                res.setHeader('Content-Length', smallSize);
-                return res.status(200).send(outBuf);
-              }
-            }
+          if (req.method === 'HEAD') {
+            res.setHeader('Content-Length', smallSize);
+            return res.status(200).end();
           }
+
+          const rangeHeader = req.headers.range;
+          if (rangeHeader && smallSize > 0) {
+            const parsedRange = parseByteRange(rangeHeader, smallSize, smallSize);
+            if (!parsedRange.valid) {
+              res.status(416).setHeader('Content-Range', `bytes */${smallSize}`);
+              return res.end();
+            }
+            const slice = outBuf.subarray(parsedRange.start, parsedRange.end + 1);
+            res.status(206);
+            res.setHeader('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${smallSize}`);
+            res.setHeader('Content-Length', slice.length);
+            return res.send(slice);
+          }
+
+          res.setHeader('Content-Length', smallSize);
+          return res.status(200).send(outBuf);
         }
       }
 
       // -----------------------------------------------------------------------
       // SHARDED MANIFEST STREAMING (v2 multi-bot shards + legacy v1 parts)
-      // Full HTTP 206 Partial Content byte-range slicing with cached shards!
+      // Full HTTP 206 Partial Content byte-range slicing with fast Range pass-through & shard prefetch!
       // -----------------------------------------------------------------------
       if (manifest) {
         const totalSize = Number(manifest.size || 0);
@@ -1726,9 +1918,10 @@ async function startServer() {
         }
 
         // Build normalized shard descriptor list with byte offsets
-        let shardList: Array<{ start: number; end: number; size: number; fileId: string; botToken: string }> = [];
+        let shardList: Array<{ idx: number; start: number; end: number; size: number; fileId: string; botToken: string }> = [];
         if (manifest.schema === 'clsend_tg_manifest_v2' && Array.isArray(manifest.shards)) {
-          shardList = manifest.shards.map((s: any) => ({
+          shardList = manifest.shards.map((s: any, idx: number) => ({
+            idx,
             start: Number(s.start),
             end: Number(s.end),
             size: Number(s.size),
@@ -1742,6 +1935,7 @@ async function startServer() {
             const isLast = idx === manifest.parts.length - 1;
             const sz = isLast && totalSize > 0 ? Math.max(0, totalSize - offset) : estChunk;
             const entry = {
+              idx,
               start: offset,
               end: offset + sz,
               size: sz,
@@ -1753,13 +1947,26 @@ async function startServer() {
           });
         }
 
+        // Check quickly if first overlapping shard is already cached on disk so we can serve larger 8MB Range windows immediately
+        const firstOverlapShard = shardList.find(
+          (shard) => totalSize <= 0 || shard.end > Number((req.headers.range || '').replace(/^bytes=/i, '').split('-')[0] || 0)
+        );
+        const firstOverlapCached = firstOverlapShard
+          ? (() => {
+              const p = path.join(TG_CACHE_DIR, `shard_${firstOverlapShard.fileId}`.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140));
+              try { return fs.existsSync(p) && fs.statSync(p).size >= firstOverlapShard.size; } catch { return false; }
+            })()
+          : false;
+
         const rangeHeader = req.headers.range;
         let reqStart = 0;
         let reqEnd = totalSize > 0 ? totalSize - 1 : 0;
         let isPartial = false;
 
         if (rangeHeader && totalSize > 0) {
-          const parsedRange = parseByteRange(rangeHeader, totalSize, 8 * 1024 * 1024);
+          // 8MB window when cached on local disk (zero extra round-trips), 4MB live-piped window when cold
+          const adaptiveOpenCap = firstOverlapCached ? 8 * 1024 * 1024 : 4 * 1024 * 1024;
+          const parsedRange = parseByteRange(rangeHeader, totalSize, adaptiveOpenCap);
           if (!parsedRange.valid) {
             res.status(416).setHeader('Content-Range', `bytes */${totalSize}`);
             return res.end();
@@ -1769,44 +1976,304 @@ async function startServer() {
           isPartial = true;
         }
 
+        // Non-blocking CDN file_path pre-warm for first 4 shards + last shard so parallel workers & tail moov probes skip serial getFile waits
+        if (shardList.length > 0) {
+          const warmCount = Math.min(4, shardList.length);
+          for (let w = 0; w < warmCount; w++) {
+            void resolveTelegramFileUrl(shardList[w].fileId, shardList[w].botToken, '', false).catch(() => {});
+          }
+          if (shardList.length > warmCount) {
+            const lastShard = shardList[shardList.length - 1];
+            void resolveTelegramFileUrl(lastShard.fileId, lastShard.botToken, '', false).catch(() => {});
+          }
+        }
+
         const overlappingShards = shardList.filter(
           (shard) => totalSize <= 0 || (shard.end > reqStart && shard.start <= reqEnd)
         );
 
-        // Pre-cache / verify overlapping shards BEFORE committing 206 headers so any failure yields clean HTTP error
-        const shardPaths: Array<{ shard: typeof shardList[0]; filePath: string }> = [];
+        // Background-warm up to 2 NEXT shards (never re-download the active shard we just streamed via Range!)
+        const scheduleNextShardPrefetch = (baseIdx: number) => {
+          for (let ahead = 1; ahead <= 2; ahead++) {
+            if (tgShardFetchInFlight.size >= 2) break;
+            const targetShard = shardList[baseIdx + ahead];
+            if (!targetShard) continue;
+            void ensureCachedTelegramFile(
+              `shard_${targetShard.fileId}`,
+              targetShard.fileId,
+              targetShard.botToken
+            ).catch(() => {});
+          }
+        };
+
         if (isPartial) {
-          for (const shard of overlappingShards) {
-            const cachedPath = await ensureCachedTelegramFile(
-              `shard_${shard.fileId}`,
-              shard.fileId,
-              shard.botToken
-            );
-            if (!cachedPath) {
+          type SlicePlanItem = {
+            shard: typeof shardList[0];
+            filePath?: string;
+            buffer?: Buffer;
+            streamRes?: globalThis.Response;
+            segmentedStreams?: {
+              firstRes: globalThis.Response;
+              tailPromises: Array<Promise<Buffer | null>>;
+            };
+            collectHotKey?: string;
+            localStart: number;
+            localEnd: number;
+          };
+          const sliceChunks: SlicePlanItem[] = [];
+          const totalReqLen = reqEnd - reqStart + 1;
+          const isSmallMetadataProbe = totalReqLen <= 512 * 1024;
+
+          // Resolve overlapping slices: hot LRU RAM -> local disk shard -> 4-socket live-piped Telegram CDN stream!
+          const resolvedSlices = await Promise.all(
+            overlappingShards.map(async (shard): Promise<SlicePlanItem | null> => {
+              const localStart = Math.max(0, reqStart - shard.start);
+              const localEnd = Math.min(shard.size - 1, reqEnd - shard.start);
+              if (localEnd < localStart) return null;
+
+              const expectedSliceLen = localEnd - localStart + 1;
+              const hotKey = `${shard.fileId}:${localStart}-${localEnd}`;
+              if (expectedSliceLen <= MAX_HOT_SLICE_ENTRY_BYTES) {
+                const hotBuf = getHotSlice(hotKey);
+                if (hotBuf && hotBuf.length === expectedSliceLen) {
+                  return { shard, buffer: hotBuf, localStart, localEnd };
+                }
+              }
+
+              const safeShardKey = `shard_${shard.fileId}`.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140);
+              const cachedPath = path.join(TG_CACHE_DIR, safeShardKey);
+              if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size >= shard.size) {
+                return { shard, filePath: cachedPath, localStart, localEnd };
+              }
+
+              // Multi-socket 4x parallel Range pipeline for cold >= 2MB slices: streams sub-chunk 0 LIVE while 1..3 download in parallel!
+              if (expectedSliceLen >= 2 * 1024 * 1024 && expectedSliceLen <= 8 * 1024 * 1024) {
+                try {
+                  const subCount = 4;
+                  const subSize = Math.ceil(expectedSliceLen / subCount);
+                  const subRanges: Array<{ start: number; end: number; len: number }> = [];
+                  for (let sIdx = 0; sIdx < subCount; sIdx++) {
+                    const sStart = localStart + sIdx * subSize;
+                    const sEnd = Math.min(localEnd, sStart + subSize - 1);
+                    if (sStart <= sEnd) {
+                      subRanges.push({ start: sStart, end: sEnd, len: sEnd - sStart + 1 });
+                    }
+                  }
+                  if (subRanges.length > 1) {
+                    const firstPromise = fetchTelegramWithRetry(
+                      shard.fileId,
+                      shard.botToken,
+                      '',
+                      { Range: `bytes=${subRanges[0].start}-${subRanges[0].end}` },
+                      30000
+                    );
+                    const tailPromises = subRanges.slice(1).map(async (sr): Promise<Buffer | null> => {
+                      try {
+                        const r = await fetchTelegramWithRetry(
+                          shard.fileId,
+                          shard.botToken,
+                          '',
+                          { Range: `bytes=${sr.start}-${sr.end}` },
+                          30000
+                        );
+                        if (r.status !== 206) return null;
+                        const b = Buffer.from(await r.arrayBuffer());
+                        return b.length === sr.len ? b : null;
+                      } catch {
+                        return null;
+                      }
+                    });
+                    const firstRes = await firstPromise;
+                    const firstLen = Number(firstRes.headers.get('content-length') || 0);
+                    if (
+                      firstRes.status === 206 &&
+                      firstRes.body &&
+                      (firstLen === 0 || firstLen === subRanges[0].len)
+                    ) {
+                      return {
+                        shard,
+                        segmentedStreams: { firstRes, tailPromises },
+                        localStart,
+                        localEnd
+                      };
+                    }
+                    try { void firstRes.body?.cancel(); } catch {}
+                  }
+                } catch {}
+              }
+
+              // Fast exact single-range live stream from Telegram CDN (<= 8MB)
+              if (expectedSliceLen <= 8 * 1024 * 1024) {
+                try {
+                  const rangeRes = await fetchTelegramWithRetry(
+                    shard.fileId,
+                    shard.botToken,
+                    '',
+                    { Range: `bytes=${localStart}-${localEnd}` },
+                    30000
+                  );
+                  const upstreamLen = Number(rangeRes.headers.get('content-length') || 0);
+                  if (
+                    rangeRes.status === 206 &&
+                    rangeRes.body &&
+                    (upstreamLen === 0 || upstreamLen === expectedSliceLen)
+                  ) {
+                    return {
+                      shard,
+                      streamRes: rangeRes,
+                      collectHotKey: expectedSliceLen <= MAX_HOT_SLICE_ENTRY_BYTES ? hotKey : undefined,
+                      localStart,
+                      localEnd
+                    };
+                  }
+                  if (rangeRes.status === 206 || rangeRes.ok) {
+                    const ab = await rangeRes.arrayBuffer();
+                    const buf = Buffer.from(ab);
+                    const finalBuf = rangeRes.status === 200 && buf.length >= localEnd + 1
+                      ? buf.subarray(localStart, localEnd + 1)
+                      : buf;
+                    if (finalBuf.length === expectedSliceLen) {
+                      if (expectedSliceLen <= MAX_HOT_SLICE_ENTRY_BYTES) {
+                        setHotSlice(hotKey, finalBuf);
+                      }
+                      return { shard, buffer: finalBuf, localStart, localEnd };
+                    }
+                  }
+                } catch {}
+              }
+
+              const inFlight = tgShardFetchInFlight.get(safeShardKey);
+              if (inFlight) {
+                const awaitedPath = await inFlight;
+                if (awaitedPath && fs.existsSync(awaitedPath)) {
+                  return { shard, filePath: awaitedPath, localStart, localEnd };
+                }
+              }
+
+              const fullCachedPath = await ensureCachedTelegramFile(
+                `shard_${shard.fileId}`,
+                shard.fileId,
+                shard.botToken
+              );
+              if (!fullCachedPath) return null;
+              return { shard, filePath: fullCachedPath, localStart, localEnd };
+            })
+          );
+
+          for (const item of resolvedSlices) {
+            if (!item) {
               return res.status(502).json({ success: false, error: 'Không thể tải mảnh video từ Telegram.' });
             }
-            shardPaths.push({ shard, filePath: cachedPath });
+            sliceChunks.push(item);
           }
 
           res.status(206);
           res.setHeader('Content-Range', `bytes ${reqStart}-${reqEnd}/${totalSize}`);
           res.setHeader('Content-Length', (reqEnd - reqStart) + 1);
+          if (typeof (res as any).flushHeaders === 'function') {
+            try { (res as any).flushHeaders(); } catch {}
+          }
 
           let clientAborted = false;
           res.on('close', () => {
             clientAborted = true;
           });
 
-          for (const { shard, filePath: shardFilePath } of shardPaths) {
-            if (clientAborted) break;
-            const localStart = Math.max(0, reqStart - shard.start);
-            const localEnd = Math.min(shard.size - 1, reqEnd - shard.start);
-            if (localEnd < localStart) continue;
+          const pipeWebResponse = async (webRes: globalThis.Response, hotCollectKey?: string, expectedHotTotal?: number) => {
+            if (!webRes.body) return;
+            const hotCollect: Buffer[] | null = hotCollectKey ? [] : null;
+            let totalHotLen = 0;
+            await new Promise<void>((resolve, reject) => {
+              const readable = Readable.fromWeb(webRes.body as any);
+              const onClose = () => {
+                try { readable.destroy(); } catch {}
+                resolve();
+              };
+              res.once('close', onClose);
+              readable.on('data', (chunk: Buffer) => {
+                if (hotCollect) {
+                  const bufChunk = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                  totalHotLen += bufChunk.length;
+                  if (totalHotLen <= MAX_HOT_SLICE_ENTRY_BYTES) {
+                    hotCollect.push(bufChunk);
+                  }
+                }
+                if (!res.write(chunk)) {
+                  readable.pause();
+                  res.once('drain', () => readable.resume());
+                }
+              });
+              readable.on('end', () => {
+                res.removeListener('close', onClose);
+                if (hotCollect && hotCollectKey && expectedHotTotal && totalHotLen === expectedHotTotal) {
+                  setHotSlice(hotCollectKey, Buffer.concat(hotCollect));
+                }
+                resolve();
+              });
+              readable.on('error', (err) => {
+                res.removeListener('close', onClose);
+                reject(err);
+              });
+            });
+          };
+
+          for (const item of sliceChunks) {
+            if (clientAborted) {
+              if (item.streamRes?.body) {
+                try { void item.streamRes.body.cancel(); } catch {}
+              }
+              if (item.segmentedStreams?.firstRes?.body) {
+                try { void item.segmentedStreams.firstRes.body.cancel(); } catch {}
+              }
+              break;
+            }
+            if (item.segmentedStreams) {
+              await pipeWebResponse(item.segmentedStreams.firstRes);
+              for (const tailPromise of item.segmentedStreams.tailPromises) {
+                if (clientAborted) break;
+                const segBuf = await tailPromise;
+                if (!segBuf) {
+                  try { res.destroy(new Error('Segmented Telegram slice failed')); } catch {}
+                  return;
+                }
+                if (!res.write(segBuf)) {
+                  await new Promise<void>((resolve) => {
+                    const onDone = () => {
+                      res.removeListener('close', onDone);
+                      res.removeListener('drain', onDone);
+                      resolve();
+                    };
+                    res.once('drain', onDone);
+                    res.once('close', onDone);
+                  });
+                }
+              }
+              continue;
+            }
+            if (item.streamRes && item.streamRes.body) {
+              await pipeWebResponse(item.streamRes, item.collectHotKey, item.localEnd - item.localStart + 1);
+              continue;
+            }
+            if (item.buffer) {
+              if (!res.write(item.buffer)) {
+                await new Promise<void>((resolve) => {
+                  const onDone = () => {
+                    res.removeListener('close', onDone);
+                    res.removeListener('drain', onDone);
+                    resolve();
+                  };
+                  res.once('drain', onDone);
+                  res.once('close', onDone);
+                });
+              }
+              continue;
+            }
+            if (!item.filePath) continue;
 
             await new Promise<void>((resolve, reject) => {
-              const stream = fs.createReadStream(shardFilePath, {
-                start: localStart,
-                end: localEnd,
+              const stream = fs.createReadStream(item.filePath!, {
+                start: item.localStart,
+                end: item.localEnd,
                 highWaterMark: 256 * 1024
               });
               const onClose = () => {
@@ -1830,20 +2297,87 @@ async function startServer() {
               });
             });
           }
+
+          if (!clientAborted && !isSmallMetadataProbe && overlappingShards.length > 0 && reqStart > 0) {
+            scheduleNextShardPrefetch(overlappingShards[overlappingShards.length - 1].idx);
+          }
+
           return res.end();
         }
 
-        // Full non-Range download stream across shards
+        // Full non-Range download stream across shards (flush headers immediately + 5-shard ahead 4x-parallel pipeline)
         res.status(200);
         if (totalSize > 0) res.setHeader('Content-Length', totalSize);
+        if (typeof (res as any).flushHeaders === 'function') {
+          try { (res as any).flushHeaders(); } catch {}
+        }
 
         let clientAborted = false;
         res.on('close', () => {
           clientAborted = true;
         });
 
-        for (const shard of overlappingShards) {
+        for (let i = 0; i < overlappingShards.length; i++) {
           if (clientAborted) break;
+          const shard = overlappingShards[i];
+          // Pipeline next 5 shards in parallel (each using 4 Range sockets) while streaming current shard
+          for (let ahead = 1; ahead <= 5; ahead++) {
+            const nextShard = overlappingShards[i + ahead];
+            if (nextShard) {
+              void ensureCachedTelegramFile(`shard_${nextShard.fileId}`, nextShard.fileId, nextShard.botToken).catch(() => {});
+            }
+          }
+          const safeShardKey = `shard_${shard.fileId}`.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140);
+          const diskShardPath = path.join(TG_CACHE_DIR, safeShardKey);
+          const alreadyCachedOnDisk = fs.existsSync(diskShardPath) && fs.statSync(diskShardPath).size >= shard.size;
+
+          // If shard 0 isn't cached yet, pipe it live immediately in 4MB chunks so download starts in ~250ms instead of waiting 10s
+          if (!alreadyCachedOnDisk && shard.size >= 2 * 1024 * 1024) {
+            let liveStreamedOk = false;
+            try {
+              const partSize = 4 * 1024 * 1024;
+              const ranges: Array<{ s: number; e: number; len: number }> = [];
+              for (let c = 0; c < shard.size; c += partSize) {
+                const e = Math.min(shard.size - 1, c + partSize - 1);
+                ranges.push({ s: c, e, len: e - c + 1 });
+              }
+              const subPromises = ranges.map((rg) =>
+                fetchTelegramWithRetry(shard.fileId, shard.botToken, '', { Range: `bytes=${rg.s}-${rg.e}` }, 30000)
+              );
+              for (let rIdx = 0; rIdx < subPromises.length; rIdx++) {
+                if (clientAborted) break;
+                const subRes = await subPromises[rIdx];
+                if (subRes.status !== 206 || !subRes.body) {
+                  throw new Error('LIVE_200_SUB_NON_206');
+                }
+                await new Promise<void>((resolve, reject) => {
+                  const readable = Readable.fromWeb(subRes.body as any);
+                  const onClose = () => {
+                    try { readable.destroy(); } catch {}
+                    resolve();
+                  };
+                  res.once('close', onClose);
+                  readable.on('data', (chunk) => {
+                    if (!res.write(chunk)) {
+                      readable.pause();
+                      res.once('drain', () => readable.resume());
+                    }
+                  });
+                  readable.on('end', () => {
+                    res.removeListener('close', onClose);
+                    resolve();
+                  });
+                  readable.on('error', (err) => {
+                    res.removeListener('close', onClose);
+                    reject(err);
+                  });
+                });
+              }
+              liveStreamedOk = true;
+            } catch {}
+            if (liveStreamedOk) continue;
+          }
+
           const cachedPath = await ensureCachedTelegramFile(
             `shard_${shard.fileId}`,
             shard.fileId,
@@ -1881,20 +2415,30 @@ async function startServer() {
 
       // -----------------------------------------------------------------------
       // SINGLE-FILE TELEGRAM STREAMING (GIF / Video / Audio <= 20MB)
-      // Cache locally on Range/inline playback so MP4 faststart & 206 seeking work 100%!
+      // Serve immediately from disk if cached, OR live-pipe HTTP Range directly without blocking on 15MB buffering!
       // -----------------------------------------------------------------------
       const ext = path.extname(originalName).toLowerCase();
       const isMediaPreview = isInline || Boolean(req.headers.range);
+      const isGifInline = isInline && ext === '.gif';
+      const singleCacheKey = `single_${fileId}${ext || '.bin'}`.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140);
+      const existingSinglePath = path.join(TG_CACHE_DIR, singleCacheKey);
+      const hasCachedSingleOnDisk = Boolean(fileId && fs.existsSync(existingSinglePath) && fs.statSync(existingSinglePath).size > 0);
+      const needsBlockingSingleCache =
+        hasCachedSingleOnDisk ||
+        isGifInline ||
+        (resolvedFileSize !== undefined && resolvedFileSize <= 256 * 1024);
 
-      if (isMediaPreview && fileId && effectiveBotToken) {
+      if (fileId && ((isMediaPreview && effectiveBotToken && needsBlockingSingleCache) || hasPreCachedSingle)) {
         const fastExt = ['.mp4', '.m4v', '.mov'].includes(ext) ? ext : '';
-        const cachedSinglePath = await ensureCachedTelegramFile(
-          `single_${fileId}${ext || '.bin'}`,
-          fileId,
-          effectiveBotToken,
-          fileUrl,
-          fastExt
-        );
+        const cachedSinglePath = hasCachedSingleOnDisk
+          ? existingSinglePath
+          : await ensureCachedTelegramFile(
+              `single_${fileId}${ext || '.bin'}`,
+              fileId,
+              effectiveBotToken,
+              fileUrl,
+              fastExt
+            );
 
         if (cachedSinglePath && fs.existsSync(cachedSinglePath)) {
           let servePath = cachedSinglePath;
@@ -1986,19 +2530,33 @@ async function startServer() {
         }
       }
 
-      // Direct proxy fallback if no fileId/cache available
+      // Ensure fileUrl is resolved when falling through to direct live proxy pipe
+      if ((!fileUrl || !fileUrl.startsWith('https://api.telegram.org/file/bot')) && fileId && effectiveBotToken) {
+        const resolvedDirect = await resolveTelegramFileUrl(fileId, effectiveBotToken, '', false);
+        fileUrl = resolvedDirect.fileUrl;
+      }
+
+      // Direct live proxy pipe (zero-buffering HTTP Range 206 pass-through!)
       const headers: Record<string, string> = {};
       if (req.headers.range) {
         headers['range'] = req.headers.range;
       }
 
-      let upstreamRes = await fetch(fileUrl, { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers });
+      let upstreamRes = await fetchWithAbortTimeout(
+        fileUrl,
+        { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers },
+        35000
+      );
 
       if (!upstreamRes.ok && (upstreamRes.status === 404 || upstreamRes.status === 403 || upstreamRes.status === 400) && fileId && effectiveBotToken) {
         const refreshed = await resolveTelegramFileUrl(fileId, effectiveBotToken, '', true);
         if (refreshed.fileUrl) {
           fileUrl = refreshed.fileUrl;
-          upstreamRes = await fetch(fileUrl, { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers });
+          upstreamRes = await fetchWithAbortTimeout(
+            fileUrl,
+            { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers },
+            35000
+          );
         }
       }
 
@@ -2033,6 +2591,10 @@ async function startServer() {
 
       if (req.method === 'HEAD') {
         return res.end();
+      }
+
+      if (typeof (res as any).flushHeaders === 'function') {
+        try { (res as any).flushHeaders(); } catch {}
       }
 
       if (upstreamRes.body) {
@@ -2096,7 +2658,10 @@ async function startServer() {
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 120000);
-      const upstreamHeaders: Record<string, string> = {};
+      const upstreamHeaders: Record<string, string> = {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'accept': '*/*',
+      };
       if (req.headers.range) upstreamHeaders['range'] = String(req.headers.range);
 
       let upstreamRes: globalThis.Response;
@@ -3256,7 +3821,7 @@ Return strictly valid JSON:
         return out;
       };
 
-      const criticalRegex = new RegExp(`${B_START}(?:hentai|porn(?:o|ography)?|phim\\s+sex|clip\\s+nóng|lộ\\s+clip|khiêu\\s+dâm|tự\\s+tử|giết\\s+người|cắt\\s+cổ|chế\\s+tạo\\s+bom|trojan|phishing|kill\\s+yourself|kys)${B_END}|\\.(?:exe|bat|vbs|scr)(?=$|[^a-zA-Z0-9])`, 'i');
+      const criticalRegex = new RegExp(`${B_START}(?:hentai|porn(?:o|ography)?|phim\\s+sex|clip\\s+nóng|lộ\\s+clip|khiêu\\s+dâm|tự\\s+tử|giết\\s+người|cắt\\s+cổ|chế\\s+tạo\\s+bom|trojan|phishing|kill\\s+yourself|kys)${B_END}|\\.(?:bat|vbs|scr)(?=$|[^a-zA-Z0-9])`, 'i');
       const heavyRegex = new RegExp(`${B_START}(?:bắc\\s+kỳ|nam\\s+kỳ|trung\\s+kỳ|bắc\\s+cầy|nam\\s+cầy|gạ\\s+tình|gạ\\s+gẫm|show\\s+hàng|chat\\s+sex|doxx|số\\s+cccd|số\\s+cmnd|địa\\s+chỉ\\s+nhà|tôi\\s+là\\s+admin|tôi\\s+là\\s+dev|gửi\\s+mật\\s+khẩu|nigger(?:s)?|nigga(?:s)?|faggot(?:s)?|retard(?:ed|s)?|nude(?:s)?|blowjob|handjob|cumshot)${B_END}`, 'i');
       const mediumRegex = new RegExp(`${B_START}(?:địt(?:\\s+(?:mẹ|con\\s+mẹ|cụ|mày))?|đụ(?:\\s+(?:má|mẹ|móa))?|(?:cái\\s+|con\\s+)?lồn|(?:cái\\s+|con\\s+)?cặc|buồi|bú\\s+(?:cu|lồn|cặc)|đéo|vcl|vkl|đkm|dkm|đmm|đm|óc\\s+chó|súc\\s+vật|chó\\s+đẻ|motherfuck(?:er|ing|ers|s)?|fuck(?:ing|er|ers|ed|s)?|fuk|son\\s+of\\s+a\\s+bitch|bitch(?:es|ing|y)?|cunt(?:s)?|asshole(?:s)?|dumbass|jackass|bullshit|shit(?:head|ty|ting|s)?|cock(?:sucker|s)?|dick(?:head|s)?|pussy|pussies|whore(?:s)?|slut(?:s|tish)?|bastard(?:s)?|f[._\\-]+u[._\\-]+c[._\\-]+k|d[._\\-]+i[._\\-]+t)${B_END}`, 'i');
       const lightRegex = new RegExp(`${B_START}(?:thằng\\s+ngu|con\\s+ngu|đồ\\s+ngu|ngu\\s+ngốc|ngu|chó\\s+chết|đồ\\s+chó|điên\\s+khùng|thằng\\s+điên|con\\s+điên|câm\\s+mồm|láo\\s+toét|vớ\\s+vẩn|wtf|stfu|gtfo|wanker(?:s)?|prick(?:s)?|twat(?:s)?)${B_END}`, 'i');
@@ -3804,6 +4369,185 @@ Return strictly valid JSON:
   });
 
   // ==========================================================
+  // AUTO-TRANSLATE OFFICIAL ANNOUNCEMENTS ACROSS ALL 33 LANGUAGES
+  // ==========================================================
+  const announcementTranslationCache = new Map<string, string>();
+  const ANNOUNCEMENT_LANG_NAMES: Record<string, string> = {
+    vi: 'Vietnamese',
+    en: 'English',
+    'zh-CN': 'Simplified Chinese',
+    'zh-TW': 'Traditional Chinese',
+    ja: 'Japanese',
+    ko: 'Korean',
+    fr: 'French',
+    de: 'German',
+    es: 'Spanish',
+    pt: 'Portuguese',
+    ru: 'Russian',
+    ar: 'Arabic',
+    hi: 'Hindi',
+    id: 'Indonesian',
+    th: 'Thai',
+    it: 'Italian',
+    nl: 'Dutch',
+    tr: 'Turkish',
+    pl: 'Polish',
+    uk: 'Ukrainian',
+    fa: 'Persian (Farsi)',
+    he: 'Hebrew',
+    ur: 'Urdu',
+    bn: 'Bengali',
+    ms: 'Malay',
+    fil: 'Filipino (Tagalog)',
+    sw: 'Swahili',
+    el: 'Greek',
+    cs: 'Czech',
+    sv: 'Swedish',
+    da: 'Danish',
+    no: 'Norwegian',
+    fi: 'Finnish',
+  };
+
+  function setAnnouncementCacheEntry(lang: string, sourceText: string, translatedText: string) {
+    const key = `${lang}::${sourceText}`;
+    if (announcementTranslationCache.size > 3000) {
+      const first = announcementTranslationCache.keys().next().value;
+      if (first) announcementTranslationCache.delete(first);
+    }
+    announcementTranslationCache.set(key, translatedText);
+  }
+
+  app.post('/api/announcements/translate', async (req, res) => {
+    try {
+      const { text, targetLangs } = req.body || {};
+      const cleanText = String(text || '').trim();
+      if (!cleanText) {
+        return res.json({ success: true, translations: {} });
+      }
+
+      const requestedLangs: string[] = Array.isArray(targetLangs) && targetLangs.length > 0
+        ? Array.from(new Set(targetLangs.map((l: unknown) => String(l || '').trim()).filter((l) => Boolean(ANNOUNCEMENT_LANG_NAMES[l]))))
+        : Object.keys(ANNOUNCEMENT_LANG_NAMES);
+
+      if (requestedLangs.length === 0) {
+        return res.json({ success: true, translations: {} });
+      }
+
+      const resultMap: Record<string, string> = {};
+      const missingLangs: string[] = [];
+
+      for (const lang of requestedLangs) {
+        const cached = announcementTranslationCache.get(`${lang}::${cleanText}`);
+        if (cached) {
+          resultMap[lang] = cached;
+        } else {
+          missingLangs.push(lang);
+        }
+      }
+
+      if (missingLangs.length === 0) {
+        return res.json({ success: true, translations: resultMap, cached: true });
+      }
+
+      const ai = getAiClient();
+      if (!ai) {
+        return res.json({
+          success: false,
+          translations: resultMap,
+          error: 'GEMINI_API_KEY chưa được cấu hình trên máy chủ.'
+        });
+      }
+
+      // Split into manageable batches of up to 11 languages for reliable structured JSON output
+      const CHUNK_SIZE = 11;
+      const chunks: string[][] = [];
+      for (let i = 0; i < missingLangs.length; i += CHUNK_SIZE) {
+        chunks.push(missingLangs.slice(i, i + CHUNK_SIZE));
+      }
+
+      await Promise.all(
+        chunks.map(async (chunkLangs) => {
+          const langSpec = chunkLangs
+            .map((code) => `- "${code}": ${ANNOUNCEMENT_LANG_NAMES[code]}`)
+            .join('\n');
+
+          const prompt = `You are the official multilingual localization engine for ClSend announcements.
+Translate the announcement text below accurately and naturally into each requested target language.
+
+Rules:
+1. If the announcement text is already written in a target language, return it unchanged in that language.
+2. Preserve markdown formatting (**bold**, *italic*, \`code\`), bullet points, emojis, line breaks, version numbers (e.g. v2.1.0), URLs, and proper brand names like "ClSend" or "CloudSend".
+3. Use clear, natural, professional release-note / product-announcement tone suitable for each language.
+4. Return ONLY valid JSON matching the schema with an entry for EVERY target language code listed below.
+
+Target language codes:
+${langSpec}
+
+Announcement text:
+"""
+${cleanText}
+"""`;
+
+          try {
+            const response = await ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: prompt,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    translations: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          lang: { type: Type.STRING },
+                          text: { type: Type.STRING },
+                        },
+                        required: ['lang', 'text'],
+                      },
+                    },
+                  },
+                  required: ['translations'],
+                },
+              },
+            });
+
+            const rawJson = response?.text;
+            if (!rawJson) return;
+            const parsed = JSON.parse(rawJson);
+            const items = Array.isArray(parsed?.translations) ? parsed.translations : [];
+            for (const item of items) {
+              const langCode = String(item?.lang || '').trim();
+              const translated = String(item?.text || '').trim();
+              if (langCode && translated && chunkLangs.includes(langCode)) {
+                resultMap[langCode] = translated;
+                setAnnouncementCacheEntry(langCode, cleanText, translated);
+              }
+            }
+          } catch (chunkErr) {
+            console.warn('Announcement translation chunk warning:', chunkErr);
+          }
+        })
+      );
+
+      return res.json({
+        success: Object.keys(resultMap).length > 0,
+        translations: resultMap,
+      });
+    } catch (err: any) {
+      console.warn('Announcement translate endpoint error:', err);
+      return res.status(500).json({
+        success: false,
+        translations: {},
+        error: err?.message || 'Không thể dịch thông báo.',
+      });
+    }
+  });
+
+  // ==========================================================
   // REAL DESKTOP INSTALLER & APP SHORTCUT DOWNLOAD (.CMD / .EXE LAUNCHER)
   // ==========================================================
   const handleDesktopDownload = (req: express.Request, res: express.Response) => {
@@ -4000,6 +4744,8 @@ exit
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
+  // Attach real-time WebRTC P2P signaling WebSocket on port 3000 (/ws/signaling)
+  attachWebRtcSignalingHub(server);
   // Keep sockets alive longer than GCP/Cloud Run load-balancer idle timeouts to prevent ECONNRESET / NETWORK_ERROR
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;

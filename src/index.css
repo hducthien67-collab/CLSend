@@ -11,7 +11,7 @@ html, body {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
+  text-rendering: optimizeSpeed;
   -webkit-text-size-adjust: 100%;
   -moz-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -112,26 +112,39 @@ code,
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Performance optimizations for mobile & desktop */
-main, div {
-  -webkit-overflow-scrolling: touch;
-}
-
-/* Chat feed hardware-accelerated smooth scrolling */
-.chat-scroll-container {
+/* Hardware-accelerated smooth scrolling containers */
+.chat-scroll-container,
+.smooth-scroll-pane {
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   scroll-behavior: auto;
   overscroll-behavior-y: contain;
-  contain: content;
+  contain: layout style paint;
+  will-change: scroll-position;
 }
 
-/* Skip layout & paint for off-screen messages to ensure silky smooth scrolling */
+/* Isolate each message bubble without content-visibility height pop-in thrash */
 .chat-bubble-item {
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: 0 70px;
+}
+
+/* Skip hover hit-testing, CSS transitions, and background animations while actively scrolling */
+.chat-scroll-container.is-scrolling .chat-bubble-item,
+.chat-scroll-container.is-scrolling .chat-bubble-item *,
+.smooth-scroll-pane.is-scrolling .scroll-card-item,
+.smooth-scroll-pane.is-scrolling .scroll-card-item * {
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+body.is-scrolling .animate-aurora-orb-1,
+body.is-scrolling .animate-aurora-orb-2,
+body.is-scrolling .animate-aurora-orb-3,
+body.is-scrolling .badge-sheen-frame::after,
+body.is-scrolling .animate-pulse,
+body.is-scrolling .animate-bounce {
+  animation-play-state: paused !important;
 }
 
 /* ==========================================================
@@ -222,9 +235,10 @@ input:focus, textarea:focus, select:focus {
 
 /* Lớp ô nhập chữ mượt mà chuẩn đẹp (Smooth Input Class) */
 .smooth-input {
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  background: rgba(15, 23, 42, 0.75);
-  backdrop-filter: blur(8px);
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 0.2s ease;
+  background: rgba(15, 23, 42, 0.88);
 }
 
 .smooth-input:hover {
@@ -590,7 +604,7 @@ html.tv-mode,
 html.high-dpi-device {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
+  text-rendering: optimizeSpeed;
 }
 
 html.high-dpi-device * {
@@ -734,6 +748,12 @@ html, body, #root {
   will-change: transform, opacity;
 }
 
+body.modal-open .animate-aurora-orb-1,
+body.modal-open .animate-aurora-orb-2,
+body.modal-open .animate-aurora-orb-3 {
+  animation-play-state: paused;
+}
+
 .animate-cyber-grid {
   animation: none;
 }
@@ -742,9 +762,108 @@ html, body, #root {
   .animate-aurora-orb-1,
   .animate-aurora-orb-2,
   .animate-aurora-orb-3,
-  .animate-cyber-grid {
+  .animate-cyber-grid,
+  .badge-sheen-frame::after,
+  .animate-achievement-in {
     animation: none !important;
   }
+}
+
+/* ==========================================================
+   GAMIFIED ACHIEVEMENT BADGE DIAGONAL GLOSSY SHEEN & TOASTS
+   ========================================================== */
+@keyframes badge-diagonal-sheen {
+  0% {
+    transform: translate3d(-150%, -150%, 0) rotate(28deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  42% {
+    transform: translate3d(150%, 150%, 0) rotate(28deg);
+    opacity: 0.9;
+  }
+  48%, 100% {
+    transform: translate3d(150%, 150%, 0) rotate(28deg);
+    opacity: 0;
+  }
+}
+
+.badge-sheen-frame {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.badge-sheen-frame::after {
+  content: "";
+  position: absolute;
+  inset: -65%;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.14) 38%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0.14) 62%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translate3d(-150%, -150%, 0) rotate(28deg);
+  animation: badge-diagonal-sheen 3.4s cubic-bezier(0.25, 0.85, 0.35, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.badge-sheen-frame-fast::after {
+  animation-duration: 2.3s;
+}
+
+/* Lightweight static diagonal glossy highlight for compact inline chat badges (zero GPU animation layer overhead) */
+.badge-sheen-static {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.05) 45%,
+    rgba(255, 255, 255, 0) 60%
+  );
+}
+
+@keyframes achievement-toast-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, -10px, 0) scale(0.95);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(-3px, 2px, 0) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-achievement-in {
+  animation: achievement-toast-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes achievement-bar-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-achievement-bar {
+  transform-origin: left center;
+  animation: achievement-bar-shrink 5.6s linear forwards;
+  will-change: transform;
 }
 
 /* ==========================================================

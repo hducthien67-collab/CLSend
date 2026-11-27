@@ -63,20 +63,13 @@ export async function cleanAllPwaCachesAndBloat(): Promise<{ freedMb: number }> 
     console.warn('P2P swarm clear notice:', e);
   }
 
-  // 2. Clear dynamic and obsolete caches from CacheStorage
+  // 2. Clear dynamic, opaque-padded, and obsolete caches from CacheStorage
   try {
     if (typeof window !== 'undefined' && 'caches' in window) {
       const cacheKeys = await window.caches.keys();
       for (const key of cacheKeys) {
-        // Keep active workbox precache for offline PWA operation, delete any old or dynamic file caches
-        if (
-          key.includes('p2p') ||
-          key.includes('download') ||
-          key.includes('files') ||
-          key.includes('blob') ||
-          key.includes('cloudsend_community') ||
-          key.includes('temp')
-        ) {
+        // Keep active workbox precache for offline PWA shell; delete runtime/opaque/file caches
+        if (!key.startsWith('workbox-precache')) {
           await window.caches.delete(key);
         }
       }
@@ -85,11 +78,38 @@ export async function cleanAllPwaCachesAndBloat(): Promise<{ freedMb: number }> 
     console.warn('Cache purge notice:', e);
   }
 
-  // 3. Clear IndexedDB file store (downloaded and uploaded blob caches)
+  // 3. Clear IndexedDB file stores (downloaded/uploaded file blobs & cached video blobs)
   try {
     await clearFileDatabase();
   } catch (e) {
     console.warn('IndexedDB clear notice:', e);
+  }
+  try {
+    if (typeof indexedDB !== 'undefined') {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.open('AllInOneVideoDB', 1);
+        req.onsuccess = () => {
+          try {
+            const db = req.result;
+            if (db.objectStoreNames.contains('saved_videos')) {
+              const tx = db.transaction('saved_videos', 'readwrite');
+              tx.objectStore('saved_videos').clear();
+              tx.oncomplete = () => { db.close(); resolve(); };
+              tx.onerror = () => { db.close(); resolve(); };
+            } else {
+              db.close();
+              resolve();
+            }
+          } catch {
+            resolve();
+          }
+        };
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    }
+  } catch (e) {
+    console.warn('Video IndexedDB clear notice:', e);
   }
 
   // 4. Reset stats in localStorage

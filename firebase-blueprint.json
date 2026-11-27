@@ -22,6 +22,13 @@
         "isPhoneVerified": { "type": "boolean" },
         "customBio": { "type": "string" },
         "customBadgeText": { "type": "string" },
+        "equippedBadgeId": { "type": "string" },
+        "isWebAdmin": { "type": "boolean" },
+        "webAdminGrantedBy": { "type": "string" },
+        "webAdminGrantedAt": { "type": "string" },
+        "unlockedBadgeIds": { "type": "array" },
+        "achievementStats": { "type": "object" },
+        "achievementUnlockedAt": { "type": "object" },
         "lastBrowser": { "type": "string" },
         "lastLocation": { "type": "string" },
         "lastSeen": { "type": "string" },
@@ -40,7 +47,9 @@
         "deviceType": { "type": "string" },
         "status": { "type": "string" },
         "lastSeen": { "type": "string" },
-        "currentRoomId": { "type": "string" }
+        "currentRoomId": { "type": "string" },
+        "equippedBadgeId": { "type": "string" },
+        "isWebAdmin": { "type": "boolean" }
       },
       "required": ["uid", "displayName", "deviceName", "status", "lastSeen"]
     },
@@ -80,6 +89,8 @@
         "fileName": { "type": "string" },
         "fileSize": { "type": "number" },
         "fileType": { "type": "string" },
+        "senderBadgeId": { "type": "string" },
+        "isWebAdminMessage": { "type": "boolean" },
         "createdAt": { "type": "string" }
       },
       "required": ["id", "roomId", "senderId", "senderName", "createdAt"]
@@ -101,6 +112,8 @@
         "fileData": { "type": "string" },
         "textContent": { "type": "string" },
         "status": { "type": "string" },
+        "transferMode": { "type": "string" },
+        "expiresAt": { "type": "string" },
         "createdAt": { "type": "string" }
       },
       "required": ["id", "senderId", "receiverId", "status", "createdAt"]
@@ -121,6 +134,10 @@
         "viewUrl": { "type": "string" },
         "thumbnail": { "type": "string" },
         "category": { "type": "string" },
+        "storageType": { "type": "string" },
+        "objectId": { "type": "string" },
+        "sha256": { "type": "string" },
+        "dedupSaved": { "type": "boolean" },
         "createdAt": { "type": "string" }
       },
       "required": ["id", "userId", "name", "size", "url", "createdAt"]
@@ -173,6 +190,10 @@
     "/cloud_files/{fileId}": {
       "schema": { "$ref": "#/entities/CloudFile" },
       "description": "User personal cloud storage documents and media"
+    },
+    "/user_gifs/{gifId}": {
+      "schema": { "type": "object" },
+      "description": "User uploaded GIF shelf for instant chat sending"
     }
   }
 }

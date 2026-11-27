@@ -6,6 +6,8 @@ import { Settings, Copy, Check, Monitor, Smartphone, ShieldCheck, Sparkles, Crow
 import { PresenceDevice } from '../../types';
 import { isDevUser } from '../../utils/devModeration';
 import { useLogoDevUnlock } from '../../utils/localDevMode';
+import { sanitizeSocialAvatarUrl } from '../../utils/authHelper';
+import { isDesktopOrStandaloneApp } from '../../utils/desktopNotification';
 
 interface MobileHeaderProps {
   onOpenSettings: () => void;
@@ -39,7 +41,9 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
 
   const displayName = userProfile?.displayName || currentUser?.displayName || settings?.deviceName || t('mobile_send.device_mobile');
   const avatarColor = userProfile?.avatarColor || settings?.avatarColor || 'emerald';
-  const customAvatarUrl = userProfile?.customAvatarUrl || settings?.customAvatarUrl || currentUser?.photoURL;
+  const customAvatarUrl = sanitizeSocialAvatarUrl(
+    userProfile?.customAvatarUrl || settings?.customAvatarUrl || currentUser?.photoURL
+  );
 
   const colorMap: Record<string, string> = {
     emerald: 'from-emerald-400 to-teal-500 text-emerald-950',
@@ -53,7 +57,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
   const gradientClass = colorMap[avatarColor] || colorMap.emerald;
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#0b0f19]/90 backdrop-blur-md border-b border-slate-800/80 px-3 py-1.5 safe-top safe-left safe-right">
+    <header className="sticky top-0 z-40 w-full bg-[#0b0f19] border-b border-slate-800/80 px-3 py-1.5 safe-top safe-left safe-right">
       <div className="max-w-lg mx-auto w-full flex items-center justify-between gap-1.5">
         {/* Brand & Live Online Indicator / DEV Badge */}
         <div className="flex items-center gap-1.5 min-w-0">
@@ -86,8 +90,8 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
 
         {/* Right Controls: Connect Code Pill & Profile/Settings Avatar */}
         <div className="flex items-center gap-1.5">
-          {/* Install Mobile App 1-Touch Button */}
-          {onOpenInstall && typeof window !== 'undefined' && !(window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone) && (
+          {/* Install App 1-Touch Button (hidden when already running inside desktop/PWA wrapper) */}
+          {onOpenInstall && !isDesktopOrStandaloneApp() && (
             <button
               type="button"
               onClick={onOpenInstall}
@@ -122,12 +126,19 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
             className={`relative flex items-center justify-center w-6 h-6 rounded-full ${isDev ? 'border border-amber-400 shadow-sm shadow-amber-500/20' : 'border border-slate-700'} overflow-hidden active:scale-95 transition-transform shrink-0`}
             title={isDev ? pick('Hồ sơ DEV chính chủ & Cài đặt', 'Verified DEV Profile & Settings', '认证 DEV 资料与设置') : pick('Mở Cài đặt & Hồ sơ', 'Open Settings & Profile', '打开设置与资料')}
           >
-            {customAvatarUrl ? (
-              <img src={customAvatarUrl} alt={displayName} className="w-full h-full object-cover" />
-            ) : (
-              <div className={`w-full h-full bg-gradient-to-tr ${isDev ? 'from-amber-400 to-emerald-600 text-slate-950 font-black' : gradientClass} flex items-center justify-center font-bold text-[9px] uppercase`}>
-                {isDev ? <Crown className="w-3 h-3 fill-slate-950 text-slate-950" /> : displayName.charAt(0)}
-              </div>
+            <div className={`w-full h-full bg-gradient-to-tr ${isDev ? 'from-amber-400 to-emerald-600 text-slate-950 font-black' : gradientClass} flex items-center justify-center font-bold text-[9px] uppercase`}>
+              {isDev ? <Crown className="w-3 h-3 fill-slate-950 text-slate-950" /> : displayName.charAt(0)}
+            </div>
+            {customAvatarUrl && (
+              <img
+                src={customAvatarUrl}
+                alt={displayName}
+                className="absolute inset-0 w-full h-full object-cover z-10"
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
             )}
             {isDev && (
               <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-950 flex items-center justify-center">

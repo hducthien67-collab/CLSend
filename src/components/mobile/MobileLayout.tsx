@@ -3,15 +3,16 @@ import { useAuth } from '../../context/AuthContext';
 import { MobileHeader } from './MobileHeader';
 import { MobileBottomNav } from './MobileBottomNav';
 import { MobileSendView } from './MobileSendView';
-import { MobileReceiveView } from './MobileReceiveView';
-import { MobileChatView } from './MobileChatView';
-import { MobileCloudView } from './MobileCloudView';
 
-// Lazy loaded modals to optimize mobile initial bundle
+// Lazy loaded secondary mobile views & modals to optimize mobile initial bundle and startup listeners
+const MobileReceiveView = React.lazy(() => import('./MobileReceiveView').then(m => ({ default: m.MobileReceiveView })));
+const MobileChatView = React.lazy(() => import('./MobileChatView').then(m => ({ default: m.MobileChatView })));
+const MobileCloudView = React.lazy(() => import('./MobileCloudView').then(m => ({ default: m.MobileCloudView })));
 const SettingsModal = React.lazy(() => import('../SettingsModal').then(m => ({ default: m.SettingsModal })));
 import { SilkFabricBackground } from '../SilkFabricBackground';
 import { db } from '../../firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { notifyScrolling } from '../../utils/scrollPerformance';
 
 const MemoMobileSendView = React.memo(MobileSendView);
 const MemoMobileReceiveView = React.memo(MobileReceiveView);
@@ -19,6 +20,14 @@ const MemoMobileChatView = React.memo(MobileChatView);
 const MemoMobileCloudView = React.memo(MobileCloudView);
 
 interface MobileLayoutProps {
+  activeTab?: 'send' | 'receive' | 'chat' | 'drive';
+  onTabChange?: (tab: 'send' | 'receive' | 'chat' | 'drive') => void;
+  isSettingsOpen?: boolean;
+  onOpenSettings?: () => void;
+  onCloseSettings?: () => void;
+  settingsInitialTab?: string;
+  settingsBadgeOpen?: boolean;
+  onOpenAchievementsPage?: () => void;
   onToggleViewMode: () => void;
   onOpenRules: () => void;
   onOpenDevConsole?: () => void;
@@ -29,6 +38,14 @@ interface MobileLayoutProps {
 }
 
 export const MobileLayout: React.FC<MobileLayoutProps> = ({
+  activeTab: controlledActiveTab,
+  onTabChange,
+  isSettingsOpen: controlledSettingsOpen,
+  onOpenSettings,
+  onCloseSettings,
+  settingsInitialTab,
+  settingsBadgeOpen,
+  onOpenAchievementsPage,
   onToggleViewMode,
   onOpenRules,
   onOpenDevConsole,
@@ -38,10 +55,32 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
   onOpenInstall
 }) => {
   const { currentUser } = useAuth();
-  const [activeTab, setActiveTab] = useState<'send' | 'receive' | 'chat' | 'drive'>('send');
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [internalActiveTab, setInternalActiveTab] = useState<'send' | 'receive' | 'chat' | 'drive'>(controlledActiveTab || 'send');
+  const activeTab = controlledActiveTab ?? internalActiveTab;
+  const [visitedTabs, setVisitedTabs] = useState<Set<'send' | 'receive' | 'chat' | 'drive'>>(() => new Set([activeTab]));
+  const [internalSettingsOpen, setInternalSettingsOpen] = useState(false);
+  const isSettingsOpen = controlledSettingsOpen ?? internalSettingsOpen;
   const [incomingCount, setIncomingCount] = useState(0);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
+
+  const handleOpenSettings = () => {
+    if (onOpenSettings) onOpenSettings();
+    else setInternalSettingsOpen(true);
+  };
+
+  const handleCloseSettings = () => {
+    if (onCloseSettings) onCloseSettings();
+    else setInternalSettingsOpen(false);
+  };
 
   // Track pending incoming transfers for receive badge
   useEffect(() => {
@@ -70,7 +109,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
 
       {/* Mobile Top Header */}
       <MobileHeader
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={handleOpenSettings}
         onToggleViewMode={onToggleViewMode}
         viewMode="mobile"
         onOpenDevPage={onOpenDevPage}
@@ -85,61 +124,72 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
               <div className="w-6 h-6 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
             </div>
           }>
-            <div 
-              style={{ 
-                contain: activeTab === 'send' ? 'layout paint' : 'strict',
-                contentVisibility: activeTab === 'send' ? 'visible' : 'hidden'
-              }}
-              className={`w-full h-full overflow-y-auto no-scrollbar transition-opacity duration-100 ${
-                activeTab === 'send' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-              }`}
-            >
-              <MemoMobileSendView />
-            </div>
+            {visitedTabs.has('send') && (
+              <div 
+                onScroll={(e) => notifyScrolling(e.currentTarget)}
+                style={{ 
+                  contain: activeTab === 'send' ? 'layout paint' : 'strict',
+                  contentVisibility: activeTab === 'send' ? 'visible' : 'hidden'
+                }}
+                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane transition-opacity duration-100 ${
+                  activeTab === 'send' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+                }`}
+              >
+                <MemoMobileSendView />
+              </div>
+            )}
 
-            <div 
-              style={{ 
-                contain: activeTab === 'receive' ? 'layout paint' : 'strict',
-                contentVisibility: activeTab === 'receive' ? 'visible' : 'hidden'
-              }}
-              className={`w-full h-full overflow-y-auto no-scrollbar transition-opacity duration-100 ${
-                activeTab === 'receive' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-              }`}
-            >
-              <MemoMobileReceiveView />
-            </div>
+            {visitedTabs.has('receive') && (
+              <div 
+                onScroll={(e) => notifyScrolling(e.currentTarget)}
+                style={{ 
+                  contain: activeTab === 'receive' ? 'layout paint' : 'strict',
+                  contentVisibility: activeTab === 'receive' ? 'visible' : 'hidden'
+                }}
+                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane transition-opacity duration-100 ${
+                  activeTab === 'receive' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+                }`}
+              >
+                <MemoMobileReceiveView />
+              </div>
+            )}
 
-            <div 
-              style={{ 
-                contain: activeTab === 'chat' ? 'layout paint' : 'strict',
-                contentVisibility: activeTab === 'chat' ? 'visible' : 'hidden'
-              }}
-              className={`w-full h-full flex flex-col overflow-hidden transition-opacity duration-100 ${
-                activeTab === 'chat' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-              }`}
-            >
-              <MemoMobileChatView />
-            </div>
+            {visitedTabs.has('chat') && (
+              <div 
+                style={{ 
+                  contain: activeTab === 'chat' ? 'layout paint' : 'strict',
+                  contentVisibility: activeTab === 'chat' ? 'visible' : 'hidden'
+                }}
+                className={`w-full h-full flex flex-col overflow-hidden transition-opacity duration-100 ${
+                  activeTab === 'chat' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+                }`}
+              >
+                <MemoMobileChatView />
+              </div>
+            )}
 
-            <div 
-              style={{ 
-                contain: activeTab === 'drive' ? 'layout paint' : 'strict',
-                contentVisibility: activeTab === 'drive' ? 'visible' : 'hidden'
-              }}
-              className={`w-full h-full overflow-y-auto no-scrollbar transition-opacity duration-100 ${
-                activeTab === 'drive' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-              }`}
-            >
-              <MemoMobileCloudView />
-            </div>
+            {visitedTabs.has('drive') && (
+              <div 
+                onScroll={(e) => notifyScrolling(e.currentTarget)}
+                style={{ 
+                  contain: activeTab === 'drive' ? 'layout paint' : 'strict',
+                  contentVisibility: activeTab === 'drive' ? 'visible' : 'hidden'
+                }}
+                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane transition-opacity duration-100 ${
+                  activeTab === 'drive' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+                }`}
+              >
+                <MemoMobileCloudView />
+              </div>
+            )}
           </React.Suspense>
         </main>
       </div>
@@ -148,30 +198,43 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
       <MobileBottomNav
         activeTab={activeTab}
         onTabChange={(tab) => {
-          setActiveTab(tab);
+          setVisitedTabs((prev) => {
+            if (prev.has(tab)) return prev;
+            const next = new Set(prev);
+            next.add(tab);
+            return next;
+          });
+          if (onTabChange) onTabChange(tab);
+          else setInternalActiveTab(tab);
           if (tab === 'chat') {
             setUnreadChatCount(0);
             onResetUnreadChat?.();
           }
         }}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={handleOpenSettings}
         incomingCount={incomingCount}
         unreadChatCount={unreadMessagesCount !== undefined ? unreadMessagesCount : unreadChatCount}
       />
 
       {/* Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        onOpenRules={onOpenRules}
-        onOpenDevConsole={onOpenDevConsole || (() => {})}
-        onOpenDevPage={onOpenDevPage || (() => {
-          setIsSettingsOpen(false);
-          window.history.pushState(null, '', '/?page=datastore');
-          window.location.reload();
-        })}
-        forceMobileLayout={true}
-      />
+      {isSettingsOpen && (
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={handleCloseSettings}
+          onOpenRules={onOpenRules}
+          onOpenDevConsole={onOpenDevConsole || (() => {})}
+          onOpenDevPage={onOpenDevPage || (() => {
+            handleCloseSettings();
+            window.history.pushState(null, '', '/?page=datastore');
+            window.location.reload();
+          })}
+          onOpenAchievementsPage={onOpenAchievementsPage}
+          basePage={activeTab}
+          initialTab={settingsInitialTab}
+          initialBadgePickerOpen={settingsBadgeOpen}
+          forceMobileLayout={true}
+        />
+      )}
     </div>
   );
 };

@@ -18,10 +18,12 @@ export interface TelegramStorageConfig {
  * MASTER TELEGRAM CONFIG (CẤU HÌNH TRỰC TIẾP TRONG CODE CHO TOÀN BỘ WEB)
  * =========================================================================
  */
+export const BACKUP_MAIN_CHAT_ID = '-1003955291371';
+
 export const MASTER_TELEGRAM_CONFIG: TelegramStorageConfig = {
   enabled: true,
   botToken: '8981117370:AAFyTRr8_7TJXRmwpvvzXvWLiOVFWQst9A0',
-  chatId: '@ClsendStorage'
+  chatId: BACKUP_MAIN_CHAT_ID
 };
 
 const STORAGE_KEY = 'cloudsend_telegram_config';
@@ -68,12 +70,29 @@ export interface FacilityChannelsConfig {
   default: string;  // Kênh tổng dự phòng
 }
 
+export const LEGACY_CHANNEL_TO_NUMERIC_ID: Record<string, string> = {
+  '@clsendstorage': '-1003955291371',
+  '@clssimages': '-1004453845322',
+  '@clssvideo': '-1004378262312',
+  '@clssvideo2': '-1003866081906',
+  '@clssvideo3': '-1004453314703',
+  '@clssvideo4': '-1004295158769',
+  '@clssvideo5': '-1004457632952',
+  '@clsssound': '-1004308567118',
+};
+
+function normalizeChannelId(raw?: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  return LEGACY_CHANNEL_TO_NUMERIC_ID[val.toLowerCase()] || val;
+}
+
 export const DEFAULT_FACILITY_CHANNELS: FacilityChannelsConfig = {
-  audio: '@CLSSSound',
-  video: '@CLSSVideo',
-  image: '@CLSSImages',
-  document: '@ClsendStorage',
-  default: '@ClsendStorage'
+  audio: '-1004308567118',
+  video: '-1004378262312',
+  image: '-1004453845322',
+  document: '-1003955291371',
+  default: '-1003955291371'
 };
 
 const FACILITY_CHANNELS_KEY = 'cloudsend_facility_channels';
@@ -83,7 +102,13 @@ export function getFacilityChannels(): FacilityChannelsConfig {
     const raw = localStorage.getItem(FACILITY_CHANNELS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { ...DEFAULT_FACILITY_CHANNELS, ...parsed };
+      return {
+        audio: normalizeChannelId(parsed.audio) || DEFAULT_FACILITY_CHANNELS.audio,
+        video: normalizeChannelId(parsed.video) || DEFAULT_FACILITY_CHANNELS.video,
+        image: normalizeChannelId(parsed.image) || DEFAULT_FACILITY_CHANNELS.image,
+        document: normalizeChannelId(parsed.document) || DEFAULT_FACILITY_CHANNELS.document,
+        default: normalizeChannelId(parsed.default) || DEFAULT_FACILITY_CHANNELS.default,
+      };
     }
   } catch (err) {
     console.warn('Failed to parse facility channels:', err);
@@ -121,236 +146,236 @@ export type VideoBotInfo = StorageBotInfo;
 export type AudioBotInfo = StorageBotInfo;
 
 /**
- * MASTER BOTS CLUSTER (20 Bot cho 4 Cơ Sở Dữ Liệu Tệp)
- * - Tương ứng với 4 kênh: @ClsendStorage, @CLSSImages, @CLSSVideo, @CLSSSound
+ * MASTER BOTS CLUSTER (20 Bot cho 4 Cơ Sở Dữ Liệu Tệp - 20 Private Channels độc lập)
+ * - File (1..5), Images (1..5), Video (1..5), Sound (1..5)
  */
 export const MASTER_BOTS_CLUSTER: StorageBotInfo[] = [
-  // --- 1. CƠ SỞ TỆP & TÀI LIỆU (@ClsendStorage) ---
+  // --- 1. CƠ SỞ TỆP & TÀI LIỆU (5 Private Channels: File 1..5) ---
   {
     id: 'master-bot-01',
     name: 'Cơ Sở Tệp - Bot 01',
     username: 'clsend_storage_bot',
     botToken: '8981117370:AAFyTRr8_7TJXRmwpvvzXvWLiOVFWQst9A0',
-    chatId: '@ClsendStorage',
+    chatId: '-1003955291371',
     enabled: true,
     facility: 'main',
     supportedTypes: 'document',
-    description: 'Cơ Sở Tệp & Tài Liệu - Bot chính'
+    description: 'Cơ Sở Tệp & Tài Liệu - Bot 01 (Channel 1)'
   },
   {
     id: 'bot-02',
     name: 'Cơ Sở Tệp - Bot 02',
     username: 'CLsendStorage02Bot',
     botToken: '8865945373:AAFJ-kh5_uFlQ7PPA-2AJ5E39kJvuxorGKI',
-    chatId: '@ClsendStorage',
+    chatId: '-1004318217588',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'document',
-    description: 'Cơ Sở Tệp & Tài Liệu - Bot 02'
+    description: 'Cơ Sở Tệp & Tài Liệu - Bot 02 (Channel 2)'
   },
   {
     id: 'bot-03',
     name: 'Cơ Sở Tệp - Bot 03',
     username: 'CLsendStorage03Bot',
     botToken: '8916004893:AAHcdnUb-uMo8j8wf-6vWbghn_ONR5P9i6I',
-    chatId: '@ClsendStorage',
+    chatId: '-1004433005312',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'document',
-    description: 'Cơ Sở Tệp & Tài Liệu - Bot 03'
+    description: 'Cơ Sở Tệp & Tài Liệu - Bot 03 (Channel 3)'
   },
   {
     id: 'bot-04',
     name: 'Cơ Sở Tệp - Bot 04',
     username: 'CLsendStorage04Bot',
     botToken: '8861167534:AAFv_I1hBtex4YhZlo6_ZqvMOM6VKKpo-cg',
-    chatId: '@ClsendStorage',
+    chatId: '-1004416464699',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'document',
-    description: 'Cơ Sở Tệp & Tài Liệu - Bot 04'
+    description: 'Cơ Sở Tệp & Tài Liệu - Bot 04 (Channel 4)'
   },
   {
     id: 'bot-05',
     name: 'Cơ Sở Tệp - Bot 05',
     username: 'CLsendStorage05Bot',
     botToken: '8979371401:AAGtMkSqJrUEcf1s7acpOS9TD2K5CSIqQyQ',
-    chatId: '@ClsendStorage',
+    chatId: '-1003857988503',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'document',
-    description: 'Cơ Sở Tệp & Tài Liệu - Bot 05'
+    description: 'Cơ Sở Tệp & Tài Liệu - Bot 05 (Channel 5)'
   },
 
-  // --- 2. CƠ SỞ HÌNH ẢNH (@CLSSImages) ---
+  // --- 2. CƠ SỞ HÌNH ẢNH (5 Private Channels: Images 1..5) ---
   {
     id: 'bot-06',
     name: 'Cơ Sở Hình Ảnh - Bot 01',
     username: 'CLSendStorageImages01Bot',
     botToken: '8604013559:AAFFGF319kHmtDE-WHujtyYzA3O5O-y6npk',
-    chatId: '@CLSSImages',
+    chatId: '-1004453845322',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'image',
-    description: 'Cơ Sở Hình Ảnh - Bot 01'
+    description: 'Cơ Sở Hình Ảnh - Bot 01 (Channel 1)'
   },
   {
     id: 'bot-07',
     name: 'Cơ Sở Hình Ảnh - Bot 02',
     username: 'CLSendStorageImages02Bot',
     botToken: '8814406635:AAH-RLh5zysbOIS0eRxo0SwowODTpKrvJOo',
-    chatId: '@CLSSImages',
+    chatId: '-1004375339093',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'image',
-    description: 'Cơ Sở Hình Ảnh - Bot 02'
+    description: 'Cơ Sở Hình Ảnh - Bot 02 (Channel 2)'
   },
   {
     id: 'bot-08',
     name: 'Cơ Sở Hình Ảnh - Bot 03',
     username: 'CLSendStorageImages03Bot',
     botToken: '8325319018:AAEgCy6oQKCBObJ4K1psiX5oJjpI8L4gxK4',
-    chatId: '@CLSSImages',
+    chatId: '-1004323811259',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'image',
-    description: 'Cơ Sở Hình Ảnh - Bot 03'
+    description: 'Cơ Sở Hình Ảnh - Bot 03 (Channel 3)'
   },
   {
     id: 'bot-09',
     name: 'Cơ Sở Hình Ảnh - Bot 04',
     username: 'CLSendStorageImages04Bot',
     botToken: '8916441240:AAHK7okMFenaan5PuIpMQ9L0UoG75nECd5Y',
-    chatId: '@CLSSImages',
+    chatId: '-1004358031279',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'image',
-    description: 'Cơ Sở Hình Ảnh - Bot 04'
+    description: 'Cơ Sở Hình Ảnh - Bot 04 (Channel 4)'
   },
   {
     id: 'bot-10',
     name: 'Cơ Sở Hình Ảnh - Bot 05',
     username: 'CLSendStorageImages05Bot',
     botToken: '8960716268:AAHSr3vYPcUaWok_L69S4qNx3T7FPFXCUmg',
-    chatId: '@CLSSImages',
+    chatId: '-1003946965006',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'image',
-    description: 'Cơ Sở Hình Ảnh - Bot 05'
+    description: 'Cơ Sở Hình Ảnh - Bot 05 (Channel 5)'
   },
 
-  // --- 3. CƠ SỞ VIDEO (@CLSSVideo) ---
+  // --- 3. CƠ SỞ VIDEO (5 Private Channels: -1004378262312, -1003866081906, -1004453314703, -1004295158769, -1004457632952) ---
   {
     id: 'bot-11',
     name: 'Cơ Sở Video - Bot 01',
     username: 'CLSendStorageVideo01Bot',
     botToken: '8723278230:AAFNgOwsETRD0V2AZWjOxB804qYnDgSTVCA',
-    chatId: '@CLSSVideo',
+    chatId: '-1004378262312',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'video',
-    description: 'Cơ Sở Video - Bot 01'
+    description: 'Cơ Sở Video - Bot 01 (Channel 1)'
   },
   {
     id: 'bot-12',
     name: 'Cơ Sở Video - Bot 02',
     username: 'CLSendStorageVideo02Bot',
     botToken: '8865581783:AAES5O8dQ0wnKG-24lUNzoSlo3M_MWh3anY',
-    chatId: '@CLSSVideo',
+    chatId: '-1003866081906',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'video',
-    description: 'Cơ Sở Video - Bot 02'
+    description: 'Cơ Sở Video - Bot 02 (Channel 2)'
   },
   {
     id: 'bot-13',
     name: 'Cơ Sở Video - Bot 03',
     username: 'CLSendStorageVideo03Bot',
     botToken: '8824325576:AAGev7fxc4hS6orcqbOw03naP-0Tmk7BBeo',
-    chatId: '@CLSSVideo',
+    chatId: '-1004453314703',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'video',
-    description: 'Cơ Sở Video - Bot 03'
+    description: 'Cơ Sở Video - Bot 03 (Channel 3)'
   },
   {
     id: 'bot-14',
     name: 'Cơ Sở Video - Bot 04',
     username: 'CLSendStorageVideo04Bot',
     botToken: '8965972564:AAHrxAgdKJdxupywAlI87zxvGqkuhb1BaVQ',
-    chatId: '@CLSSVideo',
+    chatId: '-1004295158769',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'video',
-    description: 'Cơ Sở Video - Bot 04'
+    description: 'Cơ Sở Video - Bot 04 (Channel 4)'
   },
   {
     id: 'bot-15',
     name: 'Cơ Sở Video - Bot 05',
     username: 'CLSendStorageVideo05Bot',
     botToken: '8775626995:AAGmiBqh7fsSeBhx3qyb3RA4U0sghXaKOfk',
-    chatId: '@CLSSVideo',
+    chatId: '-1004457632952',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'video',
-    description: 'Cơ Sở Video - Bot 05'
+    description: 'Cơ Sở Video - Bot 05 (Channel 5)'
   },
 
-  // --- 4. CƠ SỞ ÂM THANH (@CLSSSound) ---
+  // --- 4. CƠ SỞ ÂM THANH (5 Private Channels: Sound 1..5) ---
   {
     id: 'bot-16',
     name: 'Cơ Sở Âm Thanh - Bot 01',
     username: 'CLSendStorageSound01Bot',
     botToken: '8684241811:AAH2cautwZ4RUCjfev1n8HJXX_HJVy-MrBs',
-    chatId: '@CLSSSound',
+    chatId: '-1004308567118',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'audio',
-    description: 'Cơ Sở Âm Thanh - Bot 01'
+    description: 'Cơ Sở Âm Thanh - Bot 01 (Channel 1)'
   },
   {
     id: 'bot-17',
     name: 'Cơ Sở Âm Thanh - Bot 02',
     username: 'CLSendStorageSound02Bot',
     botToken: '8860706681:AAGuyXe9wVdfdfRPW5QeU8CRUJWPX_WaM4Q',
-    chatId: '@CLSSSound',
+    chatId: '-1004409476938',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'audio',
-    description: 'Cơ Sở Âm Thanh - Bot 02'
+    description: 'Cơ Sở Âm Thanh - Bot 02 (Channel 2)'
   },
   {
     id: 'bot-18',
     name: 'Cơ Sở Âm Thanh - Bot 03',
     username: 'CLSendStorageSound03Bot',
     botToken: '8783207618:AAGwR1MT3v2uadtwWrsU1JCk_6MgRAGH_A0',
-    chatId: '@CLSSSound',
+    chatId: '-1004498990712',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'audio',
-    description: 'Cơ Sở Âm Thanh - Bot 03'
+    description: 'Cơ Sở Âm Thanh - Bot 03 (Channel 3)'
   },
   {
     id: 'bot-19',
     name: 'Cơ Sở Âm Thanh - Bot 04',
     username: 'CLSendStorageSound04Bot',
     botToken: '8603369577:AAHEXYTeTztwomVH91zRM0pyxCPQR1QidSQ',
-    chatId: '@CLSSSound',
+    chatId: '-1003510826720',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'audio',
-    description: 'Cơ Sở Âm Thanh - Bot 04'
+    description: 'Cơ Sở Âm Thanh - Bot 04 (Channel 4)'
   },
   {
     id: 'bot-20',
     name: 'Cơ Sở Âm Thanh - Bot 05',
     username: 'CLSendStorageSound05Bot',
     botToken: '8993081888:AAEYHdNDFKEBeMDzAbm9NztKSi9BPBUcvVE',
-    chatId: '@CLSSSound',
+    chatId: '-1004455264441',
     enabled: true,
     facility: 'sub',
     supportedTypes: 'audio',
-    description: 'Cơ Sở Âm Thanh - Bot 05'
+    description: 'Cơ Sở Âm Thanh - Bot 05 (Channel 5)'
   }
 ];
 
@@ -485,21 +510,31 @@ export function getAllBotsConfig(): StorageBotInfo[] {
           if (idx === -1) {
             merged.push(master);
           } else {
-            // Keep master name updated to standardized 'Cơ Sở Dữ Liệu Tệp - Bot XX'
-            if (master.name && !merged[idx].id.startsWith('custom-bot')) {
+            // Built-in master bots stay strictly bound 1-to-1 to their dedicated facility & private channel
+            const isCustomBot = merged[idx].id.startsWith('custom-bot') || merged[idx].id.startsWith('bot-import');
+            if (!isCustomBot) {
               merged[idx].name = master.name;
-            }
-            if (master.botToken && (!merged[idx].botToken || merged[idx].botToken.trim() === '')) {
-              merged[idx].botToken = master.botToken;
-            }
-            if (!merged[idx].chatId) {
+              merged[idx].username = master.username;
+              if (master.botToken) {
+                merged[idx].botToken = master.botToken;
+              }
               merged[idx].chatId = master.chatId;
-            }
-            if (!merged[idx].supportedTypes) {
-              merged[idx].supportedTypes = master.supportedTypes || 'all';
-            }
-            if (!merged[idx].description && master.description) {
+              merged[idx].facility = master.facility;
+              merged[idx].supportedTypes = master.supportedTypes;
               merged[idx].description = master.description;
+            } else {
+              if (master.botToken && (!merged[idx].botToken || merged[idx].botToken.trim() === '')) {
+                merged[idx].botToken = master.botToken;
+              }
+              const normalizedExistingChat = normalizeChannelId(merged[idx].chatId);
+              if (normalizedExistingChat) {
+                merged[idx].chatId = normalizedExistingChat;
+              } else if (!merged[idx].chatId) {
+                merged[idx].chatId = master.chatId;
+              }
+              if (!merged[idx].supportedTypes) {
+                merged[idx].supportedTypes = master.supportedTypes || 'document';
+              }
             }
           }
         }
@@ -654,7 +689,7 @@ export function getBotForFile(fileName: string, mimeType?: string): TelegramStor
   }
 
   if (isImg) {
-    const imgBots = getAllBotsConfig().filter(b => b.enabled && b.botToken && b.chatId && (b.supportedTypes === 'image' || b.supportedTypes === 'all'));
+    const imgBots = getAllBotsConfig().filter(b => b.enabled && b.botToken && b.chatId && b.supportedTypes === 'image');
     if (imgBots.length > 0) {
       const bot = imgBots[imageBotRoundRobinIndex % imgBots.length];
       imageBotRoundRobinIndex++;
@@ -666,17 +701,16 @@ export function getBotForFile(fileName: string, mimeType?: string): TelegramStor
     }
   }
 
-  if (isDoc) {
-    const docBots = getDocumentBotsConfig().filter(b => b.enabled && b.botToken && b.chatId);
-    if (docBots.length > 0) {
-      const bot = docBots[docBotRoundRobinIndex % docBots.length];
-      docBotRoundRobinIndex++;
-      return {
-        enabled: true,
-        botToken: bot.botToken,
-        chatId: bot.chatId
-      };
-    }
+  // All documents, archives (.zip/.rar/.7z), installers, code, and general files strictly use the Document/File facility
+  const docBots = getDocumentBotsConfig().filter(b => b.enabled && b.botToken && b.chatId);
+  if (docBots.length > 0) {
+    const bot = docBots[docBotRoundRobinIndex % docBots.length];
+    docBotRoundRobinIndex++;
+    return {
+      enabled: true,
+      botToken: bot.botToken,
+      chatId: bot.chatId
+    };
   }
 
   return getTelegramConfig();
@@ -736,7 +770,29 @@ export interface TelegramManifestV2 {
   createdAt: string;
 }
 
-export const TELEGRAM_SAFE_CHUNK_SIZE = 12 * 1024 * 1024; // 12MB shards stay below 20MB Bot API limit and avoid hitting 20 msg/min channel flood limits
+export const TELEGRAM_SAFE_CHUNK_SIZE = 16 * 1024 * 1024; // 16MB shards cut 1GB files to ~64 parts while staying strictly under 20MB Bot getFile ceiling & 32MB relay limits
+
+// Track per-bot and per-channel flood cooldowns so 429 Too Many Requests immediately shifts traffic to another channel/bot instead of failing mid-upload
+const botChatCooldownUntil = new Map<string, number>();
+
+function getPairCooldownRemainingMs(token: string, chatId: string): number {
+  const now = Date.now();
+  const botChatUntil = botChatCooldownUntil.get(`${token}:${chatId}`) || 0;
+  const chatUntil = botChatCooldownUntil.get(`chat:${chatId}`) || 0;
+  return Math.max(0, Math.max(botChatUntil, chatUntil) - now);
+}
+
+function recordFloodCooldown(token: string, chatId: string, retryAfterSec: number): void {
+  const waitMs = Math.min(45000, Math.max(1500, (retryAfterSec + 0.8) * 1000));
+  const until = Date.now() + waitMs;
+  const botChatKey = `${token}:${chatId}`;
+  botChatCooldownUntil.set(botChatKey, Math.max(botChatCooldownUntil.get(botChatKey) || 0, until));
+  // Channel flood limits (20 msgs/min) block bots posting to that specific channel, so trigger failover to sibling channels in the same facility
+  if (retryAfterSec >= 3) {
+    const chatKey = `chat:${chatId}`;
+    botChatCooldownUntil.set(chatKey, Math.max(botChatCooldownUntil.get(chatKey) || 0, Date.now() + Math.min(20000, waitMs)));
+  }
+}
 
 // Remember if direct browser->api.telegram.org calls are blocked/slow so subsequent chunks skip straight to relay
 let preferTelegramRelay = false;
@@ -776,7 +832,7 @@ function buildTelegramCandidateBots(
         id: 'custom-bot',
         name: 'Custom Telegram Bot',
         botToken: customConfig.botToken.trim(),
-        chatId: (customConfig.chatId || '@ClsendStorage').trim(),
+        chatId: normalizeChannelId(customConfig.chatId) || BACKUP_MAIN_CHAT_ID,
         enabled: true,
         facility: 'main',
         supportedTypes: 'all'
@@ -788,71 +844,112 @@ function buildTelegramCandidateBots(
   const facilityChannels = getFacilityChannels();
   const isAud = isAudioFile(fileName, mimeType);
   const isVid = isVideoFile(fileName, mimeType);
-  const isDoc = isDocumentFile(fileName, mimeType);
   const isImg = isImageFile(fileName, mimeType);
 
-  let targetFacilityChatId = facilityChannels.default || '@ClsendStorage';
-  if (isAud) targetFacilityChatId = facilityChannels.audio || targetFacilityChatId;
-  else if (isVid) targetFacilityChatId = facilityChannels.video || targetFacilityChatId;
-  else if (isImg) targetFacilityChatId = facilityChannels.image || targetFacilityChatId;
-  else if (isDoc) targetFacilityChatId = facilityChannels.document || targetFacilityChatId;
+  let targetType: 'audio' | 'video' | 'image' | 'document' = 'document';
+  let targetFacilityChatId = facilityChannels.document || facilityChannels.default || BACKUP_MAIN_CHAT_ID;
+  if (isAud) {
+    targetType = 'audio';
+    targetFacilityChatId = facilityChannels.audio || targetFacilityChatId;
+  } else if (isVid) {
+    targetType = 'video';
+    targetFacilityChatId = facilityChannels.video || targetFacilityChatId;
+  } else if (isImg) {
+    targetType = 'image';
+    targetFacilityChatId = facilityChannels.image || targetFacilityChatId;
+  }
 
   const list: StorageBotInfo[] = [];
   const pushBot = (b: StorageBotInfo, overrideChat?: string) => {
     if (!b.botToken?.trim()) return;
     if (list.some(x => x.botToken.trim() === b.botToken.trim())) return;
+    const normalizedBotChat = normalizeChannelId(b.chatId);
     list.push({
       ...b,
       botToken: b.botToken.trim(),
-      chatId: overrideChat || ((b.chatId && b.chatId !== '@ClsendStorage') ? b.chatId.trim() : targetFacilityChatId)
+      chatId: overrideChat || normalizedBotChat || targetFacilityChatId
     });
   };
 
-  if (isAud) {
-    const audioBots = allBots.filter(b => !b.supportedTypes || b.supportedTypes === 'all' || b.supportedTypes === 'audio');
-    const startIdx = audioBotRoundRobinIndex % (audioBots.length || 1);
-    audioBotRoundRobinIndex++;
-    for (let i = 0; i < audioBots.length; i++) pushBot(audioBots[(startIdx + i) % audioBots.length]);
-  } else if (isVid) {
-    const videoBots = allBots.filter(b => !b.supportedTypes || b.supportedTypes === 'all' || b.supportedTypes === 'video');
-    const startIdx = videoBotRoundRobinIndex % (videoBots.length || 1);
-    videoBotRoundRobinIndex++;
-    for (let i = 0; i < videoBots.length; i++) pushBot(videoBots[(startIdx + i) % videoBots.length]);
-  } else if (isImg) {
-    const imageBots = allBots.filter(b => !b.supportedTypes || b.supportedTypes === 'all' || b.supportedTypes === 'image');
-    const startIdx = imageBotRoundRobinIndex % (imageBots.length || 1);
-    imageBotRoundRobinIndex++;
-    for (let i = 0; i < imageBots.length; i++) pushBot(imageBots[(startIdx + i) % imageBots.length]);
-  } else if (isDoc) {
-    const docBots = allBots.filter(b => !b.supportedTypes || b.supportedTypes === 'all' || b.supportedTypes === 'document');
-    const startIdx = docBotRoundRobinIndex % (docBots.length || 1);
-    docBotRoundRobinIndex++;
-    for (let i = 0; i < docBots.length; i++) pushBot(docBots[(startIdx + i) % docBots.length]);
-  } else {
-    const startIdx = generalBotRoundRobinIndex % (allBots.length || 1);
-    generalBotRoundRobinIndex++;
-    for (let i = 0; i < allBots.length; i++) pushBot(allBots[(startIdx + i) % allBots.length]);
+  // Strictly match bots belonging to this file's facility so bots NEVER upload into another facility's channel
+  const facilityBots = allBots.filter(b => b.supportedTypes === targetType);
+  const scopedBots = facilityBots.length > 0
+    ? facilityBots
+    : allBots.filter(b => !b.supportedTypes || b.supportedTypes === 'all');
+
+  if (scopedBots.length > 0) {
+    let startIdx = 0;
+    if (targetType === 'audio') {
+      startIdx = audioBotRoundRobinIndex % scopedBots.length;
+      audioBotRoundRobinIndex++;
+    } else if (targetType === 'video') {
+      startIdx = videoBotRoundRobinIndex % scopedBots.length;
+      videoBotRoundRobinIndex++;
+    } else if (targetType === 'image') {
+      startIdx = imageBotRoundRobinIndex % scopedBots.length;
+      imageBotRoundRobinIndex++;
+    } else {
+      startIdx = docBotRoundRobinIndex % scopedBots.length;
+      docBotRoundRobinIndex++;
+    }
+    for (let i = 0; i < scopedBots.length; i++) {
+      pushBot(scopedBots[(startIdx + i) % scopedBots.length]);
+    }
   }
 
-  // Add remaining active bots in cluster as secondary failover bots
-  for (const b of allBots) {
-    pushBot(b);
-  }
-
-  const mainConfig = getTelegramConfig();
-  if (mainConfig.botToken && mainConfig.chatId) {
-    pushBot({
-      id: 'master-fallback',
-      name: 'Master Storage Bot',
-      botToken: mainConfig.botToken,
-      chatId: mainConfig.chatId,
-      enabled: true,
-      facility: 'main',
-      supportedTypes: 'all'
-    }, mainConfig.chatId);
+  // Only fall back to master default config if the facility has zero configured bots
+  if (list.length === 0) {
+    const mainConfig = getTelegramConfig();
+    if (mainConfig.botToken && mainConfig.chatId) {
+      pushBot({
+        id: 'master-fallback',
+        name: 'Master Storage Bot',
+        botToken: mainConfig.botToken,
+        chatId: mainConfig.chatId,
+        enabled: true,
+        facility: 'main',
+        supportedTypes: 'document'
+      }, mainConfig.chatId);
+    }
   }
 
   return list;
+}
+
+function sendXhrPostForm(
+  postUrl: string,
+  formData: FormData,
+  totalBytesHint: number,
+  timeoutMs = 90000,
+  onBytesProgress?: (loaded: number, total: number) => void
+): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', postUrl, true);
+    xhr.timeout = timeoutMs;
+
+    if (xhr.upload && onBytesProgress) {
+      xhr.upload.onprogress = (ev) => {
+        const total = ev.lengthComputable && ev.total > 0 ? ev.total : totalBytesHint;
+        if (total > 0) {
+          onBytesProgress(Math.min(total, ev.loaded), total);
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}');
+        resolve(parsed);
+      } catch {
+        resolve({ ok: false, error: `HTTP ${xhr.status}` });
+      }
+    };
+    xhr.onerror = () => reject(Object.assign(new Error('NETWORK_ERROR'), { isNetwork: true }));
+    xhr.ontimeout = () => reject(Object.assign(new Error('TIMEOUT_ERROR'), { isAbort: true }));
+    xhr.onabort = () => reject(Object.assign(new Error('ABORTED'), { isAbort: true }));
+    xhr.send(formData);
+  });
 }
 
 async function uploadFormToTelegramEndpoint(
@@ -863,7 +960,8 @@ async function uploadFormToTelegramEndpoint(
   blob: Blob,
   fileName: string,
   caption: string,
-  mode: 'document' | 'video' | 'audio'
+  mode: 'document' | 'video' | 'audio',
+  onBytesProgress?: (loaded: number, total: number) => void
 ): Promise<any> {
   const sendViaRelay = async () => {
     const relayForm = new FormData();
@@ -872,18 +970,7 @@ async function uploadFormToTelegramEndpoint(
     relayForm.append('endpoint', endpoint);
     relayForm.append('caption', caption);
     relayForm.append('file', blob, fileName);
-    const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 90000);
-    try {
-      const relayRes = await fetch('/api/telegram/upload-chunk', {
-        method: 'POST',
-        body: relayForm,
-        signal: controller.signal
-      });
-      return await relayRes.json().catch(() => ({ ok: false, error: `Relay HTTP ${relayRes.status}` }));
-    } finally {
-      clearTimeout(tid);
-    }
+    return await sendXhrPostForm('/api/telegram/upload-chunk', relayForm, blob.size, 90000, onBytesProgress);
   };
 
   if (preferTelegramRelay) {
@@ -900,23 +987,21 @@ async function uploadFormToTelegramEndpoint(
     form.append('title', fileName.replace(/\.[^/.]+$/, ''));
   }
 
-  const controller = new AbortController();
   const startedAt = Date.now();
-  const tid = setTimeout(() => controller.abort(), 90000);
   try {
-    const directRes = await fetch(`https://api.telegram.org/bot${token}/${endpoint}`, {
-      method: 'POST',
-      body: form,
-      signal: controller.signal
-    });
-    clearTimeout(tid);
-    return await directRes.json();
+    return await sendXhrPostForm(
+      `https://api.telegram.org/bot${token}/${endpoint}`,
+      form,
+      blob.size,
+      90000,
+      onBytesProgress
+    );
   } catch (err: any) {
-    clearTimeout(tid);
     // Only latch relay mode if direct browser->Telegram call was fast-blocked (CORS/DNS/firewall)
-    if (err?.name !== 'AbortError' && Date.now() - startedAt < 8000) {
+    if (!err?.isAbort && Date.now() - startedAt < 8000) {
       preferTelegramRelay = true;
     }
+    onBytesProgress?.(0, blob.size);
     return await sendViaRelay();
   }
 }
@@ -927,19 +1012,44 @@ async function sendSingleBlobToTelegram(
   caption: string,
   candidates: StorageBotInfo[],
   preferredStartIdx: number,
-  mode: 'document' | 'video' | 'audio'
+  mode: 'document' | 'video' | 'audio',
+  onBytesProgress?: (loaded: number, total: number) => void
 ): Promise<{ fileId: string; botToken: string; botId?: string; chatId: string }> {
   let lastError: any = null;
-  const total = Math.min(3, candidates.length); // Cap attempts across up to 3 distinct bots to fail over quickly if offline
+  const totalBots = candidates.length;
 
-  for (let offset = 0; offset < total; offset++) {
+  // Each bot sends strictly to its OWN dedicated channel (no cross-channel dumping into another facility's channel)
+  const rawTargets: Array<{ bot: StorageBotInfo; token: string; chatId: string }> = [];
+  for (let offset = 0; offset < totalBots; offset++) {
     const bot = candidates[(preferredStartIdx + offset) % candidates.length];
     const token = bot.botToken.trim();
-    const chatsToTry = bot.chatId && bot.chatId !== '@ClsendStorage'
-      ? [bot.chatId.trim(), '@ClsendStorage']
-      : ['@ClsendStorage'];
+    const primaryChat = normalizeChannelId(bot.chatId);
+    if (!primaryChat) continue;
+    rawTargets.push({ bot, token, chatId: primaryChat });
+  }
 
-    for (const targetChat of chatsToTry) {
+  // Up to 2 full rounds across targets: Pass 1 skips cooled-down pairs; Pass 2 sleeps shortest flood cooldown if all were rate-limited
+  for (let round = 0; round < 2; round++) {
+    // Sort targets by cooldown remaining so ready targets execute immediately first
+    const orderedTargets = [...rawTargets].sort(
+      (a, b) => getPairCooldownRemainingMs(a.token, a.chatId) - getPairCooldownRemainingMs(b.token, b.chatId)
+    );
+
+    if (round === 1 && orderedTargets.length > 0) {
+      const shortestWaitMs = getPairCooldownRemainingMs(orderedTargets[0].token, orderedTargets[0].chatId);
+      if (shortestWaitMs > 0) {
+        await new Promise(r => setTimeout(r, Math.min(45000, shortestWaitMs)));
+      }
+    }
+
+    for (const target of orderedTargets) {
+      const { bot, token, chatId } = target;
+      const cooldownMs = getPairCooldownRemainingMs(token, chatId);
+      if (cooldownMs > 1200) {
+        if (round === 0) continue; // Let non-rate-limited bots/channels handle immediately in round 0
+        await new Promise(r => setTimeout(r, Math.min(45000, cooldownMs)));
+      }
+
       let currentMode = mode;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -949,15 +1059,17 @@ async function sendSingleBlobToTelegram(
             : 'sendDocument';
           const fieldName = currentMode === 'audio' ? 'audio' : currentMode === 'video' ? 'video' : 'document';
 
+          onBytesProgress?.(0, blob.size);
           const data = await uploadFormToTelegramEndpoint(
             token,
             endpoint,
             fieldName,
-            targetChat,
+            chatId,
             blob,
             fileName,
             caption,
-            currentMode
+            currentMode,
+            onBytesProgress
           );
 
           if (data?.ok && data?.result) {
@@ -969,11 +1081,11 @@ async function sendSingleBlobToTelegram(
               data.result.animation ||
               data.result.photo?.[data.result.photo.length - 1];
             if (obj?.file_id) {
-              return { fileId: obj.file_id, botToken: token, botId: bot.id, chatId: targetChat };
+              return { fileId: obj.file_id, botToken: token, botId: bot.id, chatId };
             }
           }
           if (!data?.ok && data?.fileId) {
-            return { fileId: data.fileId, botToken: token, botId: bot.id, chatId: targetChat };
+            return { fileId: data.fileId, botToken: token, botId: bot.id, chatId };
           }
 
           const errCode = Number(data?.error_code || 0);
@@ -983,14 +1095,29 @@ async function sendSingleBlobToTelegram(
             break;
           }
 
-          const retryAfter = data?.parameters?.retry_after;
-          if (retryAfter && attempt === 0 && retryAfter <= 4) {
-            await new Promise(r => setTimeout(r, (retryAfter + 0.3) * 1000));
-            continue;
+          const retryAfter = Number(data?.parameters?.retry_after || 0);
+          if (errCode === 429 || retryAfter > 0) {
+            const waitSec = retryAfter > 0 ? retryAfter : 4;
+            recordFloodCooldown(token, chatId, waitSec);
+            lastError = new Error(data?.description || `Telegram rate limit (${waitSec}s)`);
+            // If wait is very brief (<= 3s), wait right here once; otherwise fail over immediately to next bot/channel
+            if (waitSec <= 3 && attempt === 0) {
+              await new Promise(r => setTimeout(r, (waitSec + 0.4) * 1000));
+              continue;
+            }
+            break;
           }
 
-          lastError = new Error(data?.description || data?.error || `Telegram error (${endpoint})`);
-          // If sendVideo / sendAudio failed, immediately retry sendDocument on same chat once
+          const errDesc = String(data?.description || data?.error || `Telegram error (${endpoint})`);
+          lastError = new Error(errDesc);
+          // Skip straight to next bot/channel on permission or missing-chat errors
+          if (
+            errCode === 403 ||
+            /chat not found|not enough rights|need administrator|kicked|not a member|forbidden/i.test(errDesc)
+          ) {
+            break;
+          }
+          // If sendVideo / sendAudio failed due to media encoding, retry sendDocument on same chat once
           if (currentMode !== 'document') {
             currentMode = 'document';
             continue;
@@ -999,7 +1126,7 @@ async function sendSingleBlobToTelegram(
         } catch (err: any) {
           lastError = err;
           if (attempt === 0) {
-            await new Promise(r => setTimeout(r, 250));
+            await new Promise(r => setTimeout(r, 350));
             continue;
           }
           break;
@@ -1036,17 +1163,32 @@ export async function uploadToTelegram(
 
   if (onProgress) onProgress(5);
 
-  // Use 14MB Sharding strictly below Telegram Bot getFile 20MB ceiling!
+  // Use 16MB Sharding strictly below Telegram Bot getFile 20MB ceiling!
   const CHUNK_SIZE = TELEGRAM_SAFE_CHUNK_SIZE;
   if (file.size > CHUNK_SIZE) {
     const totalParts = Math.ceil(file.size / CHUNK_SIZE);
     const shards: TelegramManifestShard[] = new Array(totalParts);
-    let completedParts = 0;
+    const partLoadedBytes = new Array<number>(totalParts).fill(0);
     let nextPartIndex = 0;
 
-    // 4 parallel bot pipelines saturate bandwidth cleanly while leaving HTTP slots open for UI/status checks
-    const CONCURRENCY = Math.min(4, totalParts);
-    const runWorker = async () => {
+    const emitSmoothByteProgress = () => {
+      if (!onProgress) return;
+      const totalLoaded = partLoadedBytes.reduce((sum, b) => sum + b, 0);
+      const pct = Math.min(94, Math.max(6, 7 + Math.round((totalLoaded / Math.max(1, file.size)) * 87)));
+      onProgress(pct);
+    };
+
+    // Up to 5 parallel streams across all 5 channels per facility (File / Images / Video / Audio)
+    const CONCURRENCY =
+      isVid || candidates.length >= 5
+        ? Math.min(5, totalParts)
+        : candidates.length >= 4
+        ? Math.min(4, totalParts)
+        : Math.min(3, totalParts);
+    const runWorker = async (workerIdx: number) => {
+      if (workerIdx > 0) {
+        await new Promise(r => setTimeout(r, workerIdx * 120));
+      }
       while (nextPartIndex < totalParts) {
         const partIndex = nextPartIndex++;
         const start = partIndex * CHUNK_SIZE;
@@ -1062,7 +1204,11 @@ export async function uploadToTelegram(
           caption,
           candidates,
           partIndex % candidates.length,
-          'document'
+          'document',
+          (loaded) => {
+            partLoadedBytes[partIndex] = Math.min(chunkBlob.size, loaded);
+            emitSmoothByteProgress();
+          }
         );
 
         shards[partIndex] = {
@@ -1076,15 +1222,12 @@ export async function uploadToTelegram(
           chatId: uploadedShard.chatId
         };
 
-        completedParts++;
-        if (onProgress) {
-          const pct = Math.min(92, 8 + Math.round((completedParts / totalParts) * 84));
-          onProgress(pct);
-        }
+        partLoadedBytes[partIndex] = chunkBlob.size;
+        emitSmoothByteProgress();
       }
     };
 
-    await Promise.all(Array.from({ length: CONCURRENCY }, () => runWorker()));
+    await Promise.all(Array.from({ length: CONCURRENCY }, (_, idx) => runWorker(idx)));
 
     const manifest: TelegramManifestV2 = {
       version: 2,
@@ -1153,7 +1296,7 @@ export async function uploadToTelegram(
   const icon = isAud ? '🎵' : isVid ? '🎬' : isGif ? '🎞️' : isImg ? '🖼️' : isDoc ? '📄' : '📁';
   const caption = `${icon} ClSend Storage: ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
 
-  if (onProgress) onProgress(30);
+  if (onProgress) onProgress(10);
 
   const uploadBlob: Blob = isGif
     ? new Blob([file], { type: 'application/octet-stream' })
@@ -1166,7 +1309,12 @@ export async function uploadToTelegram(
     caption,
     candidates,
     0,
-    preferredMode
+    preferredMode,
+    (loaded, total) => {
+      if (onProgress && total > 0) {
+        onProgress(Math.min(94, 10 + Math.round((loaded / total) * 84)));
+      }
+    }
   );
 
   if (onProgress) onProgress(94);

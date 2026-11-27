@@ -4,21 +4,25 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider, useAuth, getClientDeviceId } from './context/AuthContext';
+import { AchievementProvider } from './context/AchievementContext';
+import { AchievementToastContainer } from './components/AchievementToastContainer';
+import { clsendWebRtcClient } from './utils/webrtcP2P';
 import { LanguageProvider, useLanguage, pickLang, normalizeLanguageCode } from './context/LanguageContext';
 import { AuthModal } from './components/auth/AuthModal';
 import { Navbar } from './components/Navbar';
 import { SendView } from './components/SendView';
-import { ReceiveView } from './components/ReceiveView';
-import { ChatRoomView } from './components/ChatRoomView';
-import { CloudDriveView } from './components/CloudDriveView';
 
-// High-Performance Lazy-Loaded Modals & Secondary Pages
+// High-Performance Lazy-Loaded Secondary Views, Modals & Secondary Pages
+const ReceiveView = React.lazy(() => import('./components/ReceiveView').then(m => ({ default: m.ReceiveView })));
+const ChatRoomView = React.lazy(() => import('./components/ChatRoomView').then(m => ({ default: m.ChatRoomView })));
+const CloudDriveView = React.lazy(() => import('./components/CloudDriveView').then(m => ({ default: m.CloudDriveView })));
 const SettingsModal = React.lazy(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
 const DevCloudConsoleModal = React.lazy(() => import('./components/DevCloudConsoleModal').then(m => ({ default: m.DevCloudConsoleModal })));
 const DevDatastorePage = React.lazy(() => import('./components/DevDatastorePage').then(m => ({ default: m.DevDatastorePage })));
 const RulesModal = React.lazy(() => import('./components/RulesModal').then(m => ({ default: m.RulesModal })));
 const TermsOfServicePage = React.lazy(() => import('./components/TermsOfServicePage').then(m => ({ default: m.TermsOfServicePage })));
+const AchievementsPage = React.lazy(() => import('./components/AchievementsPage').then(m => ({ default: m.AchievementsPage })));
 const GoogleDisplayNameModal = React.lazy(() => import('./components/auth/GoogleDisplayNameModal').then(m => ({ default: m.GoogleDisplayNameModal })));
 const RobloxModerationModal = React.lazy(() => import('./components/RobloxModerationModal').then(m => ({ default: m.RobloxModerationModal })));
 const ErrorChatAssistantModal = React.lazy(() => import('./components/ErrorChatAssistantModal').then(m => ({ default: m.ErrorChatAssistantModal })));
@@ -27,10 +31,10 @@ const DesktopInstallModal = React.lazy(() => import('./components/DesktopInstall
 const DesktopSyncModal = React.lazy(() => import('./components/DesktopSyncModal').then(m => ({ default: m.DesktopSyncModal })));
 const LandingPage = React.lazy(() => import('./components/LandingPage').then(m => ({ default: m.LandingPage })));
 const VideoPlayerPage = React.lazy(() => import('./components/VideoPlayerPage').then(m => ({ default: m.VideoPlayerPage })));
-import { registerErrorChatListener, ErrorChatInfo } from './utils/fileDownload';
-import { registerToastListener } from './utils/toast';
+import { registerErrorChatListener, registerDownloadToast, ErrorChatInfo } from './utils/fileDownload';
+import { registerToastListener, showGlobalToast } from './utils/toast';
 import { SilkFabricBackground } from './components/SilkFabricBackground';
-import { sendDesktopMessageNotification, sendDesktopFileNotification, isPwaStandalone } from './utils/desktopNotification';
+import { sendDesktopMessageNotification, sendDesktopFileNotification, isDesktopOrStandaloneApp } from './utils/desktopNotification';
 import { cleanAllPwaCachesAndBloat } from './utils/pwaStorageCleaner';
 import { MobileLayout } from './components/mobile/MobileLayout';
 import { PerfDebugWidget } from './components/PerfDebugWidget';
@@ -55,13 +59,47 @@ import { formatFileSize, isSmartTv } from './utils/device';
 import { autoCalibrateAndApplyDpi } from './utils/dpi';
 import { renderClickableText } from './utils/textFormat';
 import { setTabNotificationBadge, registerUnreadCountListener } from './utils/tabNotification';
+import { notifyScrolling } from './utils/scrollPerformance';
+import { unwrapSecureBase64Message } from './utils/base64Security';
+import {
+  PUBLIC_ANNOUNCEMENT_ROOM_ID,
+  getAnnouncementRoomTitle,
+  requestSingleAnnouncementTranslation,
+} from './utils/announcements';
+import { getPageSegments, pushPageRoute, replacePageRoute } from './utils/urlRoute';
+import { AchievementCategory, CATEGORY_ORDER_100 } from './data/achievements100';
+
+function parseAchievementCategorySegment(seg?: string): 'all' | AchievementCategory {
+  if (seg && CATEGORY_ORDER_100.includes(seg as AchievementCategory)) {
+    return seg as AchievementCategory;
+  }
+  return 'all';
+}
 
 function MainApp() {
   const { currentUser, loading, settings, verifyEmailCodeAndLink, userProfile } = useAuth();
   const { currentLang } = useLanguage();
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isDevConsoleOpen, setIsDevConsoleOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'settings';
+  });
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'settings' ? segs[2] || undefined : undefined;
+  });
+  const [settingsBadgeOpen, setSettingsBadgeOpen] = useState<boolean>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'settings' && segs[3] === 'badges';
+  });
+  const [isDevConsoleOpen, setIsDevConsoleOpen] = useState<boolean>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'dev-console';
+  });
+  const [devConsoleInitialTab, setDevConsoleInitialTab] = useState<string | undefined>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'dev-console' ? segs[2] || undefined : undefined;
+  });
   const [isRulesOpen, setIsRulesOpen] = useState(false);
   const [isMandatoryRules, setIsMandatoryRules] = useState(false);
   const [isGoogleDisplayNameOpen, setIsGoogleDisplayNameOpen] = useState(false);
@@ -71,10 +109,22 @@ function MainApp() {
   const [copiedNoticeText, setCopiedNoticeText] = useState(false);
   const [errorChatInfo, setErrorChatInfo] = useState<ErrorChatInfo | null>(null);
   const [showDataChannelAvatars, setShowDataChannelAvatars] = useState(false);
-  const [isStorageAvatarsModalOpen, setIsStorageAvatarsModalOpen] = useState(false);
-  const [isDesktopModalOpen, setIsDesktopModalOpen] = useState(false);
-  const [installModalTab, setInstallModalTab] = useState<'mobile' | 'pc'>('mobile');
-  const [isDesktopSyncOpen, setIsDesktopSyncOpen] = useState(false);
+  const [isStorageAvatarsModalOpen, setIsStorageAvatarsModalOpen] = useState<boolean>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'storage-avatars';
+  });
+  const [isDesktopModalOpen, setIsDesktopModalOpen] = useState<boolean>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'install';
+  });
+  const [installModalTab, setInstallModalTab] = useState<'mobile' | 'pc'>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'install' && segs[2] === 'pc' ? 'pc' : 'mobile';
+  });
+  const [isDesktopSyncOpen, setIsDesktopSyncOpen] = useState<boolean>(() => {
+    const segs = getPageSegments();
+    return segs[1] === 'sync';
+  });
   const [urlSyncCode, setUrlSyncCode] = useState<string>('');
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
 
@@ -93,7 +143,7 @@ function MainApp() {
   // Automatic one-time cleanup of legacy 500MB bloated P2P caches and unused blobs
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const cleanedKey = 'cloudsend_pwa_500mb_bloat_cleared_v1';
+      const cleanedKey = 'cloudsend_pwa_500mb_bloat_cleared_v2';
       if (!localStorage.getItem(cleanedKey)) {
         cleanAllPwaCachesAndBloat()
           .then((res) => {
@@ -106,113 +156,125 @@ function MainApp() {
       }
     }
   }, []);
-  // Dedicated Landing Page Tab (Reflected in URL ?page=landing or ?tab=landing or #landing)
+  // Dedicated Landing Page Tab (Reflected in URL ?page=landing or ?tab=landing or #landing) - skipped on installed desktop/PWA apps
   const [isLandingTab, setIsLandingTab] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
+      if (isDesktopOrStandaloneApp()) return false;
       const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
+      const seg0 = getPageSegments()[0] || '';
       const tab = params.get('tab');
-      return page === 'landing' || page === 'intro' || tab === 'landing' || window.location.hash === '#landing';
+      return seg0 === 'landing' || seg0 === 'intro' || tab === 'landing' || window.location.hash === '#landing';
     }
     return false;
   });
 
-  // Dedicated Official Rules & Terms of Service Page (?page=rules or ?page=terms or ?page=dieu-khoan)
+  // Dedicated Official Rules & Terms of Service Page (?page=rules or ?page=terms)
   const [isRulesPage, setIsRulesPage] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
+      const seg0 = getPageSegments()[0] || '';
       const tab = params.get('tab');
-      return page === 'rules' || page === 'terms' || page === 'dieu-khoan' || tab === 'rules' || tab === 'terms' || window.location.hash === '#rules' || window.location.hash === '#terms';
+      return seg0 === 'rules' || seg0 === 'terms' || seg0 === 'dieu-khoan' || tab === 'rules' || tab === 'terms' || window.location.hash === '#rules' || window.location.hash === '#terms';
     }
     return false;
+  });
+
+  // Dedicated 100 Achievements Page (?page=achievements or ?page=achievements/<category>)
+  const [isAchievementsPage, setIsAchievementsPage] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const seg0 = getPageSegments()[0] || '';
+      return seg0 === 'achievements';
+    }
+    return false;
+  });
+  const [achievementsCategory, setAchievementsCategory] = useState<'all' | AchievementCategory>(() => {
+    if (typeof window !== 'undefined') {
+      const segs = getPageSegments();
+      if (segs[0] === 'achievements') {
+        return parseAchievementCategorySegment(segs[1]);
+      }
+    }
+    return 'all';
   });
 
   // Dedicated Video Player Page (?page=player or ?page=watch or ?tab=player or #player or #watch or pathname /watch)
   const [isPlayerPage, setIsPlayerPage] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
+      const seg0 = getPageSegments()[0] || '';
       const tab = params.get('tab');
       const pathname = window.location.pathname;
-      return page === 'player' || page === 'watch' || tab === 'player' || tab === 'watch' || 
+      return seg0 === 'player' || seg0 === 'watch' || tab === 'player' || tab === 'watch' || 
              pathname === '/player' || pathname.startsWith('/watch') || 
              window.location.hash === '#player' || window.location.hash === '#watch';
     }
     return false;
   });
 
-  useEffect(() => {
-    const handlePopState = () => {
-      const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
-      const tab = params.get('tab');
-      const pathname = window.location.pathname;
-      setIsPlayerPage(
-        page === 'player' || page === 'watch' || tab === 'player' || tab === 'watch' ||
-        pathname === '/player' || pathname.startsWith('/watch') ||
-        window.location.hash === '#player' || window.location.hash === '#watch'
-      );
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    window.addEventListener('hashchange', handlePopState);
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      window.removeEventListener('hashchange', handlePopState);
-    };
-  }, []);
-
   // Track whether an unauthenticated visitor has clicked to open the AuthModal
   const [showAuthModal, setShowAuthModal] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
-      return page === 'login' || page === 'auth' || page === 'register';
+      const seg0 = getPageSegments()[0] || '';
+      return seg0 === 'login' || seg0 === 'auth' || seg0 === 'register';
     }
     return false;
   });
 
-  // Ensure unauthenticated visitors see ?page=landing explicitly in the browser URL bar
+  // Ensure unauthenticated web visitors see ?page=landing, while desktop/standalone apps skip directly to app/auth
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const isElectron = Boolean((window as any).electronAPI?.isElectron);
-      const isStandalone = isPwaStandalone();
-      if (isElectron || isStandalone) return;
-      const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
+      const seg0 = getPageSegments()[0] || '';
+      if (isDesktopOrStandaloneApp()) {
+        if (seg0 === 'landing' || seg0 === 'intro') {
+          setIsLandingTab(false);
+          replacePageRoute([currentUser ? 'send' : 'login']);
+        }
+        return;
+      }
       if (
         !currentUser && 
         !showAuthModal && 
         !isRulesPage && 
         !isPlayerPage &&
-        page !== 'login' && 
-        page !== 'auth' && 
-        page !== 'datastore' &&
-        page !== 'rules' &&
-        page !== 'terms' &&
-        page !== 'dieu-khoan' &&
-        page !== 'player' &&
-        page !== 'watch'
+        !isAchievementsPage &&
+        seg0 !== 'login' && 
+        seg0 !== 'auth' && 
+        seg0 !== 'datastore' &&
+        seg0 !== 'rules' &&
+        seg0 !== 'terms' &&
+        seg0 !== 'dieu-khoan' &&
+        seg0 !== 'player' &&
+        seg0 !== 'watch' &&
+        seg0 !== 'achievements'
       ) {
-        if (page !== 'landing') {
-          window.history.replaceState(null, '', '/?page=landing');
+        if (seg0 !== 'landing') {
+          replacePageRoute(['landing']);
           setIsLandingTab(true);
         }
       }
     }
-  }, [currentUser, showAuthModal, isRulesPage, isPlayerPage]);
+  }, [currentUser, showAuthModal, isRulesPage, isPlayerPage, isAchievementsPage]);
 
   const [activeTab, setActiveTab] = useState<'send' | 'receive' | 'chat' | 'drive'>(() => {
     if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
-      if (page === 'receive') return 'receive';
-      if (page === 'chat') return 'chat';
-      if (page === 'drive' || page === 'storage') return 'drive';
+      const seg0 = getPageSegments()[0] || '';
+      if (seg0 === 'receive') return 'receive';
+      if (seg0 === 'chat') return 'chat';
+      if (seg0 === 'drive' || seg0 === 'storage') return 'drive';
     }
     return 'send';
   });
+
+  const [visitedTabs, setVisitedTabs] = useState<Set<'send' | 'receive' | 'chat' | 'drive'>>(() => new Set([activeTab]));
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   // Capture PWA beforeinstallprompt event for 1-click desktop installation
   useEffect(() => {
@@ -240,11 +302,13 @@ function MainApp() {
           e.preventDefault();
           setShowDataChannelAvatars(true);
           setIsStorageAvatarsModalOpen(true);
+          pushPageRoute([activeTabRef.current, 'storage-avatars']);
           pendingA = false;
         } else if (key === 's' && !pendingA) {
           e.preventDefault();
           setShowDataChannelAvatars(true);
           setIsStorageAvatarsModalOpen(true);
+          pushPageRoute([activeTabRef.current, 'storage-avatars']);
         }
       } else {
         pendingA = false;
@@ -270,9 +334,15 @@ function MainApp() {
       setActiveToast({ id, text, type });
       setTimeout(() => {
         setActiveToast(prev => prev?.id === id ? null : prev);
-      }, 3000);
+      }, type === 'error' ? 4800 : 3200);
     });
-    return () => unregister();
+    const unregisterDownload = registerDownloadToast((msg) => {
+      showGlobalToast(msg.text, msg.type);
+    });
+    return () => {
+      unregister();
+      unregisterDownload();
+    };
   }, []);
 
   // Real-time Automatic Mobile DPI & Viewport Detection
@@ -364,50 +434,17 @@ function MainApp() {
     };
   }, []);
 
-  // Global horizontal scroll handler: automatically scroll horizontal containers with vertical mouse wheel (no Shift key required)
-  useEffect(() => {
-    const handleGlobalWheel = (e: WheelEvent) => {
-      // If user is already holding Shift or moving horizontally on touchpad, let default handle it
-      if (e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || e.deltaY === 0) return;
-
-      let el = e.target as HTMLElement | null;
-      while (el && el !== document.body && el !== document.documentElement) {
-        const style = window.getComputedStyle(el);
-        const hasHorizontalScroll = 
-          (style.overflowX === 'auto' || style.overflowX === 'scroll' || el.classList.contains('overflow-x-auto') || el.classList.contains('no-scrollbar')) &&
-          el.scrollWidth > el.clientWidth;
-        
-        // Element shouldn't be primarily a vertical scrolling container
-        const hasVerticalScroll = 
-          (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
-          el.scrollHeight > el.clientHeight;
-
-        if (hasHorizontalScroll && !hasVerticalScroll) {
-          const canScrollLeft = e.deltaY < 0 && el.scrollLeft > 0;
-          const canScrollRight = e.deltaY > 0 && el.scrollLeft < el.scrollWidth - el.clientWidth;
-          if (canScrollLeft || canScrollRight) {
-            e.preventDefault();
-            el.scrollLeft += e.deltaY;
-            return;
-          }
-        }
-        el = el.parentElement;
-      }
-    };
-
-    window.addEventListener('wheel', handleGlobalWheel, { passive: false });
-    return () => window.removeEventListener('wheel', handleGlobalWheel);
-  }, []);
-
   // Active view mode: follows manual override if user explicitly clicked toggle during this screen size,
   // otherwise 100% automatically follows device DPI / viewport width
   const isMobileMode = manualViewOverride !== null ? (manualViewOverride === 'mobile') : isMobileScreen;
 
-  const handleToggleViewMode = () => {
+  const handleToggleViewMode = React.useCallback(() => {
     // If currently mobile, switch to desktop; if desktop, switch to mobile
-    const nextMode = isMobileMode ? 'desktop' : 'mobile';
-    setManualViewOverride(nextMode);
-  };
+    setManualViewOverride((prev) => {
+      const currentMobile = prev !== null ? prev === 'mobile' : isMobileScreen;
+      return currentMobile ? 'desktop' : 'mobile';
+    });
+  }, [isMobileScreen]);
 
   const notifiedTransfersRef = useRef<Set<string>>(new Set());
   const initialTransfersLoadedRef = useRef(false);
@@ -453,15 +490,16 @@ function MainApp() {
     };
   }, []);
 
-  // Global Real-time Unread Message Tracking for Public Lounge
+  // Global Real-time Unread Message Tracking for ClSend <Announcements>
   useEffect(() => {
     if (!currentUser) return;
     const sessionStartTime = Date.now();
-    const messagesRef = collection(db, 'rooms', 'public-relay-lounge', 'messages');
+    const messagesRef = collection(db, 'rooms', PUBLIC_ANNOUNCEMENT_ROOM_ID, 'messages');
     const q = query(messagesRef, orderBy('createdAt', 'desc'), limit(1));
 
     let isInitialSnapshot = true;
     let initialDocId: string | null = null;
+    let activeCancelled = false;
     const unsubscribe = onSnapshot(q, (snapshot) => {
       // Bỏ qua snapshot đầu tiên chứa tin nhắn cũ khi app vừa khởi động hoặc cập nhật
       if (isInitialSnapshot) {
@@ -472,7 +510,7 @@ function MainApp() {
         return;
       }
 
-      snapshot.docChanges().forEach((change) => {
+      snapshot.docChanges().forEach(async (change) => {
         if (change.type === 'added') {
           if (initialDocId && change.doc.id === initialDocId) {
             return;
@@ -483,25 +521,46 @@ function MainApp() {
                           msg.timestamp || 
                           (msg.createdAt ? new Date(msg.createdAt).getTime() : 0);
           if (msgTime > (sessionStartTime + 2000) && msg.senderId !== currentUser.uid && msg.senderDevice !== settings?.deviceName) {
-            // Count as unread if user is not currently looking at the chat tab
             const isViewingChat = activeTabRef.current === 'chat' && !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
             if (!isViewingChat) {
               setUnreadMessagesCount((prev) => prev + 1);
               if (settings?.soundEnabled) {
                 playReceiveSound();
               }
-              const previewText = msg.text || (msg.attachments?.length ? pick('Đã gửi {count} tệp đính kèm', 'Sent {count} attachment(s)', '发送了 {count} 个附件').replace('{count}', String(msg.attachments.length)) : pick('Đã gửi một tin nhắn mới', 'Sent a new message', '发送了一条新消息'));
+
+              const targetLang = normalizeLanguageCode(currentLang);
+              const rawText = msg.text ? unwrapSecureBase64Message(msg.text) : '';
+              let translatedPreview = msg.translations?.[targetLang] || rawText;
+
+              if (rawText && !msg.translations?.[targetLang]) {
+                try {
+                  const fastTranslated = await Promise.race<string | null>([
+                    requestSingleAnnouncementTranslation(rawText, targetLang),
+                    new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+                  ]);
+                  if (fastTranslated) {
+                    translatedPreview = fastTranslated;
+                  }
+                } catch {}
+              }
+
+              if (activeCancelled) return;
+
+              const previewText = translatedPreview || (msg.attachments?.length ? pick('Đã gửi {count} tệp đính kèm', 'Sent {count} attachment(s)', '发送了 {count} 个附件').replace('{count}', String(msg.attachments.length)) : pick('Thông báo cập nhật mới từ ClSend', 'New ClSend update announcement', 'ClSend 新更新公告'));
+              const roomTitle = getAnnouncementRoomTitle(targetLang);
+              const senderLabel = msg.senderName ? `${roomTitle} • ${msg.senderName}` : roomTitle;
+
               setChatNotification({
                 id: change.doc.id,
-                senderName: msg.senderName || pick('Bạn bè', 'Friend', '好友'),
+                senderName: senderLabel,
                 text: previewText
               });
               // Send native desktop notification (supported on both Windows Electron & Web PWA)
               sendDesktopMessageNotification({
-                senderName: msg.senderName || pick('Bạn bè', 'Friend', '好友'),
+                senderName: senderLabel,
                 text: previewText,
                 onClick: () => {
-                  setActiveTab('chat');
+                  handleTabChange('chat');
                   setChatNotification(null);
                 }
               });
@@ -510,11 +569,14 @@ function MainApp() {
         }
       });
     }, (err) => {
-      console.warn('Lounge messages listener notice:', err);
+      console.warn('Announcement channel listener notice:', err);
     });
 
-    return () => unsubscribe();
-  }, [currentUser, settings?.soundEnabled]);
+    return () => {
+      activeCancelled = true;
+      unsubscribe();
+    };
+  }, [currentUser, settings?.soundEnabled, currentLang]);
 
   // When user switches to chat, clear unread count and notification banner
   useEffect(() => {
@@ -583,7 +645,7 @@ function MainApp() {
     }
   }, [currentUser?.uid, userProfile?.hasSetName, userProfile?.acceptedRules]);
 
-  const handleAcceptRules = () => {
+  const handleAcceptRules = React.useCallback(() => {
     if (currentUser?.uid) {
       localStorage.setItem(`cloudsend_rules_accepted_${currentUser.uid}`, 'true');
       setDoc(doc(db, 'users', currentUser.uid), { acceptedRules: true }, { merge: true }).catch(() => {});
@@ -591,13 +653,13 @@ function MainApp() {
     localStorage.setItem('cloudsend_rules_accepted', 'true');
     setIsRulesOpen(false);
     setIsMandatoryRules(false);
-  };
+  }, [currentUser?.uid]);
 
-  const handleOpenRulesManually = () => {
+  const handleOpenRulesManually = React.useCallback(() => {
     setIsMandatoryRules(false);
-    window.history.pushState(null, '', '/?page=rules');
+    pushPageRoute(['rules']);
     setIsRulesPage(true);
-  };
+  }, []);
 
   // Keep standard crisp responsive sizing on TV and automatic high-DPI handling
   const isTv = settings?.deviceType === 'tv' || settings?.tvModeEnabled || isSmartTv();
@@ -651,28 +713,63 @@ function MainApp() {
   }, [isTv, isSettingsOpen, isDevConsoleOpen, isRulesOpen, isMandatoryRules]);
 
   const handleTabChange = React.useCallback((tab: 'send' | 'receive' | 'chat' | 'drive') => {
+    setIsAchievementsPage(false);
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
+    setIsDesktopModalOpen(false);
     setActiveTab(tab);
     queueMicrotask(() => {
-      try {
-        window.history.pushState(null, '', `/?page=${tab}`);
-      } catch {}
+      pushPageRoute([tab]);
     });
   }, []);
 
-  const handleOpenSettings = React.useCallback(() => setIsSettingsOpen(true), []);
-  const handleOpenDevConsole = React.useCallback(() => setIsDevConsoleOpen(true), []);
+  const handleOpenSettings = React.useCallback(() => {
+    setSettingsInitialTab(undefined);
+    setSettingsBadgeOpen(false);
+    setIsSettingsOpen(true);
+    pushPageRoute([activeTabRef.current, 'settings', isMobileMode ? '' : 'account'].filter(Boolean));
+  }, [isMobileMode]);
+
+  const handleCloseSettings = React.useCallback(() => {
+    setIsSettingsOpen(false);
+    setSettingsBadgeOpen(false);
+    pushPageRoute([activeTabRef.current]);
+  }, []);
+
+  const handleOpenDevConsole = React.useCallback(() => {
+    setDevConsoleInitialTab(undefined);
+    setIsDevConsoleOpen(true);
+    pushPageRoute([activeTabRef.current, 'dev-console', 'users']);
+  }, []);
+
+  const handleCloseDevConsole = React.useCallback(() => {
+    setIsDevConsoleOpen(false);
+    pushPageRoute([activeTabRef.current]);
+  }, []);
+
+  const handleOpenAchievementsPage = React.useCallback(() => {
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
+    setIsDesktopModalOpen(false);
+    setIsRulesPage(false);
+    setIsDatastorePage(false);
+    setAchievementsCategory('all');
+    setIsAchievementsPage(true);
+    pushPageRoute(['achievements']);
+  }, []);
+
   const handleOpenDevPage = React.useCallback(() => {
-    window.history.pushState(null, '', '/?page=datastore');
+    pushPageRoute(['datastore']);
     setIsDatastorePage(true);
   }, []);
 
   // Dedicated Datastore Page Mode (Direct Datastore Web Interface)
   const [isDatastorePage, setIsDatastorePage] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
+    const seg0 = getPageSegments()[0] || '';
     return (
-      params.get('page') === 'datastore' ||
-      params.get('page') === 'dev-cloud' ||
+      seg0 === 'datastore' ||
+      seg0 === 'dev-cloud' ||
       window.location.hash === '#datastore' ||
       window.location.hash === '#dev-cloud' ||
       window.location.pathname === '/datastore' ||
@@ -684,50 +781,87 @@ function MainApp() {
   useEffect(() => {
     const handlePopState = () => {
       const params = new URLSearchParams(window.location.search);
-      const page = params.get('page');
-      if (page === 'rules' || page === 'terms' || page === 'dieu-khoan' || window.location.hash === '#rules' || window.location.hash === '#terms') {
+      const segs = getPageSegments();
+      const seg0 = segs[0] || '';
+      const seg1 = segs[1] || '';
+      const seg2 = segs[2] || '';
+      const seg3 = segs[3] || '';
+      const tabParam = params.get('tab');
+      const pathname = window.location.pathname;
+
+      const nextIsPlayer =
+        seg0 === 'player' || seg0 === 'watch' || tabParam === 'player' || tabParam === 'watch' ||
+        pathname === '/player' || pathname.startsWith('/watch') ||
+        window.location.hash === '#player' || window.location.hash === '#watch';
+      setIsPlayerPage(nextIsPlayer);
+
+      if (seg0 === 'rules' || seg0 === 'terms' || seg0 === 'dieu-khoan' || window.location.hash === '#rules' || window.location.hash === '#terms') {
         setIsRulesPage(true);
+        setIsAchievementsPage(false);
         setIsLandingTab(false);
         setShowAuthModal(false);
         setIsDatastorePage(false);
-      } else if (page === 'landing' || page === 'intro' || window.location.hash === '#landing') {
+      } else if (seg0 === 'achievements') {
+        setIsAchievementsPage(true);
+        setAchievementsCategory(parseAchievementCategorySegment(seg1));
         setIsRulesPage(false);
+        setIsLandingTab(false);
+        setShowAuthModal(false);
+        setIsDatastorePage(false);
+        setIsSettingsOpen(false);
+      } else if (seg0 === 'landing' || seg0 === 'intro' || window.location.hash === '#landing') {
+        setIsRulesPage(false);
+        setIsAchievementsPage(false);
         setIsLandingTab(true);
         setShowAuthModal(false);
         setIsDatastorePage(false);
-      } else if (page === 'login' || page === 'auth' || page === 'register') {
+      } else if (seg0 === 'login' || seg0 === 'auth' || seg0 === 'register') {
         setIsRulesPage(false);
+        setIsAchievementsPage(false);
         setIsLandingTab(false);
         setShowAuthModal(true);
         setIsDatastorePage(false);
-      } else if (page === 'receive') {
+      } else if (seg0 === 'datastore' || seg0 === 'dev-cloud') {
         setIsRulesPage(false);
-        setIsLandingTab(false);
-        setIsDatastorePage(false);
-        setActiveTab('receive');
-      } else if (page === 'chat') {
-        setIsRulesPage(false);
-        setIsLandingTab(false);
-        setIsDatastorePage(false);
-        setActiveTab('chat');
-      } else if (page === 'drive' || page === 'storage') {
-        setIsRulesPage(false);
-        setIsLandingTab(false);
-        setIsDatastorePage(false);
-        setActiveTab('drive');
-      } else if (page === 'send') {
-        setIsRulesPage(false);
-        setIsLandingTab(false);
-        setIsDatastorePage(false);
-        setActiveTab('send');
-      } else if (page === 'datastore' || page === 'dev-cloud') {
-        setIsRulesPage(false);
+        setIsAchievementsPage(false);
         setIsLandingTab(false);
         setIsDatastorePage(true);
       } else {
         setIsRulesPage(false);
+        setIsAchievementsPage(false);
         setIsLandingTab(false);
+        setIsDatastorePage(false);
+        if (seg0 === 'receive') setActiveTab('receive');
+        else if (seg0 === 'chat') setActiveTab('chat');
+        else if (seg0 === 'drive' || seg0 === 'storage') setActiveTab('drive');
+        else if (seg0 === 'send') setActiveTab('send');
       }
+
+      if (seg1 === 'settings') {
+        setIsSettingsOpen(true);
+        setSettingsInitialTab(seg2 || undefined);
+        setSettingsBadgeOpen(seg3 === 'badges');
+      } else {
+        setIsSettingsOpen(false);
+        setSettingsBadgeOpen(false);
+      }
+
+      if (seg1 === 'dev-console') {
+        setIsDevConsoleOpen(true);
+        setDevConsoleInitialTab(seg2 || undefined);
+      } else {
+        setIsDevConsoleOpen(false);
+      }
+
+      if (seg1 === 'install') {
+        setIsDesktopModalOpen(true);
+        setInstallModalTab(seg2 === 'pc' ? 'pc' : 'mobile');
+      } else {
+        setIsDesktopModalOpen(false);
+      }
+
+      setIsDesktopSyncOpen(seg1 === 'sync');
+      setIsStorageAvatarsModalOpen(seg1 === 'storage-avatars');
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -784,7 +918,7 @@ function MainApp() {
                 senderName: data.senderName || pick('Người dùng', 'User', '用户'),
                 text: data.textContent,
                 onClick: () => {
-                  setActiveTab('receive');
+                  handleTabChange('receive');
                   setIncomingTransferNotice(null);
                 }
               });
@@ -794,7 +928,7 @@ function MainApp() {
                 fileSize: formatFileSize(data.fileSize || 0),
                 senderName: data.senderName,
                 onClick: () => {
-                  setActiveTab('receive');
+                  handleTabChange('receive');
                   setIncomingTransferNotice(null);
                 }
               });
@@ -818,6 +952,49 @@ function MainApp() {
       setIncomingTransferNotice(null);
     }
   }, [activeTab]);
+
+  // Real-time WebRTC P2P Signaling & Zero-Cloud Direct File Reception
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      clsendWebRtcClient.disconnect();
+      return;
+    }
+    const devId = getClientDeviceId();
+    const displayName = userProfile?.displayName || currentUser.displayName || settings?.deviceName || 'CLSend User';
+    const deviceName = settings?.deviceName || 'Device';
+    clsendWebRtcClient.connect(currentUser.uid, devId, displayName, deviceName);
+
+    const unsubscribeP2P = clsendWebRtcClient.onFileReceived((item) => {
+      if (settings?.soundEnabled) {
+        playReceiveSound();
+      }
+      showGlobalToast(
+        pick(
+          '⚡ Đã nhận trực tiếp P2P "{name}" từ {sender}!',
+          '⚡ Received P2P direct "{name}" from {sender}!',
+          '⚡ 已通过 P2P 直传接收来自 {sender} 的 “{name}”！'
+        )
+          .replace('{name}', item.fileName)
+          .replace('{sender}', item.senderName),
+        'success'
+      );
+      if (settings?.autoAccept && item.blobUrl) {
+        try {
+          const a = document.createElement('a');
+          a.href = item.blobUrl;
+          a.download = item.fileName || 'clsend-p2p-file';
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        } catch {}
+      }
+    });
+
+    return () => {
+      unsubscribeP2P();
+    };
+  }, [currentUser?.uid, userProfile?.displayName, settings?.deviceName, settings?.soundEnabled, settings?.autoAccept]);
 
   if (loading) {
     return (
@@ -909,9 +1086,9 @@ function MainApp() {
         onBack={() => {
           setIsRulesPage(false);
           if (currentUser) {
-            window.history.pushState(null, '', `/?page=${activeTab}`);
+            pushPageRoute([activeTab]);
           } else {
-            window.history.pushState(null, '', '/?page=landing');
+            pushPageRoute(['landing']);
             setIsLandingTab(true);
           }
         }}
@@ -919,55 +1096,89 @@ function MainApp() {
     );
   }
 
-  const isDesktopElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI?.isElectron);
-  const isStandaloneApp = isPwaStandalone();
+  // Priority: Trang Riêng Biệt - 100 Thành Tựu ClSend (?page=achievements or ?page=achievements/<category>)
+  if (isAchievementsPage) {
+    return (
+      <React.Suspense fallback={<div className="min-h-screen bg-[#070b13] flex items-center justify-center text-white text-xs">{pick('Đang tải Thành tựu...', 'Loading Achievements...', '正在加载成就...')}</div>}>
+        <AchievementsPage
+          initialCategory={achievementsCategory}
+          onCategoryChange={(cat) => {
+            setAchievementsCategory(cat);
+            pushPageRoute(cat === 'all' ? ['achievements'] : ['achievements', cat]);
+          }}
+          onBack={() => {
+            setIsAchievementsPage(false);
+            if (currentUser) {
+              pushPageRoute([activeTab]);
+            } else {
+              pushPageRoute(['landing']);
+              setIsLandingTab(true);
+            }
+          }}
+        />
+      </React.Suspense>
+    );
+  }
 
-  // Priority 1: User explicitly viewing Landing Page tab on URL (?page=landing or ?tab=landing)
-  if (isLandingTab && !isDesktopElectron && !isStandaloneApp) {
+  const isInstalledApp = isDesktopOrStandaloneApp();
+
+  // Priority 1: User explicitly viewing Landing Page tab on Web URL (?page=landing or ?tab=landing)
+  if (isLandingTab && !isInstalledApp) {
     return (
       <>
         <LandingPage
           onEnterApp={() => {
             setIsLandingTab(false);
             if (currentUser) {
-              window.history.pushState(null, '', '/?page=send');
+              pushPageRoute(['send']);
             } else {
               setShowAuthModal(true);
-              window.history.pushState(null, '', '/?page=login');
+              pushPageRoute(['login']);
             }
           }}
           onOpenDownload={(tab) => {
-            if (tab) setInstallModalTab(tab);
+            const targetTab = tab === 'pc' ? 'pc' : 'mobile';
+            setInstallModalTab(targetTab);
             setIsDesktopModalOpen(true);
+            pushPageRoute(['landing', 'install', targetTab]);
           }}
           onOpenRules={handleOpenRulesManually}
           isLoggedIn={Boolean(currentUser)}
           deferredPrompt={deferredInstallPrompt}
         />
-        <DesktopInstallModal
-          isOpen={isDesktopModalOpen}
-          onClose={() => setIsDesktopModalOpen(false)}
-          deferredPrompt={deferredInstallPrompt}
-          initialTab={installModalTab}
-          onPwaInstalled={() => {
-            setDeferredInstallPrompt(null);
-            setIsDesktopModalOpen(false);
-          }}
-        />
+        {isDesktopModalOpen && (
+          <DesktopInstallModal
+            isOpen={isDesktopModalOpen}
+            onClose={() => {
+              setIsDesktopModalOpen(false);
+              pushPageRoute(['landing']);
+            }}
+            deferredPrompt={deferredInstallPrompt}
+            initialTab={installModalTab}
+            basePage="landing"
+            onPwaInstalled={() => {
+              setDeferredInstallPrompt(null);
+              setIsDesktopModalOpen(false);
+              pushPageRoute(['landing']);
+            }}
+          />
+        )}
         {/* Rules / Terms of Service Modal */}
-        <RulesModal
-          isOpen={isRulesOpen}
-          isMandatory={false}
-          onAccept={handleAcceptRules}
-          onClose={() => setIsRulesOpen(false)}
-        />
+        {isRulesOpen && (
+          <RulesModal
+            isOpen={isRulesOpen}
+            isMandatory={false}
+            onAccept={handleAcceptRules}
+            onClose={() => setIsRulesOpen(false)}
+          />
+        )}
       </>
     );
   }
 
-  // Priority 2: If not signed in -> Prioritize Landing Page on Web, or AuthModal on Desktop / PWA App
+  // Priority 2: If not signed in -> Prioritize Landing Page on Web, or AuthModal directly on Desktop / Nativefier / Tauri / PWA App
   if (!currentUser) {
-    if (isDesktopElectron || isStandaloneApp) {
+    if (isInstalledApp) {
       return <AuthModal />;
     }
 
@@ -978,33 +1189,44 @@ function MainApp() {
           <LandingPage
             onEnterApp={() => {
               setShowAuthModal(true);
-              window.history.pushState(null, '', '/?page=login');
+              pushPageRoute(['login']);
             }}
             onOpenDownload={(tab) => {
-              if (tab) setInstallModalTab(tab);
+              const targetTab = tab === 'pc' ? 'pc' : 'mobile';
+              setInstallModalTab(targetTab);
               setIsDesktopModalOpen(true);
+              pushPageRoute(['landing', 'install', targetTab]);
             }}
             onOpenRules={handleOpenRulesManually}
             isLoggedIn={false}
             deferredPrompt={deferredInstallPrompt}
           />
-          <DesktopInstallModal
-            isOpen={isDesktopModalOpen}
-            onClose={() => setIsDesktopModalOpen(false)}
-            deferredPrompt={deferredInstallPrompt}
-            initialTab={installModalTab}
-            onPwaInstalled={() => {
-              setDeferredInstallPrompt(null);
-              setIsDesktopModalOpen(false);
-            }}
-          />
+          {isDesktopModalOpen && (
+            <DesktopInstallModal
+              isOpen={isDesktopModalOpen}
+              onClose={() => {
+                setIsDesktopModalOpen(false);
+                pushPageRoute(['landing']);
+              }}
+              deferredPrompt={deferredInstallPrompt}
+              initialTab={installModalTab}
+              basePage="landing"
+              onPwaInstalled={() => {
+                setDeferredInstallPrompt(null);
+                setIsDesktopModalOpen(false);
+                pushPageRoute(['landing']);
+              }}
+            />
+          )}
           {/* Rules / Terms of Service Modal */}
-          <RulesModal
-            isOpen={isRulesOpen}
-            isMandatory={false}
-            onAccept={handleAcceptRules}
-            onClose={() => setIsRulesOpen(false)}
-          />
+          {isRulesOpen && (
+            <RulesModal
+              isOpen={isRulesOpen}
+              isMandatory={false}
+              onAccept={handleAcceptRules}
+              onClose={() => setIsRulesOpen(false)}
+            />
+          )}
         </>
       );
     }
@@ -1015,7 +1237,7 @@ function MainApp() {
         onBackToLanding={() => {
           setShowAuthModal(false);
           setIsLandingTab(true);
-          window.history.pushState(null, '', '/?page=landing');
+          pushPageRoute(['landing']);
         }}
       />
     );
@@ -1028,13 +1250,18 @@ function MainApp() {
     return (
       <>
         <MobileLayout
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          isSettingsOpen={isSettingsOpen}
+          onOpenSettings={handleOpenSettings}
+          onCloseSettings={handleCloseSettings}
+          settingsInitialTab={settingsInitialTab}
+          settingsBadgeOpen={settingsBadgeOpen}
+          onOpenAchievementsPage={handleOpenAchievementsPage}
           onToggleViewMode={handleToggleViewMode}
           onOpenRules={handleOpenRulesManually}
-          onOpenDevConsole={() => setIsDevConsoleOpen(true)}
-          onOpenDevPage={() => {
-            window.history.pushState(null, '', '/?page=datastore');
-            setIsDatastorePage(true);
-          }}
+          onOpenDevConsole={handleOpenDevConsole}
+          onOpenDevPage={handleOpenDevPage}
           unreadMessagesCount={unreadMessagesCount}
           onResetUnreadChat={() => setUnreadMessagesCount(0)}
           onOpenInstall={() => {
@@ -1046,29 +1273,37 @@ function MainApp() {
                 }
               }).catch(() => {
                 setIsDesktopModalOpen(true);
+                pushPageRoute([activeTab, 'install', 'mobile']);
               });
             } else {
               setIsDesktopModalOpen(true);
+              pushPageRoute([activeTab, 'install', 'mobile']);
             }
           }}
         />
 
         {/* DEV Cloud Audit & Progressive Moderation Modal on Mobile */}
-        <DevCloudConsoleModal
-          isOpen={isDevConsoleOpen}
-          onClose={() => setIsDevConsoleOpen(false)}
-          onSwitchToStandalone={() => {
-            setIsDevConsoleOpen(false);
-            window.history.pushState(null, '', '/?page=datastore');
-            setIsDatastorePage(true);
-          }}
-        />
+        {isDevConsoleOpen && (
+          <DevCloudConsoleModal
+            isOpen={isDevConsoleOpen}
+            onClose={handleCloseDevConsole}
+            basePage={activeTab}
+            initialTab={devConsoleInitialTab}
+            onSwitchToStandalone={() => {
+              setIsDevConsoleOpen(false);
+              pushPageRoute(['datastore']);
+              setIsDatastorePage(true);
+            }}
+          />
+        )}
 
         {/* First-Time Google Sign-In Display Name Setup Modal */}
-        <GoogleDisplayNameModal
-          isOpen={isGoogleDisplayNameOpen}
-          onClose={() => setIsGoogleDisplayNameOpen(false)}
-        />
+        {isGoogleDisplayNameOpen && (
+          <GoogleDisplayNameModal
+            isOpen={isGoogleDisplayNameOpen}
+            onClose={() => setIsGoogleDisplayNameOpen(false)}
+          />
+        )}
 
         {/* Roblox-Style Moderation & Ban Notice Window */}
         <RobloxModerationModal
@@ -1076,28 +1311,37 @@ function MainApp() {
         />
 
         {/* Community Rules & Terms of Service Modal */}
-        <RulesModal
-          isOpen={isRulesOpen}
-          isMandatory={isMandatoryRules}
-          onAccept={handleAcceptRules}
-          onClose={() => {
-            if (!isMandatoryRules) {
-              setIsRulesOpen(false);
-            }
-          }}
-        />
+        {isRulesOpen && (
+          <RulesModal
+            isOpen={isRulesOpen}
+            isMandatory={isMandatoryRules}
+            onAccept={handleAcceptRules}
+            onClose={() => {
+              if (!isMandatoryRules) {
+                setIsRulesOpen(false);
+              }
+            }}
+          />
+        )}
 
         {/* Universal App Center (Điện Thoại & Máy Tính) on Mobile */}
-        <DesktopInstallModal
-          isOpen={isDesktopModalOpen}
-          onClose={() => setIsDesktopModalOpen(false)}
-          deferredPrompt={deferredInstallPrompt}
-          initialTab={installModalTab}
-          onPwaInstalled={() => {
-            setDeferredInstallPrompt(null);
-            setIsDesktopModalOpen(false);
-          }}
-        />
+        {isDesktopModalOpen && (
+          <DesktopInstallModal
+            isOpen={isDesktopModalOpen}
+            onClose={() => {
+              setIsDesktopModalOpen(false);
+              pushPageRoute([activeTab]);
+            }}
+            deferredPrompt={deferredInstallPrompt}
+            initialTab={installModalTab}
+            basePage={activeTab}
+            onPwaInstalled={() => {
+              setDeferredInstallPrompt(null);
+              setIsDesktopModalOpen(false);
+              pushPageRoute([activeTab]);
+            }}
+          />
+        )}
 
         {activeToast && (
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] w-[92%] max-w-md pointer-events-none">
@@ -1270,7 +1514,7 @@ function MainApp() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('receive');
+                handleTabChange('receive');
                 setIncomingTransferNotice(null);
               }}
               className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 text-xs font-medium text-center transition-all cursor-pointer truncate"
@@ -1306,7 +1550,7 @@ function MainApp() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('chat');
+                handleTabChange('chat');
                 setChatNotification(null);
               }}
               className="mt-2 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
@@ -1325,100 +1569,128 @@ function MainApp() {
             <span className="text-xs font-mono">{pick('Đang tải mô-đun siêu tốc...', 'Loading high-speed module...', '正在加载高速模块...')}</span>
           </div>
         }>
-          <div 
-            style={{ 
-              contain: activeTab === 'send' ? 'layout paint' : 'strict',
-              contentVisibility: activeTab === 'send' ? 'visible' : 'hidden'
-            }}
-            className={`w-full h-full flex flex-col overflow-y-auto pb-20 md:pb-6 transition-opacity duration-100 ${
-              activeTab === 'send' 
-                ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-            }`}
-          >
-            <SendView />
-          </div>
+          {visitedTabs.has('send') && (
+            <div 
+              onScroll={(e) => notifyScrolling(e.currentTarget)}
+              style={{ 
+                contain: activeTab === 'send' ? 'layout paint' : 'strict',
+                contentVisibility: activeTab === 'send' ? 'visible' : 'hidden'
+              }}
+              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 transition-opacity duration-100 ${
+                activeTab === 'send' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+              }`}
+            >
+              <SendView />
+            </div>
+          )}
 
-          <div 
-            style={{ 
-              contain: activeTab === 'receive' ? 'layout paint' : 'strict',
-              contentVisibility: activeTab === 'receive' ? 'visible' : 'hidden'
-            }}
-            className={`w-full h-full flex flex-col overflow-y-auto pb-20 md:pb-6 transition-opacity duration-100 ${
-              activeTab === 'receive' 
-                ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-            }`}
-          >
-            <ReceiveView />
-          </div>
+          {visitedTabs.has('receive') && (
+            <div 
+              onScroll={(e) => notifyScrolling(e.currentTarget)}
+              style={{ 
+                contain: activeTab === 'receive' ? 'layout paint' : 'strict',
+                contentVisibility: activeTab === 'receive' ? 'visible' : 'hidden'
+              }}
+              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 transition-opacity duration-100 ${
+                activeTab === 'receive' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+              }`}
+            >
+              <ReceiveView />
+            </div>
+          )}
 
-          <div 
-            style={{ 
-              contain: activeTab === 'drive' ? 'layout paint' : 'strict',
-              contentVisibility: activeTab === 'drive' ? 'visible' : 'hidden'
-            }}
-            className={`w-full h-full flex flex-col overflow-y-auto pb-20 md:pb-6 transition-opacity duration-100 ${
-              activeTab === 'drive' 
-                ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-            }`}
-          >
-            <CloudDriveView />
-          </div>
+          {visitedTabs.has('drive') && (
+            <div 
+              onScroll={(e) => notifyScrolling(e.currentTarget)}
+              style={{ 
+                contain: activeTab === 'drive' ? 'layout paint' : 'strict',
+                contentVisibility: activeTab === 'drive' ? 'visible' : 'hidden'
+              }}
+              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 transition-opacity duration-100 ${
+                activeTab === 'drive' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+              }`}
+            >
+              <CloudDriveView />
+            </div>
+          )}
 
-          <div 
-            style={{ 
-              contain: activeTab === 'chat' ? 'layout paint' : 'strict',
-              contentVisibility: activeTab === 'chat' ? 'visible' : 'hidden'
-            }}
-            className={`w-full h-full flex flex-col overflow-hidden pb-16 md:pb-0 transition-opacity duration-100 ${
-              activeTab === 'chat' 
-                ? 'relative z-10 opacity-100 pointer-events-auto visible' 
-                : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
-            }`}
-          >
-            <ChatRoomView />
-          </div>
+          {visitedTabs.has('chat') && (
+            <div 
+              style={{ 
+                contain: activeTab === 'chat' ? 'layout paint' : 'strict',
+                contentVisibility: activeTab === 'chat' ? 'visible' : 'hidden'
+              }}
+              className={`w-full h-full flex flex-col overflow-hidden pb-16 md:pb-0 transition-opacity duration-100 ${
+                activeTab === 'chat' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
+              }`}
+            >
+              <ChatRoomView />
+            </div>
+          )}
         </React.Suspense>
       </main>
 
       {/* Settings Modal (opened via gear icon) */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        onOpenRules={handleOpenRulesManually}
-        onOpenDevConsole={() => setIsDevConsoleOpen(true)}
-        onOpenDevPage={() => {
-          setIsSettingsOpen(false);
-          window.history.pushState(null, '', '/?page=datastore');
-          setIsDatastorePage(true);
-        }}
-        showDataChannelAvatars={showDataChannelAvatars}
-      />
+      {isSettingsOpen && (
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={handleCloseSettings}
+          onOpenRules={handleOpenRulesManually}
+          onOpenDevConsole={handleOpenDevConsole}
+          onOpenDevPage={() => {
+            setIsSettingsOpen(false);
+            pushPageRoute(['datastore']);
+            setIsDatastorePage(true);
+          }}
+          onOpenAchievementsPage={handleOpenAchievementsPage}
+          basePage={activeTab}
+          initialTab={settingsInitialTab}
+          initialBadgePickerOpen={settingsBadgeOpen}
+          showDataChannelAvatars={showDataChannelAvatars}
+        />
+      )}
 
       {/* Modal Kho 4 Avatar Kênh Lưu Trữ DataStorage */}
-      <DataStorageAvatarsModal
-        isOpen={isStorageAvatarsModalOpen}
-        onClose={() => setIsStorageAvatarsModalOpen(false)}
-      />
+      {isStorageAvatarsModalOpen && (
+        <DataStorageAvatarsModal
+          isOpen={isStorageAvatarsModalOpen}
+          onClose={() => {
+            setIsStorageAvatarsModalOpen(false);
+            pushPageRoute([activeTab]);
+          }}
+        />
+      )}
 
       {/* DEV Cloud Audit & Progressive Moderation Modal */}
-      <DevCloudConsoleModal
-        isOpen={isDevConsoleOpen}
-        onClose={() => setIsDevConsoleOpen(false)}
-        onSwitchToStandalone={() => {
-          setIsDevConsoleOpen(false);
-          window.history.pushState(null, '', '/?page=datastore');
-          setIsDatastorePage(true);
-        }}
-      />
+      {isDevConsoleOpen && (
+        <DevCloudConsoleModal
+          isOpen={isDevConsoleOpen}
+          onClose={handleCloseDevConsole}
+          basePage={activeTab}
+          initialTab={devConsoleInitialTab}
+          onSwitchToStandalone={() => {
+            setIsDevConsoleOpen(false);
+            pushPageRoute(['datastore']);
+            setIsDatastorePage(true);
+          }}
+        />
+      )}
 
       {/* First-Time Google Sign-In Display Name Setup Modal */}
-      <GoogleDisplayNameModal
-        isOpen={isGoogleDisplayNameOpen}
-        onClose={() => setIsGoogleDisplayNameOpen(false)}
-      />
+      {isGoogleDisplayNameOpen && (
+        <GoogleDisplayNameModal
+          isOpen={isGoogleDisplayNameOpen}
+          onClose={() => setIsGoogleDisplayNameOpen(false)}
+        />
+      )}
 
       {/* Roblox-Style Moderation & Ban Notice Window */}
       <RobloxModerationModal
@@ -1426,16 +1698,18 @@ function MainApp() {
       />
 
       {/* Community Rules & Terms of Service Modal */}
-      <RulesModal
-        isOpen={isRulesOpen}
-        isMandatory={isMandatoryRules}
-        onAccept={handleAcceptRules}
-        onClose={() => {
-          if (!isMandatoryRules) {
-            setIsRulesOpen(false);
-          }
-        }}
-      />
+      {isRulesOpen && (
+        <RulesModal
+          isOpen={isRulesOpen}
+          isMandatory={isMandatoryRules}
+          onAccept={handleAcceptRules}
+          onClose={() => {
+            if (!isMandatoryRules) {
+              setIsRulesOpen(false);
+            }
+          }}
+        />
+      )}
       {/* Interactive Error Chat Assistant Modal */}
       {errorChatInfo && (
         <ErrorChatAssistantModal
@@ -1490,22 +1764,34 @@ function MainApp() {
         </div>
       )}
       {/* Desktop App Center (.exe & PWA 1-Click Install) */}
-      <DesktopInstallModal
-        isOpen={isDesktopModalOpen}
-        onClose={() => setIsDesktopModalOpen(false)}
-        deferredPrompt={deferredInstallPrompt}
-        initialTab={installModalTab}
-        onPwaInstalled={() => {
-          setDeferredInstallPrompt(null);
-          setIsDesktopModalOpen(false);
-        }}
-      />
+      {isDesktopModalOpen && (
+        <DesktopInstallModal
+          isOpen={isDesktopModalOpen}
+          onClose={() => {
+            setIsDesktopModalOpen(false);
+            pushPageRoute([activeTab]);
+          }}
+          deferredPrompt={deferredInstallPrompt}
+          initialTab={installModalTab}
+          basePage={activeTab}
+          onPwaInstalled={() => {
+            setDeferredInstallPrompt(null);
+            setIsDesktopModalOpen(false);
+            pushPageRoute([activeTab]);
+          }}
+        />
+      )}
       {/* Desktop Auth Sync Modal (Đồng bộ tài khoản từ Web sang Desktop) */}
-      <DesktopSyncModal
-        isOpen={isDesktopSyncOpen}
-        onClose={() => setIsDesktopSyncOpen(false)}
-        initialCode={urlSyncCode}
-      />
+      {isDesktopSyncOpen && (
+        <DesktopSyncModal
+          isOpen={isDesktopSyncOpen}
+          onClose={() => {
+            setIsDesktopSyncOpen(false);
+            pushPageRoute([activeTab]);
+          }}
+          initialCode={urlSyncCode}
+        />
+      )}
 
       {/* Raw Performance Debug Widget */}
       <PerfDebugWidget />
@@ -1521,14 +1807,17 @@ export default function App() {
     <LanguageProvider>
       <AppHealthCheck>
         <AuthProvider>
-          <React.Suspense fallback={
-            <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-white">
-              <Loader2 className="w-8 h-8 animate-spin text-emerald-400 mb-2" />
-              <span className="text-xs text-slate-400 font-mono">{pickLang(initialLang, 'Đang khởi chạy ClSend...', 'Starting ClSend...', '正在启动 ClSend...')}</span>
-            </div>
-          }>
-            <MainApp />
-          </React.Suspense>
+          <AchievementProvider>
+            <React.Suspense fallback={
+              <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-white">
+                <Loader2 className="w-8 h-8 animate-spin text-emerald-400 mb-2" />
+                <span className="text-xs text-slate-400 font-mono">{pickLang(initialLang, 'Đang khởi chạy ClSend...', 'Starting ClSend...', '正在启动 ClSend...')}</span>
+              </div>
+            }>
+              <MainApp />
+            </React.Suspense>
+            <AchievementToastContainer />
+          </AchievementProvider>
         </AuthProvider>
       </AppHealthCheck>
     </LanguageProvider>

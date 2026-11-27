@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, pickLang, getLocaleTag } from '../context/LanguageContext';
 import { db } from '../firebase/config';
@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { CloudDriveFile } from './../types';
 import { openMediaInLargeViewer } from '../utils/mediaViewerSession';
+import { trackAchievementActivity } from '../utils/achievements';
 import {
   Cloud,
   Upload,
@@ -49,17 +50,13 @@ import { uploadFileToServer, isImageFile, isVideoFile, generateImageThumbnail, g
 import { VideoPreviewPlayer } from './VideoPreviewPlayer';
 import { FileDocIcon, getDocumentTypeInfo } from './FileDocIcon';
 import { downloadFileSafely } from '../utils/fileDownload';
-import { getTelegramConfig, uploadToTelegram } from '../utils/telegramStorage';
 import { cacheFileInCommunitySwarm, getFileFromCommunitySwarm } from '../utils/p2pCommunitySwarm';
 import { showGlobalToast } from '../utils/toast';
 import { AudioPreviewPlayer } from './AudioPreviewPlayer';
 import { getVideoWebWatchUrl, openVideoInWebTab } from '../utils/videoWatch';
 import { PersistentVideoPlayerModal } from './PersistentVideoPlayerModal';
 import { saveVideoToIndexedDB } from './AllInOneVideoPlayer';
-import { storeFileBlobLocally } from '../utils/idbStorage';
 import { subscribeUserCloudFiles } from '../utils/cloudSync';
-
-const MAX_QUOTA_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB personal storage quota
 
 const CloudDriveViewComponent: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
@@ -206,9 +203,33 @@ const CloudDriveViewComponent: React.FC = () => {
     return () => unsubscribe();
   }, [currentUser?.uid, currentUser?.email, currentUser?.linkedEmail, (currentUser?.linkedUids || []).join(','), userProfile?.linkedEmail, (userProfile?.linkedUids || []).join(',')]);
 
-  // Compute storage quota
-  const totalSizeBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
-  const quotaUsedPercent = Math.min(100, Math.round((totalSizeBytes / MAX_QUOTA_BYTES) * 100));
+  // Compute total Cloud Drive usage (10 GB personal Cloud capacity) & single-pass category counts
+  const MAX_CLOUD_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+  const { firestoreSizeBytes, usagePercent, categoryCounts, hasBrokenFiles } = useMemo(() => {
+    let totalBytes = 0;
+    let image = 0;
+    let document = 0;
+    let video = 0;
+    let audio = 0;
+    let favorite = 0;
+    let broken = false;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      totalBytes += f.size || 0;
+      if (f.category === 'image') image++;
+      else if (f.category === 'document') document++;
+      else if (f.category === 'video') video++;
+      else if (f.category === 'audio') audio++;
+      if (f.isFavorite) favorite++;
+      if (!broken && (!f.url || !f.url.trim())) broken = true;
+    }
+    return {
+      firestoreSizeBytes: totalBytes,
+      usagePercent: Math.min(100, Math.round((totalBytes / MAX_CLOUD_BYTES) * 100)),
+      categoryCounts: { image, document, video, audio, favorite },
+      hasBrokenFiles: broken,
+    };
+  }, [files]);
 
   const formatFileSize = (bytes: number): string => {
     if (!bytes || bytes === 0) return '0 B';
@@ -273,14 +294,9 @@ const CloudDriveViewComponent: React.FC = () => {
       const totalFiles = filesToUpload.length;
       let completedCount = 0;
       let totalFailed = 0;
+      let lastPolicyError = '';
 
       const uploadOne = async (file: File) => {
-        // Quota check
-        if (totalSizeBytes + file.size > MAX_QUOTA_BYTES) {
-          totalFailed++;
-          return;
-        }
-
         // Generate client thumbnail in parallel without blocking upload, then merge if available
         let clientThumb: string | undefined = undefined;
         const thumbPromise = isImageFile(file)
@@ -292,14 +308,41 @@ const CloudDriveViewComponent: React.FC = () => {
         let fileUrl = '';
         let fileViewUrl = '';
         let fileThumbnail: string | null = null;
+        let fileStorageType: CloudDriveFile['storageType'] | undefined;
+        let fileObjectId: string | undefined;
+        let fileTelegramFileId: string | undefined;
+        let fileTelegramBotToken: string | undefined;
+        let fileSha256: string | undefined;
+        let fileDedupSaved: boolean | undefined;
 
         try {
-          const uploadedFile = await uploadFileToServer(file, (pct) => {
-            const overall = Math.min(99, Math.round(((completedCount + (pct / 100)) / totalFiles) * 100));
-            setUploadProgress(overall);
-          });
+          const uploadedFile = await uploadFileToServer(
+            file,
+            (pct) => {
+              const overall = Math.min(99, Math.round(((completedCount + (pct / 100)) / totalFiles) * 100));
+              setUploadProgress(overall);
+            },
+            { userId: currentUser.uid, isTemporary: false }
+          );
           fileUrl = uploadedFile.url;
           fileViewUrl = uploadedFile.viewUrl || uploadedFile.url;
+          fileStorageType = uploadedFile.storageType;
+          fileObjectId = uploadedFile.objectId;
+          fileTelegramFileId = uploadedFile.telegramFileId;
+          fileTelegramBotToken = uploadedFile.telegramBotToken;
+          fileSha256 = uploadedFile.sha256;
+          fileDedupSaved = uploadedFile.dedupSaved;
+
+          if (uploadedFile.dedupSaved) {
+            showBottomToast(
+              pick(
+                '⚡ Tệp "{name}" đã được khấu trừ trùng lặp (lưu tức thì 0 giây)!',
+                '⚡ "{name}" deduplicated instantly (0s)!',
+                '⚡ “{name}” 已通过去重秒传！'
+              ).replace('{name}', file.name)
+            );
+          }
+
           if (uploadedFile.thumbnail) {
             fileThumbnail = uploadedFile.thumbnail;
           } else {
@@ -310,6 +353,11 @@ const CloudDriveViewComponent: React.FC = () => {
             if (awaitedThumb) fileThumbnail = awaitedThumb;
           }
         } catch (uploadErr: any) {
+          if (uploadErr?.isPolicyError) {
+            lastPolicyError = uploadErr.message || lastPolicyError;
+            totalFailed++;
+            return;
+          }
           console.warn(`Server upload fallback notice for "${file.name}":`, uploadErr);
           if (isImageFile(file) || file.size <= 400 * 1024) {
             const fallback = await createClientFallbackFileInfo(file);
@@ -350,21 +398,26 @@ const CloudDriveViewComponent: React.FC = () => {
           thumbnail: safeThumbnail,
           category: category,
           isFavorite: false,
+          ...(fileStorageType ? { storageType: fileStorageType } : {}),
+          ...(fileObjectId ? { objectId: fileObjectId } : {}),
+          ...(fileTelegramFileId ? { telegramFileId: fileTelegramFileId } : {}),
+          ...(fileTelegramBotToken ? { telegramBotToken: fileTelegramBotToken } : {}),
+          ...(fileSha256 ? { sha256: fileSha256 } : {}),
+          ...(fileDedupSaved ? { dedupSaved: true } : {}),
           createdAt: new Date().toISOString()
         };
 
         await setDoc(doc(db, 'cloud_files', docId), docData);
+        trackAchievementActivity(currentUser.uid, 'cloud_upload').catch(() => {});
 
-        // Store video in IndexedDB for immediate offline viewing
-        if (category === 'video' || file.type.startsWith('video/')) {
+        // Store small videos (<= 15MB) once in IndexedDB for instant preview without bloating PWA storage
+        if ((category === 'video' || file.type.startsWith('video/')) && file.size <= 15 * 1024 * 1024) {
           saveVideoToIndexedDB({
             id: docId,
             title: file.name,
             blob: file,
             size: formatFileSize(file.size)
           }).catch(() => {});
-          storeFileBlobLocally(docId, file).catch(() => {});
-          storeFileBlobLocally(file.name, file).catch(() => {});
         }
 
         // Cache file in local P2P Community Swarm for instant peer acceleration
@@ -396,12 +449,14 @@ const CloudDriveViewComponent: React.FC = () => {
       } else if (completedCount === 0) {
         setStatusMessage({
           type: 'error',
-          text: pick('Không thể tải tệp lên Kho Cloud. Vui lòng kiểm tra kết nối và thử lại.', 'Could not upload files to Cloud Drive. Please check your connection and try again.', '无法上传文件到云盘，请检查网络连接后重试。')
+          text: lastPolicyError || pick('Không thể tải tệp lên Kho Cloud. Vui lòng kiểm tra kết nối và thử lại.', 'Could not upload files to Cloud Drive. Please check your connection and try again.', '无法上传文件到云盘，请检查网络连接后重试。')
         });
       } else {
         setStatusMessage({
           type: 'info',
-          text: pick('Đã lưu {saved}/{total} tệp vào Kho Cloud.', 'Saved {saved}/{total} file(s) to Cloud Drive.', '已将 {saved}/{total} 个文件保存到云盘。').replace('{saved}', String(completedCount)).replace('{total}', String(totalFiles))
+          text: lastPolicyError
+            ? `${pick('Đã lưu {saved}/{total} tệp.', 'Saved {saved}/{total} file(s).', '已保存 {saved}/{total} 个文件。').replace('{saved}', String(completedCount)).replace('{total}', String(totalFiles))} ${lastPolicyError}`
+            : pick('Đã lưu {saved}/{total} tệp vào Kho Cloud.', 'Saved {saved}/{total} file(s) to Cloud Drive.', '已将 {saved}/{total} 个文件保存到云盘。').replace('{saved}', String(completedCount)).replace('{total}', String(totalFiles))
         });
       }
     } catch (err: any) {
@@ -471,9 +526,13 @@ const CloudDriveViewComponent: React.FC = () => {
     });
 
     try {
-      const uploaded = await uploadFileToServer(file, (pct) => {
-        setUploadProgress(pct);
-      });
+      const uploaded = await uploadFileToServer(
+        file,
+        (pct) => {
+          setUploadProgress(pct);
+        },
+        { userId: currentUser?.uid, isTemporary: false }
+      );
 
       if (!uploaded.url || !uploaded.url.trim()) {
         throw new Error(pick('Máy chủ chưa trả về đường dẫn tải.', 'Server did not return a download link.', '服务器未返回下载链接。'));
@@ -492,6 +551,9 @@ const CloudDriveViewComponent: React.FC = () => {
         viewUrl: safeViewUrl,
         thumbnail: safeThumbnail,
         category: category,
+        ...(uploaded.storageType ? { storageType: uploaded.storageType } : {}),
+        ...(uploaded.objectId ? { objectId: uploaded.objectId } : {}),
+        ...(uploaded.sha256 ? { sha256: uploaded.sha256 } : {}),
         createdAt: new Date().toISOString()
       });
 
@@ -521,9 +583,13 @@ const CloudDriveViewComponent: React.FC = () => {
     showBottomToast(pick('Đang đồng bộ tệp "{name}" vào Kho Cloud...', 'Syncing "{name}" to Cloud Drive...', '正在将“{name}”同步到云盘...').replace('{name}', file.name));
 
     try {
-      const uploaded = await uploadFileToServer(file, (pct) => {
-        setUploadProgress(pct);
-      });
+      const uploaded = await uploadFileToServer(
+        file,
+        (pct) => {
+          setUploadProgress(pct);
+        },
+        { userId: currentUser?.uid, isTemporary: false }
+      );
 
       if (!uploaded.url || !uploaded.url.trim()) {
         throw new Error(pick('Máy chủ chưa trả về đường dẫn tải.', 'Server did not return a download link.', '服务器未返回下载链接。'));
@@ -542,6 +608,9 @@ const CloudDriveViewComponent: React.FC = () => {
         viewUrl: safeViewUrl,
         thumbnail: safeThumbnail,
         category: category,
+        ...(uploaded.storageType ? { storageType: uploaded.storageType } : {}),
+        ...(uploaded.objectId ? { objectId: uploaded.objectId } : {}),
+        ...(uploaded.sha256 ? { sha256: uploaded.sha256 } : {}),
         createdAt: new Date().toISOString()
       });
 
@@ -618,17 +687,30 @@ const CloudDriveViewComponent: React.FC = () => {
     }
   };
 
+  const deletePhysicalObject = async (file: CloudDriveFile) => {
+    const objectId =
+      file.objectId ||
+      (file.url?.includes('/api/storage/') ? file.url.split('/').pop()?.split('?')[0] : '');
+    if (objectId) {
+      await fetch(`/api/storage/object/${encodeURIComponent(objectId)}`, { method: 'DELETE' }).catch(() => {});
+      return;
+    }
+    if (file.url?.includes('/api/files/')) {
+      const serverFilename = file.url.split('/').pop()?.split('?')[0];
+      if (serverFilename) {
+        await fetch(`/api/files/${encodeURIComponent(serverFilename)}`, { method: 'DELETE' }).catch(() => {});
+      }
+    }
+  };
+
   // Perform actual single file delete
   const performDeleteFile = async (file: CloudDriveFile) => {
     try {
       // 1. Delete Firestore record
       await deleteDoc(doc(db, 'cloud_files', file.id));
 
-      // 2. Extract server filename to delete from disk
-      const serverFilename = file.url.split('/').pop()?.split('?')[0];
-      if (serverFilename) {
-        await fetch(`/api/files/${serverFilename}`, { method: 'DELETE' }).catch(() => {});
-      }
+      // 2. Reclaim Storage Engine / Backblaze B2 refCount & quota (or legacy /api/files)
+      await deletePhysicalObject(file);
 
       if (previewFile?.id === file.id) {
         setPreviewFile(null);
@@ -682,10 +764,7 @@ const CloudDriveViewComponent: React.FC = () => {
     try {
       const batchPromises = targetFiles.map(async (file) => {
         await deleteDoc(doc(db, 'cloud_files', file.id));
-        const serverFilename = file.url.split('/').pop()?.split('?')[0];
-        if (serverFilename) {
-          await fetch(`/api/files/${serverFilename}`, { method: 'DELETE' }).catch(() => {});
-        }
+        await deletePhysicalObject(file);
       });
       await Promise.all(batchPromises);
       showBottomToast(
@@ -709,21 +788,22 @@ const CloudDriveViewComponent: React.FC = () => {
     });
   };
 
-  // Filtering files
-  const filteredFiles = files.filter((f) => {
-    const matchesSearch = f.name.toLowerCase().includes(searchQuery.toLowerCase());
-    if (!matchesSearch) return false;
-
-    if (selectedCategory === 'all') return true;
-    if (selectedCategory === 'favorite') return f.isFavorite;
-    return f.category === selectedCategory;
-  });
+  // Filtering files (memoized to prevent re-filtering on unrelated renders)
+  const filteredFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return files.filter((f) => {
+      if (q && !f.name.toLowerCase().includes(q)) return false;
+      if (selectedCategory === 'all') return true;
+      if (selectedCategory === 'favorite') return f.isFavorite;
+      return f.category === selectedCategory;
+    });
+  }, [files, searchQuery, selectedCategory]);
 
   return (
     <>
       <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Top Banner & Storage Bar */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden backdrop-blur-sm">
+      <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
@@ -783,29 +863,33 @@ const CloudDriveViewComponent: React.FC = () => {
           </div>
         </div>
 
-        {/* Quota Progress Bar */}
-        <div className="mt-6 pt-5 border-t border-slate-800/80">
-          <div className="flex flex-wrap items-center justify-between text-xs text-slate-400 mb-2 font-medium gap-2">
-            <div className="flex items-center gap-2">
+        {/* Storage Overview */}
+        <div className="mt-6 pt-5 border-t border-slate-800/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between text-xs text-slate-400 font-medium gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <HardDrive className="w-4 h-4 text-emerald-400" />
               <span>{t('drive.used')}</span>
-              <span className="text-white font-semibold">{formatFileSize(totalSizeBytes)}</span>
-              <span>/ 5 GB</span>
+              <span className="text-white font-semibold tabular-nums">{formatFileSize(firestoreSizeBytes)}</span>
+              <span className="text-slate-400">/ 10 GB</span>
             </div>
-            <div className="flex items-center gap-2.5">
-              <span className="font-mono text-emerald-400 font-bold">{quotaUsedPercent}%</span>
-            </div>
+            <span
+              className={`font-mono font-bold tabular-nums ${
+                usagePercent >= 90 ? 'text-rose-400' : usagePercent >= 75 ? 'text-amber-400' : 'text-emerald-400'
+              }`}
+            >
+              {usagePercent}%
+            </span>
           </div>
-          <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+          <div className="w-full h-2 bg-slate-800/80 rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-500 ${
-                quotaUsedPercent > 90
-                  ? 'bg-rose-500'
-                  : quotaUsedPercent > 70
-                  ? 'bg-amber-400'
+                usagePercent >= 90
+                  ? 'bg-gradient-to-r from-rose-500 to-rose-400'
+                  : usagePercent >= 75
+                  ? 'bg-gradient-to-r from-amber-500 to-amber-400'
                   : 'bg-gradient-to-r from-emerald-500 to-teal-400'
               }`}
-              style={{ width: `${quotaUsedPercent}%` }}
+              style={{ width: `${firestoreSizeBytes > 0 ? Math.max(1, usagePercent) : 0}%` }}
             />
           </div>
         </div>
@@ -886,11 +970,11 @@ const CloudDriveViewComponent: React.FC = () => {
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none text-xs">
           {[
             { id: 'all', label: t('drive.filter_all'), icon: HardDrive, iconClass: 'text-emerald-400', count: files.length },
-            { id: 'image', label: t('drive.filter_image'), icon: ImageIcon, iconClass: 'text-sky-400', count: files.filter((f) => f.category === 'image').length },
-            { id: 'document', label: t('drive.filter_doc'), icon: FileText, iconClass: 'text-amber-400', count: files.filter((f) => f.category === 'document').length },
-            { id: 'video', label: t('drive.filter_video'), icon: Video, iconClass: 'text-rose-400', count: files.filter((f) => f.category === 'video').length },
-            { id: 'audio', label: t('drive.filter_audio'), icon: Music, iconClass: 'text-purple-400', count: files.filter((f) => f.category === 'audio').length },
-            { id: 'favorite', label: t('drive.filter_fav'), icon: Star, iconClass: 'text-yellow-400 fill-yellow-400', count: files.filter((f) => f.isFavorite).length },
+            { id: 'image', label: t('drive.filter_image'), icon: ImageIcon, iconClass: 'text-sky-400', count: categoryCounts.image },
+            { id: 'document', label: t('drive.filter_doc'), icon: FileText, iconClass: 'text-amber-400', count: categoryCounts.document },
+            { id: 'video', label: t('drive.filter_video'), icon: Video, iconClass: 'text-rose-400', count: categoryCounts.video },
+            { id: 'audio', label: t('drive.filter_audio'), icon: Music, iconClass: 'text-purple-400', count: categoryCounts.audio },
+            { id: 'favorite', label: t('drive.filter_fav'), icon: Star, iconClass: 'text-yellow-400 fill-yellow-400', count: categoryCounts.favorite },
           ].map((cat) => {
             const IconComp = cat.icon;
             const isSelected = selectedCategory === cat.id;
@@ -992,7 +1076,7 @@ const CloudDriveViewComponent: React.FC = () => {
         </div>
       ) : (
         <>
-          {files.some((f) => !f.url || !f.url.trim()) && (
+          {hasBrokenFiles && (
             <div className="mb-4 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <div className="flex items-start sm:items-center gap-3">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
@@ -1027,7 +1111,7 @@ const CloudDriveViewComponent: React.FC = () => {
             <div
               key={file.id}
               onClick={() => handleFileCardClick(file)}
-              className="group bg-slate-900/90 border border-slate-800 hover:border-slate-700/80 hover:bg-slate-850/80 rounded-2xl p-4 transition-all shadow-md hover:shadow-xl cursor-pointer flex flex-col justify-between"
+              className="scroll-card-item group bg-slate-900/90 border border-slate-800 hover:border-slate-700/80 hover:bg-slate-850/80 rounded-2xl p-4 transition-colors shadow-sm cursor-pointer flex flex-col justify-between"
             >
               {/* Card Header & Preview Thumbnail */}
               <div>
@@ -1038,6 +1122,7 @@ const CloudDriveViewComponent: React.FC = () => {
                       alt={file.name}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading="lazy"
+                      decoding="async"
                     />
                   ) : file.category === 'video' ? (
                     file.thumbnail ? (
@@ -1047,6 +1132,7 @@ const CloudDriveViewComponent: React.FC = () => {
                           alt={file.name}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           loading="lazy"
+                          decoding="async"
                         />
                         <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
                           <div className="w-10 h-10 rounded-full bg-emerald-500/90 text-slate-950 flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
@@ -1078,7 +1164,7 @@ const CloudDriveViewComponent: React.FC = () => {
                     type="button"
                     title={file.isFavorite ? pick('Bỏ yêu thích', 'Remove from favorites', '取消收藏') : pick('Đánh dấu yêu thích', 'Add to favorites', '添加到收藏')}
                     onClick={(e) => handleToggleFavorite(file, e)}
-                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-900 text-slate-400 hover:text-amber-400 transition-colors backdrop-blur-sm"
+                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-900 text-slate-400 hover:text-amber-400 transition-colors"
                   >
                     <Star
                       className={`w-3.5 h-3.5 ${

@@ -143,7 +143,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 stroke-[3]" />
                   </div>
-                  <span>{pick('Truyền tệp, ảnh, video qua P2P & Cloud Relay (tối đa 10 GB/tệp) + Kho Cloud Drive 5 GB', 'Send files, photos & videos via P2P & Cloud Relay (up to 10 GB/file) + 5 GB Cloud Drive', '通过 P2P 与云中继传输文件及音视频（单文件最高 10 GB）+ 5 GB 个人云盘')}</span>
+                  <span>{pick('Truyền tệp, ảnh, video qua P2P & Cloud Relay (tối đa 10 GB/tệp) + Kho Cloud Drive 10 GB', 'Send files, photos & videos via P2P & Cloud Relay (up to 10 GB/file) + 10 GB Cloud Drive', '通过 P2P 与云中继传输文件及音视频（单文件最高 10 GB）+ 10 GB 个人云盘')}</span>
                 </li>
 
                 <li className="flex items-center gap-3">

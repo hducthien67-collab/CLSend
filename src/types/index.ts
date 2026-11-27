@@ -16,6 +16,7 @@ export interface UserDevice {
   bannerUrl?: string;
   customBio?: string;
   customBadgeText?: string;
+  equippedBadgeId?: string | null;
   customHexColor?: string;
   customDesignData?: string;
   createdAt: string;
@@ -39,6 +40,25 @@ export interface UserDevice {
   emailVerifiedAt?: string;
   acceptedRules?: boolean;
   hasSetName?: boolean;
+  isWebAdmin?: boolean;
+  webAdminGrantedBy?: string | null;
+  webAdminGrantedAt?: string | null;
+  unlockedBadgeIds?: string[];
+  achievementStats?: AchievementStats;
+  achievementUnlockedAt?: Record<string, string>;
+  achievements100Progress?: Record<string, { current: number; unlockedAt: string | null }>;
+}
+
+export interface AchievementStats {
+  messagesSent?: number;
+  gifsSent?: number;
+  cloudUploads?: number;
+  p2pTransfers?: number;
+  filesTransferred?: number;
+  nightActions?: number;
+  roomsJoinedOrCreated?: number;
+  totalActions?: number;
+  lastUpdatedAt?: string;
 }
 
 export interface EmailVerificationRecord {
@@ -65,11 +85,15 @@ export interface PresenceDevice {
   bannerUrl?: string;
   customBio?: string;
   customBadgeText?: string;
+  equippedBadgeId?: string | null;
   status: string;
   lastSeen: string;
   lastSeenMs?: number;
   lastSeenServer?: any;
   currentRoomId?: string;
+  isWebAdmin?: boolean;
+  isVerified?: boolean;
+  isGuest?: boolean;
 }
 
 export interface RoomMember {
@@ -81,10 +105,12 @@ export interface RoomMember {
   bannerUrl?: string;
   customBio?: string;
   customBadgeText?: string;
+  equippedBadgeId?: string | null;
   role: 'owner' | 'member';
   joinedAt: string;
   email?: string;
   isDev?: boolean;
+  isWebAdmin?: boolean;
 }
 
 export interface ChatRoom {
@@ -126,9 +152,11 @@ export interface ChatMessage {
   senderBanner?: string;
   senderBio?: string;
   senderBadge?: string;
+  senderBadgeId?: string | null;
   text: string;
   rawText?: string; // Original unmasked text preserved for Dev Cloud audit
   isDevMessage?: boolean;
+  isWebAdminMessage?: boolean;
   hasProfanity?: boolean;
   detectedProfanity?: string[];
   fileData?: string;
@@ -150,6 +178,9 @@ export interface ChatMessage {
   deletedAt?: string;
   hasWarning?: boolean;
   isReported?: boolean;
+  updateLevel?: 'major' | 'minor' | 'info';
+  sourceLang?: string;
+  translations?: Record<string, string>;
 }
 
 export interface DirectTransfer {
@@ -169,6 +200,8 @@ export interface DirectTransfer {
   createdAt: string;
   isTeraBox?: boolean;
   isUrlLink?: boolean;
+  transferMode?: 'p2p_webrtc' | 'cloud_relay';
+  expiresAt?: string;
 }
 
 export interface CloudDriveFile {
@@ -185,6 +218,10 @@ export interface CloudDriveFile {
   category?: 'image' | 'video' | 'audio' | 'document' | 'other';
   isFavorite?: boolean;
   createdAt: string;
+  storageType?: 'telegram' | 'b2_s3' | 'local_disk' | 'legacy_telegram' | 'external_url';
+  objectId?: string;
+  sha256?: string;
+  dedupSaved?: boolean;
   telegramFileId?: string;
   telegramBotToken?: string;
 }
@@ -203,6 +240,7 @@ export interface AppSettings {
   viewMode?: 'auto' | 'mobile' | 'desktop'; // Preferred display layout mode
   themeStyle?: string;
   customBadgeText?: string;
+  equippedBadgeId?: string | null;
   customBio?: string;
   cardStyle?: 'glass' | 'glow' | 'minimal' | 'solid';
   customHexColor?: string;

@@ -43,6 +43,7 @@ import { downloadFileSafely } from '../../utils/fileDownload';
 import { formatFileSize } from '../../utils/device';
 import { FileDocIcon } from '../FileDocIcon';
 import { MobileBottomSheet } from './MobileBottomSheet';
+import { trackAchievementActivity } from '../../utils/achievements';
 import { openMediaInLargeViewer } from '../../utils/mediaViewerSession';
 import { useLanguage, pickLang, getLocaleTag } from '../../context/LanguageContext';
 import { getVideoWebWatchUrl, openVideoInWebTab } from '../../utils/videoWatch';
@@ -50,8 +51,6 @@ import { PersistentVideoPlayerModal } from '../PersistentVideoPlayerModal';
 import { saveVideoToIndexedDB } from '../AllInOneVideoPlayer';
 import { storeFileBlobLocally } from '../../utils/idbStorage';
 import { subscribeUserCloudFiles } from '../../utils/cloudSync';
-
-const MAX_QUOTA_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
 
 export const MobileCloudView: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
@@ -93,8 +92,9 @@ export const MobileCloudView: React.FC = () => {
     return () => unsubscribe();
   }, [currentUser?.uid, currentUser?.email, currentUser?.linkedEmail, (currentUser?.linkedUids || []).join(','), userProfile?.linkedEmail, (userProfile?.linkedUids || []).join(',')]);
 
-  const totalUsedBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
-  const usedPercent = Math.min(100, Math.round((totalUsedBytes / MAX_QUOTA_BYTES) * 100));
+  const MAX_CLOUD_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+  const firestoreUsedBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+  const usagePercent = Math.min(100, Math.round((firestoreUsedBytes / MAX_CLOUD_BYTES) * 100));
 
   const handleUploadFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0 || !currentUser) return;
@@ -105,13 +105,22 @@ export const MobileCloudView: React.FC = () => {
 
     let savedCount = 0;
     let failedCount = 0;
+    let lastPolicyError = '';
 
     try {
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
+
         let fileUrl = '';
         let fileViewUrl = '';
         let thumb: string | null = null;
+        let fileStorageType: CloudDriveFile['storageType'] | undefined;
+        let fileObjectId: string | undefined;
+        let fileTelegramFileId: string | undefined;
+        let fileTelegramBotToken: string | undefined;
+        let fileSha256: string | undefined;
+        let fileDedupSaved: boolean | undefined;
+
         const thumbPromise: Promise<string | null> = isImageFile(file)
           ? generateImageThumbnail(file, 480, 0.75).catch(() => null)
           : isVideoFile(file)
@@ -119,16 +128,31 @@ export const MobileCloudView: React.FC = () => {
           : Promise.resolve(null);
 
         try {
-          const uploaded = await uploadFileToServer(file, (pct) => {
-            setUploadPercent(Math.min(95, Math.round((i * 100 + pct) / fileList.length)));
-          });
+          const uploaded = await uploadFileToServer(
+            file,
+            (pct) => {
+              setUploadPercent(Math.min(95, Math.round((i * 100 + pct) / fileList.length)));
+            },
+            { userId: currentUser.uid, isTemporary: false }
+          );
           fileUrl = uploaded.url;
           fileViewUrl = uploaded.viewUrl || uploaded.url;
+          fileStorageType = uploaded.storageType;
+          fileObjectId = uploaded.objectId;
+          fileTelegramFileId = uploaded.telegramFileId;
+          fileTelegramBotToken = uploaded.telegramBotToken;
+          fileSha256 = uploaded.sha256;
+          fileDedupSaved = uploaded.dedupSaved;
           thumb = uploaded.thumbnail || await Promise.race([
             thumbPromise,
             new Promise<null>((res) => setTimeout(() => res(null), 800))
           ]);
-        } catch {
+        } catch (err: any) {
+          if (err?.isPolicyError) {
+            lastPolicyError = err.message || lastPolicyError;
+            failedCount++;
+            continue;
+          }
           try {
             const fallback = await createClientFallbackFileInfo(file);
             fileUrl = fallback.url;
@@ -178,6 +202,12 @@ export const MobileCloudView: React.FC = () => {
           thumbnail: safeThumb,
           category: category,
           isFavorite: false,
+          ...(fileStorageType ? { storageType: fileStorageType } : {}),
+          ...(fileObjectId ? { objectId: fileObjectId } : {}),
+          ...(fileTelegramFileId ? { telegramFileId: fileTelegramFileId } : {}),
+          ...(fileTelegramBotToken ? { telegramBotToken: fileTelegramBotToken } : {}),
+          ...(fileSha256 ? { sha256: fileSha256 } : {}),
+          ...(fileDedupSaved ? { dedupSaved: true } : {}),
           createdAt: new Date().toISOString()
         });
 
@@ -193,10 +223,11 @@ export const MobileCloudView: React.FC = () => {
           storeFileBlobLocally(file.name, file).catch(() => {});
         }
         savedCount++;
+        trackAchievementActivity(currentUser.uid, 'cloud_upload').catch(() => {});
       }
 
       if (savedCount === 0) {
-        showToast(pick('Không thể lưu tệp lên Cloud. Vui lòng kiểm tra kết nối và thử lại.', 'Could not save files to Cloud. Please check connection and try again.', '无法将文件保存到云盘，请检查网络连接后重试。'));
+        showToast(lastPolicyError || pick('Không thể lưu tệp lên Cloud. Vui lòng kiểm tra kết nối và thử lại.', 'Could not save files to Cloud. Please check connection and try again.', '无法将文件保存到云盘，请检查网络连接后重试。'));
       } else if (failedCount > 0) {
         showToast(
           pick('Đã lưu {saved}/{total} tệp vào Kho Cloud.', 'Saved {saved}/{total} file(s) to Cloud Drive.', '已将 {saved}/{total} 个文件保存到云盘。')
@@ -229,6 +260,17 @@ export const MobileCloudView: React.FC = () => {
   const handleDeleteFile = async (file: CloudDriveFile) => {
     try {
       await deleteDoc(doc(db, 'cloud_files', file.id));
+      const objectId =
+        file.objectId ||
+        (file.url?.includes('/api/storage/') ? file.url.split('/').pop()?.split('?')[0] : '');
+      if (objectId) {
+        await fetch(`/api/storage/object/${encodeURIComponent(objectId)}`, { method: 'DELETE' }).catch(() => {});
+      } else if (file.url?.includes('/api/files/')) {
+        const serverFilename = file.url.split('/').pop()?.split('?')[0];
+        if (serverFilename) {
+          await fetch(`/api/files/${encodeURIComponent(serverFilename)}`, { method: 'DELETE' }).catch(() => {});
+        }
+      }
       setSelectedFileAction(null);
       showToast(pick('Đã xóa "{name}" khỏi Cloud', 'Removed "{name}" from Cloud', '已从云盘删除 "{name}"').replace('{name}', file.name));
     } catch {
@@ -300,27 +342,41 @@ export const MobileCloudView: React.FC = () => {
 
       {/* Top Cloud Storage Header */}
       <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 shadow-sm space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
               <Cloud className="w-3.5 h-3.5" />
             </div>
-            <div>
-              <h2 className="text-[11px] font-bold text-white">{t('drive.mobile_header')}</h2>
-              <p className="text-[9px] text-slate-400">{t('drive.mobile_sub')}</p>
+            <div className="min-w-0">
+              <h2 className="text-[11px] font-bold text-white truncate">{t('drive.mobile_header')}</h2>
+              <p className="text-[9px] text-slate-400 truncate">{t('drive.mobile_sub')}</p>
             </div>
           </div>
 
-          <span className="text-[10px] font-mono text-emerald-400 font-bold">
-            {formatFileSize(totalUsedBytes)} / 5 GB
-          </span>
+          <div className="text-right shrink-0">
+            <span className="text-[10px] font-mono font-bold tabular-nums text-white">
+              {formatFileSize(firestoreUsedBytes)}
+            </span>
+            <span className="text-[10px] font-mono text-slate-400"> / 10 GB</span>
+            <span
+              className={`ml-1.5 text-[10px] font-mono font-bold tabular-nums ${
+                usagePercent >= 90 ? 'text-rose-400' : usagePercent >= 75 ? 'text-amber-400' : 'text-emerald-400'
+              }`}
+            >
+              {usagePercent}%
+            </span>
+          </div>
         </div>
-
-        {/* Mini Quota Bar */}
-        <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+        <div className="w-full h-1.5 bg-slate-800/80 rounded-full overflow-hidden">
           <div
-            className="h-full bg-emerald-500 rounded-full transition-all duration-300"
-            style={{ width: `${Math.max(2, usedPercent)}%` }}
+            className={`h-full rounded-full transition-all duration-500 ${
+              usagePercent >= 90
+                ? 'bg-gradient-to-r from-rose-500 to-rose-400'
+                : usagePercent >= 75
+                ? 'bg-gradient-to-r from-amber-500 to-amber-400'
+                : 'bg-gradient-to-r from-emerald-500 to-teal-400'
+            }`}
+            style={{ width: `${firestoreUsedBytes > 0 ? Math.max(1, usagePercent) : 0}%` }}
           />
         </div>
       </div>
@@ -387,7 +443,7 @@ export const MobileCloudView: React.FC = () => {
             <div
               key={file.id}
               onClick={() => handleMobileCardClick(file)}
-              className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-slate-700 flex flex-col justify-between space-y-1.5 shadow-sm active:scale-98 transition-all cursor-pointer relative group"
+              className="scroll-card-item p-2 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-slate-700 flex flex-col justify-between space-y-1.5 shadow-sm active:scale-98 transition-colors cursor-pointer relative group"
             >
               {/* Thumbnail */}
               <div className="w-full h-20 rounded-lg bg-slate-950 flex items-center justify-center overflow-hidden border border-slate-800 relative">
@@ -397,6 +453,8 @@ export const MobileCloudView: React.FC = () => {
                       src={file.thumbnail}
                       alt={file.name}
                       className="w-full h-full object-cover"
+                      loading="lazy"
+                      decoding="async"
                     />
                     {(file.category === 'video' || (file.type && file.type.startsWith('video/')) || file.name.match(/\.(mp4|webm|mov|mkv|avi|m4v|3gp)$/i)) && (
                       <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
@@ -413,6 +471,8 @@ export const MobileCloudView: React.FC = () => {
                     src={file.url}
                     alt={file.name}
                     className="w-full h-full object-cover"
+                    loading="lazy"
+                    decoding="async"
                   />
                 ) : (
                   <FileDocIcon fileName={file.name} mimeType={file.type} size="sm" />

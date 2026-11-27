@@ -65,3 +65,97 @@ export function generateSalt(): string {
 export function generateUid(): string {
   return 'u_' + Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
 }
+
+/**
+ * Detects Facebook's deprecated unauthenticated Graph picture URL (which renders a grey silhouette)
+ * as well as known static Facebook silhouette placeholder assets.
+ */
+export function isBrokenFacebookAvatarUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (/^https?:\/\/graph\.facebook\.com\/.*\/picture/i.test(trimmed) && !/[?&]access_token=/i.test(trimmed)) {
+    return true;
+  }
+  if (/static\.xx\.fbcdn\.net\/rsrc\.php/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeSocialAvatarUrl(url?: string | null): string | undefined {
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || isBrokenFacebookAvatarUrl(trimmed)) return undefined;
+  return trimmed;
+}
+
+/**
+ * Converts an external social avatar URL into a compact permanent JPEG data URL (<= 192px)
+ * so expiring CDN signatures (such as Facebook platform-lookaside URLs) or strict CORS never break avatars.
+ */
+export async function convertAvatarUrlToDataUrl(imageUrl: string): Promise<string | null> {
+  if (!imageUrl || isBrokenFacebookAvatarUrl(imageUrl)) return null;
+  if (imageUrl.startsWith('data:image/')) return imageUrl;
+
+  const tryFetchBlob = async (target: string): Promise<Blob | null> => {
+    try {
+      const resp = await fetch(target);
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      if (!blob || !blob.type.startsWith('image/') || blob.size === 0) return null;
+      return blob;
+    } catch {
+      return null;
+    }
+  };
+
+  let blob = await tryFetchBlob(imageUrl);
+  if (!blob && typeof window !== 'undefined' && /^https?:\/\//i.test(imageUrl)) {
+    const proxyUrl = `${window.location.origin}/api/proxy-download?url=${encodeURIComponent(imageUrl)}&name=avatar.jpg`;
+    blob = await tryFetchBlob(proxyUrl);
+  }
+  if (!blob) return null;
+
+  return new Promise((resolve) => {
+    try {
+      const objectUrl = URL.createObjectURL(blob!);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 192;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.max(1, Math.round((height * maxDim) / width));
+              width = maxDim;
+            } else {
+              width = Math.max(1, Math.round((width * maxDim) / height));
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, width);
+          canvas.height = Math.max(1, height);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            URL.revokeObjectURL(objectUrl);
+            resolve(dataUrl.startsWith('data:image/') ? dataUrl : null);
+            return;
+          }
+        } catch {}
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      };
+      img.src = objectUrl;
+    } catch {
+      resolve(null);
+    }
+  });
+}

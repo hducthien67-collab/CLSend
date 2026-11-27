@@ -25,7 +25,8 @@ import {
   Server,
   Shield,
   Film,
-  Play
+  Play,
+  Megaphone
 } from 'lucide-react';
 import { AVATAR_COLORS } from '../utils/device';
 import { isDevUser } from '../utils/devModeration';
@@ -37,6 +38,12 @@ import { useLanguage, pickLang, getLocaleTag } from '../context/LanguageContext'
 import { downloadFileSafely } from '../utils/fileDownload';
 import { formatFileSize } from '../utils/fileUpload';
 import { extractRoomMediaFromMessages, openMediaInLargeViewer } from '../utils/mediaViewerSession';
+import {
+  PUBLIC_ANNOUNCEMENT_ROOM_ID,
+  DEFAULT_ANNOUNCEMENT_ROOM_AVATAR,
+  getAnnouncementRoomTitle,
+  getAnnouncementRoomDesc,
+} from '../utils/announcements';
 
 interface RoomDetailsModalProps {
   isOpen: boolean;
@@ -367,7 +374,7 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
                 className={`w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold text-sm shadow-md shrink-0 border border-white/10 overflow-hidden relative group ${
                   canEditRoom ? 'cursor-pointer' : 'cursor-default'
                 }`}
-                style={{ backgroundColor: selectedColor }}
+                style={{ backgroundColor: room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : selectedColor }}
                 onClick={() => {
                   if (canEditRoom) fileInputRef.current?.click();
                 }}
@@ -375,8 +382,8 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
               >
                 {customAvatar ? (
                   <img src={customAvatar} alt="Room" className="w-full h-full object-cover" />
-                ) : room.id === 'public-relay-lounge' ? (
-                  <Globe className="w-5 h-5 text-emerald-200" />
+                ) : room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                  <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt="ClSend Announcements" className="w-full h-full object-cover" />
                 ) : (
                   (roomName || room.name || 'R').charAt(0).toUpperCase()
                 )}
@@ -392,15 +399,23 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-xs sm:text-sm font-bold text-white truncate max-w-[150px] sm:max-w-[200px]">
-                    {room.id === 'public-relay-lounge' ? pick(roomName || room.name, 'Global Lounge', '全球大厅') : (roomName || room.name)}
+                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : (roomName || room.name)}
                   </h3>
                   <span className={`text-[9px] font-semibold px-1.5 py-0.2 rounded-full flex items-center gap-0.5 shrink-0 ${
                     room.isPrivate !== false 
                       ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' 
                       : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                   }`}>
-                    {room.isPrivate !== false ? <Lock className="w-2.5 h-2.5" /> : <Globe className="w-2.5 h-2.5" />}
-                    {room.isPrivate !== false ? pick('Riêng tư', 'Private', '私密') : pick('Cộng đồng', 'Public', '公开')}
+                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                      <Megaphone className="w-2.5 h-2.5" />
+                    ) : room.isPrivate !== false ? (
+                      <Lock className="w-2.5 h-2.5" />
+                    ) : (
+                      <Globe className="w-2.5 h-2.5" />
+                    )}
+                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                      ? pick('Thông báo', 'Official', '官方公告')
+                      : room.isPrivate !== false ? pick('Riêng tư', 'Private', '私密') : pick('Cộng đồng', 'Public', '公开')}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px]">
@@ -500,23 +515,23 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
                     <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center gap-3">
                       <div 
                         className="w-14 h-14 rounded-xl flex items-center justify-center text-white font-bold text-xl shadow-md shrink-0 border border-white/10 overflow-hidden"
-                        style={{ backgroundColor: selectedColor }}
+                        style={{ backgroundColor: room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : selectedColor }}
                       >
                         {customAvatar ? (
                           <img src={customAvatar} alt="Room" className="w-full h-full object-cover" />
-                        ) : room.id === 'public-relay-lounge' ? (
-                          <Globe className="w-6 h-6 text-emerald-200" />
+                        ) : room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                          <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt="ClSend Announcements" className="w-full h-full object-cover" />
                         ) : (
                           (roomName || room.name || 'R').charAt(0).toUpperCase()
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <h3 className="text-sm font-bold text-white truncate">
-                          {room.id === 'public-relay-lounge' ? pick(room.name, 'Global Lounge', '全球大厅') : room.name}
+                          {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : room.name}
                         </h3>
                         <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">
-                          {room.id === 'public-relay-lounge' 
-                            ? pick(room.description || 'Chưa có mô tả cho nhóm chat này.', 'Public connection lounge without limits for all devices on the network', '网络中所有设备无限制的公开交流大厅')
+                          {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                            ? getAnnouncementRoomDesc(currentLang)
                             : (room.description || pick('Chưa có mô tả cho nhóm chat này.', 'No description for this chat group yet.', '此群聊暂无简介。'))}
                         </p>
                       </div>
@@ -524,7 +539,11 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
 
                     <div className="p-2.5 rounded-xl bg-slate-950/40 border border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-2">
                       <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>{pick('Chỉ Trưởng phòng mới có quyền chỉnh sửa tên, ảnh đại diện và màu sắc nhóm.', 'Only Room Owner can edit group name, avatar, and color.', '仅限房主可编辑群名称、头像与颜色。')}</span>
+                      <span>
+                        {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                          ? pick('Chỉ Nhà phát triển (DEV) mới có quyền đăng thông báo cập nhật trong kênh này.', 'Only Developers (DEV) can post update announcements in this channel.', '仅开发者 (DEV) 可在此频道发布更新公告。')
+                          : pick('Chỉ Trưởng phòng mới có quyền chỉnh sửa tên, ảnh đại diện và màu sắc nhóm.', 'Only Room Owner can edit group name, avatar, and color.', '仅限房主可编辑群名称、头像与颜色。')}
+                      </span>
                     </div>
                   </div>
                 ) : (
@@ -588,8 +607,8 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
                         >
                           {customAvatar ? (
                             <img src={customAvatar} alt="Room" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                          ) : room.id === 'public-relay-lounge' ? (
-                            <Globe className="w-6 h-6 text-emerald-200" />
+                          ) : room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                            <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt="ClSend Announcements" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                           ) : (
                             (roomName || room.name || 'R').charAt(0).toUpperCase()
                           )}
@@ -709,10 +728,10 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
 
                 {/* Hành động rời phòng hoặc giải tán phòng */}
                 <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                  {room.id === 'public-relay-lounge' ? (
+                  {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
                     <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
                       <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>{pick('Đại Sảnh Toàn Cầu là phòng hệ thống mặc định, được bảo vệ vĩnh viễn và không thể xóa.', 'Global Lounge is a system default room, permanently protected and cannot be deleted.', '全球大厅为系统默认房间，受永久保护，不可删除。')}</span>
+                      <span>{t('chat.system_room_desc')}</span>
                     </div>
                   ) : isOwner || isDev ? (
                     <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2">
@@ -1070,7 +1089,7 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
         isOpen={showResetServerModal}
         onClose={() => setShowResetServerModal(false)}
         roomId={room.id}
-        roomName={room.name}
+        roomName={room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : room.name}
         totalMessagesCount={messages.length}
         isAutoWeeklyEnabled={Boolean(room.autoWeeklyReset)}
       />

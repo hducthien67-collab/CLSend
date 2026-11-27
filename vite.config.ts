@@ -57,30 +57,17 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/download\//, /^\/auth-success/],
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /\.(?:png|jpg|jpeg|svg|gif|webp|ico)$/i,
+              urlPattern: ({ url, sameOrigin }) =>
+                sameOrigin && /\.(?:png|jpg|jpeg|svg|gif|webp|ico)$/i.test(url.pathname),
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'static-images-cache',
                 expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 14, // 14 days
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },

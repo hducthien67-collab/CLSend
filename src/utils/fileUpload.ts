@@ -1,22 +1,33 @@
-import { inspectFileSecurity, sanitizeFilename } from './fileSecurity';
-import { getTelegramConfig, uploadToTelegram, isGifFile } from './telegramStorage';
+import { inspectFileSecurity } from './fileSecurity';
+import { isGifFile, getTelegramConfig, uploadToTelegram } from './telegramStorage';
 import { storeFileBlobLocally } from './idbStorage';
-import { uploadToExternalWebServices } from './externalStorage';
+import { calculateFullFileSha256, calculateByteRangeSha256 } from './fileDeduplication';
 import { pickActiveLang } from '../context/LanguageContext';
 
 export { isGifFile };
 
 async function cacheAndReturn(file: File, fileInfo: UploadedFileInfo): Promise<UploadedFileInfo> {
   try {
-    const url = fileInfo.url || '';
-    let fileId = '';
-    if (url.includes('/api/files/download/')) {
-      fileId = url.split('/api/files/download/')[1]?.split('?')[0];
-    } else if (fileInfo.id) {
-      fileId = fileInfo.id;
-    }
-    if (fileId) {
-      await storeFileBlobLocally(fileId, file);
+    // Cache up to 25MB on desktop (12MB mobile) in IndexedDB for instant playback/download without PWA bloat
+    const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    const maxIdbBytes = isMobile ? 12 * 1024 * 1024 : 25 * 1024 * 1024;
+    if (file.size <= maxIdbBytes) {
+      const url = fileInfo.url || '';
+      let fileId = '';
+      if (url.includes('/api/storage/download/')) {
+        fileId = url.split('/api/storage/download/')[1]?.split('?')[0] || '';
+      } else if (url.includes('/api/files/download/')) {
+        fileId = url.split('/api/files/download/')[1]?.split('?')[0] || '';
+      } else if (fileInfo.telegramFileId) {
+        fileId = fileInfo.telegramFileId;
+      } else if (fileInfo.objectId) {
+        fileId = fileInfo.objectId;
+      } else if (fileInfo.id) {
+        fileId = fileInfo.id;
+      }
+      if (fileId) {
+        await storeFileBlobLocally(fileId, file);
+      }
     }
   } catch (e) {
     console.warn('IDB caching warning:', e);
@@ -34,6 +45,12 @@ export interface UploadedFileInfo {
   viewUrl: string;
   thumbnail?: string;
   isHeic?: boolean;
+  storageType?: 'telegram' | 'b2_s3' | 'local_disk' | 'legacy_telegram' | 'external_url';
+  objectId?: string;
+  telegramFileId?: string;
+  telegramBotToken?: string;
+  sha256?: string;
+  dedupSaved?: boolean;
 }
 
 // 10 GB limit for high-speed local & cloud transfers (unlimited feel)
@@ -626,7 +643,7 @@ export async function uploadViaChunks(
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/upload-chunk', true);
-      xhr.timeout = 120000;
+      xhr.timeout = 180000;
 
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) {
@@ -751,8 +768,9 @@ export async function uploadViaChunks(
 
   // If assembledFile wasn't returned in the last chunk response, poll the assembly status route
   if (!assembledFile) {
-    // Up to 30 attempts (each 800ms = 24 seconds) to give large files (up to 2GB) plenty of time to assemble on disk
-    for (let check = 0; check < 30; check++) {
+    // Up to 150 attempts (each 800ms = 120 seconds) to give 1GB-2GB files enough time to assemble sequentially on disk
+    let idleChecks = 0;
+    for (let check = 0; check < 150; check++) {
       try {
         const statusRes = await fetch(`/api/upload-chunk-status/${uploadId}`);
         const statusData = await statusRes.json();
@@ -760,10 +778,17 @@ export async function uploadViaChunks(
           assembledFile = statusData.file;
           break;
         }
-        if (statusData.isAssembling && onProgress) {
-          onProgress(99);
+        if (statusData.isAssembling) {
+          idleChecks = 0;
+          if (onProgress) onProgress(99);
+        } else {
+          idleChecks++;
+          if (idleChecks >= 25) break;
         }
-      } catch {}
+      } catch {
+        idleChecks++;
+        if (idleChecks >= 25) break;
+      }
       await new Promise(r => setTimeout(r, 800));
     }
   }
@@ -863,193 +888,501 @@ export async function smartOptimizeImage(file: File, maxDim = 2560, quality = 0.
   }
 }
 
+function getActiveSessionUserId(explicitUserId?: string): string {
+  if (explicitUserId && explicitUserId.trim()) return explicitUserId.trim();
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('cloudsend_custom_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.uid) return String(parsed.uid);
+      }
+    } catch {}
+  }
+  return 'anonymous';
+}
+
+function createPolicyError(message: string, code?: string): Error & { code?: string; isPolicyError?: boolean } {
+  const err: any = new Error(message);
+  if (code) err.code = code;
+  err.isPolicyError = true;
+  return err;
+}
+
+function putPresignedXhr(
+  url: string,
+  body: Blob,
+  headers?: Record<string, string>,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<{ etag: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url, true);
+    xhr.timeout = 600000;
+    if (headers) {
+      for (const [k, v] of Object.entries(headers)) {
+        if (v) xhr.setRequestHeader(k, v);
+      }
+    }
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(ev.loaded, ev.total);
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').trim();
+        resolve({ etag });
+      } else {
+        reject(new Error(`B2_PUT_HTTP_${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('B2_PUT_CORS_OR_NETWORK'));
+    xhr.ontimeout = () => reject(new Error('B2_PUT_TIMEOUT'));
+    xhr.send(body);
+  });
+}
+
+export interface UploadOptions {
+  userId?: string;
+  isTemporary?: boolean;
+}
+
 /**
- * Uploads a file to the Express backend with progress tracking,
- * automatic multi-strategy retry, chunking for large files, and seamless fallback.
+ * Uploads a file through CLSend's Hybrid Storage Engine:
+ * 1. Streaming SHA-256 + Instant Telegram Deduplication Check
+ * 2. PRIMARY: Telegram 20-Bot Cluster across 4 specialized channels (unlimited storage)
+ * 3. SECONDARY: Backblaze B2 Private S3 (with Zero-Trust Dedup, 1GB/user quota & 10GB/day bandwidth cap)
+ * 4. TERTIARY FALLBACK: Express server local disk + server-to-B2 relay
  */
 export async function uploadFileToServer(
   rawFile: File,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  options?: UploadOptions
 ): Promise<UploadedFileInfo> {
   // Security Inspection: Block dangerous executable extensions, double extensions, and dangerous MIME types
   const securityCheck = inspectFileSecurity(rawFile);
   if (!securityCheck.isSafe) {
-    throw new Error(
+    throw createPolicyError(
       securityCheck.error ||
-        pickActiveLang('Tệp "{name}" không đáp ứng tiêu chuẩn an toàn của ClSend.', 'File "{name}" does not meet ClSend security standards.', '文件“{name}”不符合 ClSend 安全标准。').replace('{name}', rawFile.name)
+        pickActiveLang('Tệp "{name}" không đáp ứng tiêu chuẩn an toàn của ClSend.', 'File "{name}" does not meet ClSend security standards.', '文件“{name}”不符合 ClSend 安全标准。').replace('{name}', rawFile.name),
+      'SECURITY_BLOCKED'
     );
   }
 
   if (rawFile.size > MAX_FILE_SIZE) {
-    throw new Error(
+    throw createPolicyError(
       pickActiveLang('Tệp "{name}" ({size}) vượt quá giới hạn tối đa {limit}.', 'File "{name}" ({size}) exceeds the maximum limit of {limit}.', '文件“{name}”({size}) 超出最大限制 {limit}。')
         .replace('{name}', rawFile.name)
         .replace('{size}', formatFileSize(rawFile.size))
-        .replace('{limit}', MAX_FILE_SIZE_LABEL)
+        .replace('{limit}', MAX_FILE_SIZE_LABEL),
+      'FILE_TOO_LARGE'
     );
   }
 
   // Fast client-side image optimization for heavy photos (> 3.5MB)
   const file = await smartOptimizeImage(rawFile);
+  const userId = getActiveSessionUserId(options?.userId);
+  const isTemporary = Boolean(options?.isTemporary);
+  const mimeType = file.type || 'application/octet-stream';
 
-  if (onProgress) onProgress(5);
+  if (onProgress) onProgress(2);
 
   const reportProgress = (realPct: number) => {
-    if (onProgress) onProgress(Math.min(99, Math.max(5, realPct)));
+    if (onProgress) onProgress(Math.min(99, Math.max(2, Math.round(realPct))));
   };
 
-  const isVideoOrGif = isVideoFile(file) || isGifFile(file.name, file.type);
-
+  // Compute streaming O(1)-RAM SHA-256 fingerprint (progress 2% -> 8%)
+  let sha256 = '';
   try {
-    // -------------------------------------------------------------
-    // PRIORITY 0 (MEDIA): Telegram Multi-Bot Sharded Storage for Video & GIF
-    // Uses 14MB structured shards across the 20-Bot cluster + HTTP Range 206 streaming
-    // Falls through cleanly to server upload if Telegram bots fail.
-    // -------------------------------------------------------------
-    if (isVideoOrGif) {
-      try {
-        const tgMediaRes = await uploadToTelegram(file, undefined, reportProgress);
-        if (tgMediaRes.downloadUrl) {
-          if (onProgress) onProgress(100);
-          return await cacheAndReturn(file, {
-            id: tgMediaRes.fileId,
-            name: file.name,
-            originalName: file.name,
+    sha256 = await calculateFullFileSha256(file, (hashPct) => {
+      reportProgress(2 + Math.round(hashPct * 0.06));
+    });
+  } catch (hashErr) {
+    console.warn('[Upload] SHA-256 calculation notice:', hashErr);
+  }
+
+  // -------------------------------------------------------------
+  // STEP 0: Instant Telegram Deduplication Check (0-second save!)
+  // -------------------------------------------------------------
+  if (sha256) {
+    try {
+      const tgDedupRes = await fetch('/api/storage/check-telegram-dedup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          sha256,
+          size: file.size,
+          fileName: file.name,
+          mimeType,
+        }),
+      });
+      const tgDedupJson = await tgDedupRes.json().catch(() => null);
+      if (tgDedupRes.ok && tgDedupJson?.matched && tgDedupJson.file) {
+        if (onProgress) onProgress(100);
+        return await cacheAndReturn(file, tgDedupJson.file);
+      }
+    } catch {}
+  }
+
+  // -------------------------------------------------------------
+  // STEP 1 (PRIMARY): Telegram 20-Bot Cluster Storage
+  // -------------------------------------------------------------
+  const tgConfig = getTelegramConfig();
+  if (tgConfig?.enabled && tgConfig.botToken && tgConfig.chatId) {
+    try {
+      reportProgress(10);
+      const tgRes = await uploadToTelegram(file, undefined, (tgPct) => {
+        reportProgress(10 + Math.round(tgPct * 0.87));
+      });
+
+      if (sha256) {
+        void fetch('/api/storage/register-telegram', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            sha256,
             size: file.size,
-            type: file.type || tgMediaRes.mimeType || (tgMediaRes.isGif ? 'image/gif' : 'video/mp4'),
-            url: tgMediaRes.downloadUrl,
-            viewUrl: tgMediaRes.viewUrl || tgMediaRes.downloadUrl,
-            thumbnail: tgMediaRes.isGif ? (tgMediaRes.viewUrl || tgMediaRes.downloadUrl) : undefined
+            mimeType: tgRes.mimeType || mimeType,
+            fileId: tgRes.fileId,
+            botToken: tgRes.botToken,
+            url: tgRes.downloadUrl,
+            viewUrl: tgRes.viewUrl,
+            isSharded: tgRes.isSharded,
+          }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+
+      const uploadedInfo: UploadedFileInfo = {
+        id: tgRes.fileId,
+        name: file.name,
+        originalName: file.name,
+        size: file.size,
+        type: tgRes.mimeType || mimeType,
+        url: tgRes.downloadUrl,
+        viewUrl: tgRes.viewUrl,
+        storageType: 'telegram',
+        telegramFileId: tgRes.fileId,
+        telegramBotToken: tgRes.botToken,
+        sha256: sha256 || undefined,
+      };
+      if (onProgress) onProgress(100);
+      return await cacheAndReturn(file, uploadedInfo);
+    } catch (tgErr: any) {
+      console.warn('[Upload] Telegram primary failed, falling back to Backblaze B2 secondary storage:', tgErr?.message || tgErr);
+    }
+  }
+
+  // -------------------------------------------------------------
+  // STEP 2 (SECONDARY): Backblaze B2 Private S3 Storage Engine
+  // (Quota + Daily Bandwidth + Zero-Trust Dedup + Presigned S3 URLs)
+  // -------------------------------------------------------------
+  let preflightSessionId = '';
+  if (sha256) {
+    const preflightRes = await fetch('/api/storage/preflight', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId,
+        fileName: file.name,
+        size: file.size,
+        mimeType,
+        sha256,
+        isTemporary,
+      }),
+    });
+
+    const preflightCt = preflightRes.headers.get('content-type') || '';
+    if (preflightCt.includes('application/json')) {
+      const preflightJson = await preflightRes.json();
+
+      if (!preflightRes.ok || !preflightJson.success) {
+        if (
+          preflightRes.status === 413 ||
+          preflightRes.status === 429 ||
+          preflightRes.status === 403 ||
+          preflightJson.code === 'QUOTA_EXCEEDED' ||
+          preflightJson.code === 'DAILY_BANDWIDTH_EXCEEDED'
+        ) {
+          throw createPolicyError(
+            preflightJson.error || pickActiveLang('Vượt quá giới hạn dung lượng hoặc băng thông.', 'Storage quota or bandwidth limit exceeded.', '超出存储配额或带宽限制。'),
+            preflightJson.code
+          );
+        }
+      } else {
+        preflightSessionId = String(preflightJson.sessionId || '');
+
+        // A. Zero-Trust Proof-of-Ownership Deduplication (0-second instant save!)
+        if (preflightJson.status === 'challenge_required') {
+          reportProgress(55);
+          const proofHash = await calculateByteRangeSha256(file, preflightJson.offset, preflightJson.length);
+          const verifyRes = await fetch('/api/storage/verify-dedup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              challengeId: preflightJson.challengeId,
+              proofHash,
+            }),
           });
-        }
-      } catch (tgMediaErr: any) {
-        console.warn(`Telegram sharded media upload notice for "${file.name}", falling back to Express server:`, tgMediaErr?.message || tgMediaErr);
-      }
-    }
-
-    // -------------------------------------------------------------
-    // PRIORITY 1: Ultra-Fast Direct Server Upload (/api/upload)
-    // Handles files <= 3.5MB in a single HTTP stream without proxy limits
-    // -------------------------------------------------------------
-    let directMultipartFailed = false;
-    if (file.size <= 3.5 * 1024 * 1024) {
-      try {
-        const res = await uploadViaMultipart(file, reportProgress);
-        if (onProgress) onProgress(100);
-        return await cacheAndReturn(file, res);
-      } catch (err: any) {
-        directMultipartFailed = true;
-        console.warn(`Fast XHR upload notice for "${file.name}", trying fetch fallback:`, err?.message || err);
-        try {
-          const res = await uploadViaFetch(file, reportProgress);
-          if (onProgress) onProgress(100);
-          return await cacheAndReturn(file, res);
-        } catch (fetchErr: any) {
-          console.warn(`Fetch upload notice for "${file.name}":`, fetchErr?.message || fetchErr);
-        }
-      }
-    }
-
-    // -------------------------------------------------------------
-    // PRIORITY 2: Resilient Parallel Chunked Upload (/api/upload-chunk)
-    // Uses 2MB proxy-safe chunks / 2 workers, stepping down to 1MB / 1 worker on retry;
-    // skips immediately to Telegram/External on HTML_RESPONSE/ENDPOINT_NOT_FOUND (e.g. Vercel).
-    // -------------------------------------------------------------
-    if (file.size > 3.5 * 1024 * 1024 || directMultipartFailed) {
-      try {
-        const res = await uploadViaChunks(file, reportProgress, {
-          chunkSize: 2 * 1024 * 1024,
-          concurrency: 2
-        });
-        if (onProgress) onProgress(100);
-        return await cacheAndReturn(file, res);
-      } catch (chunkErr: any) {
-        console.warn(`Chunked upload attempt 1 notice for "${file.name}":`, chunkErr?.message || chunkErr);
-        if (chunkErr?.message !== 'HTML_RESPONSE' && chunkErr?.message !== 'ENDPOINT_NOT_FOUND') {
-          try {
-            const res = await uploadViaChunks(file, reportProgress, {
-              chunkSize: 1 * 1024 * 1024,
-              concurrency: 1
-            });
+          const verifyJson = await verifyRes.json().catch(() => ({}));
+          if (verifyRes.status === 413 || verifyRes.status === 429) {
+            throw createPolicyError(verifyJson.error || 'Vượt quá giới hạn dung lượng.', verifyJson.code);
+          }
+          if (verifyRes.ok && verifyJson.success && verifyJson.file) {
             if (onProgress) onProgress(100);
-            return await cacheAndReturn(file, res);
-          } catch (retryErr: any) {
-            console.warn(`Chunked upload retry notice for "${file.name}":`, retryErr?.message || retryErr);
+            return await cacheAndReturn(file, verifyJson.file);
+          }
+          if (verifyRes.status === 403) {
+            throw createPolicyError(verifyJson.error || 'Xác minh quyền sở hữu tệp thất bại.', 'DEDUP_PROOF_FAILED');
+          }
+        }
+
+        // B. Direct Presigned Single PUT to Backblaze B2 Private Bucket
+        if (preflightJson.status === 'presigned_single' && preflightJson.putUrl) {
+          try {
+            await putPresignedXhr(
+              preflightJson.putUrl,
+              file,
+              preflightJson.headers,
+              (loaded, total) => {
+                reportProgress(10 + Math.round((loaded / Math.max(1, total)) * 84));
+              }
+            );
+            const completeRes = await fetch('/api/storage/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sessionId: preflightJson.sessionId }),
+            });
+            const completeJson = await completeRes.json().catch(() => ({}));
+            if (completeRes.status === 413) {
+              throw createPolicyError(completeJson.error || 'Vượt quá giới hạn dung lượng.', completeJson.code);
+            }
+            if (completeRes.ok && completeJson.success && completeJson.file) {
+              if (onProgress) onProgress(100);
+              return await cacheAndReturn(file, completeJson.file);
+            }
+            throw new Error(completeJson.error || 'COMPLETE_FAILED');
+          } catch (b2SingleErr: any) {
+            if (b2SingleErr?.isPolicyError) throw b2SingleErr;
+            console.warn('[Upload] Direct B2 single PUT notice, falling back to Express server relay:', b2SingleErr?.message || b2SingleErr);
+            await fetch('/api/storage/abort', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sessionId: preflightJson.sessionId }),
+            }).catch(() => {});
+            preflightSessionId = '';
+          }
+        }
+
+        // C. Direct Presigned Multipart Upload to Backblaze B2 (>= 20 MB)
+        if (preflightJson.status === 'presigned_multipart' && preflightJson.partSize && preflightJson.totalParts) {
+          const partSize = Number(preflightJson.partSize);
+          const totalParts = Number(preflightJson.totalParts);
+          const partUrlMap = new Map<number, string>();
+          for (const item of preflightJson.partUrls || []) {
+            partUrlMap.set(Number(item.partNumber), String(item.url));
+          }
+          const partLoadedBytes = new Array<number>(totalParts).fill(0);
+          const completedParts: Array<{ PartNumber: number; ETag: string }> = [];
+          const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+          const concurrency = isMobile ? 2 : Math.min(4, totalParts);
+          let nextPartNum = 1;
+          let abortReason: any = null;
+
+          const getPartUrl = async (partNumber: number): Promise<string> => {
+            const cached = partUrlMap.get(partNumber);
+            if (cached) return cached;
+            const moreRes = await fetch('/api/storage/multipart-urls', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sessionId: preflightJson.sessionId,
+                startPart: partNumber,
+                count: 40,
+              }),
+            });
+            const moreJson = await moreRes.json();
+            if (!moreRes.ok || !moreJson.success || !Array.isArray(moreJson.partUrls)) {
+              throw new Error(moreJson?.error || 'MULTIPART_URL_SIGN_FAILED');
+            }
+            for (const p of moreJson.partUrls) {
+              partUrlMap.set(Number(p.partNumber), String(p.url));
+            }
+            const resolved = partUrlMap.get(partNumber);
+            if (!resolved) throw new Error('MISSING_PART_URL');
+            return resolved;
+          };
+
+          const mpWorker = async () => {
+            while (!abortReason) {
+              const partNumber = nextPartNum++;
+              if (partNumber > totalParts) break;
+              const start = (partNumber - 1) * partSize;
+              const end = Math.min(file.size, start + partSize);
+              const blobPart = file.slice(start, end);
+              const partUrl = await getPartUrl(partNumber);
+
+              const { etag } = await putPresignedXhr(partUrl, blobPart, undefined, (loaded) => {
+                partLoadedBytes[partNumber - 1] = Math.min(blobPart.size, loaded);
+                const sumLoaded = partLoadedBytes.reduce((s, n) => s + n, 0);
+                reportProgress(10 + Math.round((sumLoaded / Math.max(1, file.size)) * 84));
+              });
+              if (!etag) {
+                throw new Error('MISSING_ETAG_CORS');
+              }
+              partLoadedBytes[partNumber - 1] = blobPart.size;
+              completedParts.push({ PartNumber: partNumber, ETag: etag });
+            }
+          };
+
+          try {
+            await Promise.all(
+              Array.from({ length: concurrency }, () =>
+                mpWorker().catch((e) => {
+                  if (!abortReason) abortReason = e;
+                  throw e;
+                })
+              )
+            );
+
+            const completeRes = await fetch('/api/storage/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sessionId: preflightJson.sessionId,
+                parts: completedParts,
+              }),
+            });
+            const completeJson = await completeRes.json().catch(() => ({}));
+            if (completeRes.status === 413) {
+              throw createPolicyError(completeJson.error || 'Vượt quá giới hạn dung lượng.', completeJson.code);
+            }
+            if (completeRes.ok && completeJson.success && completeJson.file) {
+              if (onProgress) onProgress(100);
+              return await cacheAndReturn(file, completeJson.file);
+            }
+            throw new Error(completeJson.error || 'MULTIPART_COMPLETE_FAILED');
+          } catch (b2MpErr: any) {
+            if (b2MpErr?.isPolicyError) throw b2MpErr;
+            console.warn('[Upload] Direct B2 multipart notice, falling back to Express server chunk relay:', b2MpErr?.message || b2MpErr);
+            await fetch('/api/storage/abort', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sessionId: preflightJson.sessionId }),
+            }).catch(() => {});
+            preflightSessionId = '';
           }
         }
       }
     }
-
-    // -------------------------------------------------------------
-    // PRIORITY 3: Base64 JSON Upload Fallback (for strict reverse proxies)
-    // -------------------------------------------------------------
-    if (file.size <= 25 * 1024 * 1024) {
-      try {
-        const res = await uploadViaBase64(file, reportProgress);
-        if (onProgress) onProgress(100);
-        return await cacheAndReturn(file, res);
-      } catch (b64Err: any) {
-        console.warn(`Base64 fallback notice for "${file.name}":`, b64Err?.message || b64Err);
-      }
-    }
-
-    // -------------------------------------------------------------
-    // PRIORITY 4: Telegram Cloud Storage Fallback (Supports sharding too)
-    // -------------------------------------------------------------
-    if (!isVideoOrGif && file.size <= 250 * 1024 * 1024) {
-      try {
-        const tgRes = await uploadToTelegram(file, undefined, reportProgress);
-        if (tgRes.downloadUrl) {
-          if (onProgress) onProgress(100);
-          return await cacheAndReturn(file, {
-            id: tgRes.fileId,
-            name: file.name,
-            originalName: file.name,
-            size: file.size,
-            type: file.type || tgRes.mimeType || 'application/octet-stream',
-            url: tgRes.downloadUrl,
-            viewUrl: tgRes.viewUrl || tgRes.downloadUrl,
-            thumbnail: isImageFile(file) ? (tgRes.viewUrl || tgRes.downloadUrl) : undefined
-          });
-        }
-      } catch (tgErr: any) {
-        console.warn('Telegram Storage fallback notice:', tgErr?.message || tgErr);
-      }
-    }
-
-    // -------------------------------------------------------------
-    // PRIORITY 5: External Free Web Hosting Services Fallback
-    // -------------------------------------------------------------
-    try {
-      const extRes = await uploadToExternalWebServices(file, reportProgress);
-      if (onProgress) onProgress(100);
-      return await cacheAndReturn(file, {
-        id: `ext-${Date.now()}`,
-        name: extRes.name,
-        originalName: extRes.name,
-        size: extRes.size,
-        type: extRes.type,
-        url: extRes.url,
-        viewUrl: extRes.url,
-        thumbnail: isImageFile(file) ? extRes.url : undefined
-      });
-    } catch (extErr: any) {
-      console.warn(`External web storage fallback notice for "${file.name}":`, extErr?.message || extErr);
-    }
-
-    // -------------------------------------------------------------
-    // PRIORITY 6: Client-Side Fallback (< 400KB or compressed image)
-    // -------------------------------------------------------------
-    if (isImageFile(file) || file.size <= 400 * 1024) {
-      if (onProgress) onProgress(100);
-      const res = await createClientFallbackFileInfo(file);
-      return await cacheAndReturn(file, res);
-    }
-
-    throw new Error(
-      pickActiveLang('Không thể kết nối đến máy chủ lưu trữ cho tệp "{name}". Vui lòng thử lại.', 'Unable to connect to storage server for "{name}". Please try again.', '无法连接“{name}”的存储服务器，请重试。').replace('{name}', file.name)
-    );
-  } catch (err: any) {
-    throw err;
   }
+
+  // -------------------------------------------------------------
+  // STEP 2: Express Server Local Upload + Server-to-B2 Relay Commit
+  // Handles small files directly or large files via proxy-safe parallel chunks
+  // -------------------------------------------------------------
+  let localRes: UploadedFileInfo | null = null;
+
+  if (file.size <= 3.5 * 1024 * 1024) {
+    try {
+      localRes = await uploadViaMultipart(file, (pct) => reportProgress(10 + Math.round(pct * 0.78)));
+    } catch (err: any) {
+      console.warn(`Fast XHR upload notice for "${file.name}", trying fetch fallback:`, err?.message || err);
+      try {
+        localRes = await uploadViaFetch(file, (pct) => reportProgress(10 + Math.round(pct * 0.78)));
+      } catch (fetchErr: any) {
+        console.warn(`Fetch upload notice for "${file.name}":`, fetchErr?.message || fetchErr);
+      }
+    }
+  }
+
+  if (!localRes) {
+    const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    const primaryChunkSize = file.size > 20 * 1024 * 1024 ? 8 * 1024 * 1024 : 3 * 1024 * 1024;
+    const primaryConcurrency = file.size >= 32 * 1024 * 1024 && !isMobile ? 6 : 4;
+    try {
+      localRes = await uploadViaChunks(file, (pct) => reportProgress(10 + Math.round(pct * 0.78)), {
+        chunkSize: primaryChunkSize,
+        concurrency: primaryConcurrency,
+      });
+    } catch (chunkErr: any) {
+      console.warn(`Chunked upload attempt 1 notice for "${file.name}":`, chunkErr?.message || chunkErr);
+      if (chunkErr?.message !== 'HTML_RESPONSE' && chunkErr?.message !== 'ENDPOINT_NOT_FOUND') {
+        const retryChunkSize = file.size > 20 * 1024 * 1024 ? 4 * 1024 * 1024 : 1 * 1024 * 1024;
+        try {
+          localRes = await uploadViaChunks(file, (pct) => reportProgress(10 + Math.round(pct * 0.78)), {
+            chunkSize: retryChunkSize,
+            concurrency: 2,
+          });
+        } catch (retryErr: any) {
+          console.warn(`Chunked upload retry notice for "${file.name}":`, retryErr?.message || retryErr);
+        }
+      }
+    }
+  }
+
+  if (!localRes && file.size <= 25 * 1024 * 1024) {
+    try {
+      localRes = await uploadViaBase64(file, (pct) => reportProgress(10 + Math.round(pct * 0.78)));
+    } catch (b64Err: any) {
+      console.warn(`Base64 fallback notice for "${file.name}":`, b64Err?.message || b64Err);
+    }
+  }
+
+  if (localRes) {
+    const localId = localRes.id || localRes.url.split('/').pop()?.split('?')[0] || '';
+    if (localId) {
+      try {
+        reportProgress(92);
+        const commitRes = await fetch('/api/storage/commit-local', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            localId,
+            userId,
+            fileName: file.name,
+            mimeType,
+            sha256,
+            isTemporary,
+            sessionId: preflightSessionId,
+          }),
+        });
+        const commitJson = await commitRes.json().catch(() => ({}));
+        if (commitRes.status === 413 || commitRes.status === 429 || commitRes.status === 403) {
+          throw createPolicyError(commitJson.error || 'Vượt quá giới hạn dung lượng lưu trữ.', commitJson.code);
+        }
+        if (commitRes.ok && commitJson.success && commitJson.file) {
+          const committed: UploadedFileInfo = {
+            ...commitJson.file,
+            thumbnail: localRes.thumbnail || commitJson.file.thumbnail,
+            isHeic: localRes.isHeic,
+          };
+          if (onProgress) onProgress(100);
+          return await cacheAndReturn(file, committed);
+        }
+      } catch (commitErr: any) {
+        if (commitErr?.isPolicyError) throw commitErr;
+        console.warn('[Upload] Storage commit-local notice:', commitErr?.message || commitErr);
+      }
+    }
+    if (onProgress) onProgress(100);
+    return await cacheAndReturn(file, {
+      ...localRes,
+      storageType: 'local_disk',
+      sha256: sha256 || undefined,
+    });
+  }
+
+  throw new Error(
+    pickActiveLang(
+      'Không thể kết nối đến máy chủ lưu trữ cho tệp "{name}". Vui lòng thử lại.',
+      'Unable to connect to storage server for "{name}". Please try again.',
+      '无法连接“{name}”的存储服务器，请重试。'
+    ).replace('{name}', file.name)
+  );
 }

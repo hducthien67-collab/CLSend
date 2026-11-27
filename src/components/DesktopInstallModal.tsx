@@ -20,6 +20,7 @@ import QRCode from 'qrcode';
 import { isPwaStandalone } from '../utils/desktopNotification';
 import { useLanguage, pickLang } from '../context/LanguageContext';
 import { openSafeExternalTab } from '../utils/fileDownload';
+import { pushPageRoute } from '../utils/urlRoute';
 
 interface DesktopInstallModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ interface DesktopInstallModalProps {
   deferredPrompt: any;
   onPwaInstalled?: () => void;
   initialTab?: 'mobile' | 'pwa' | 'pc';
+  basePage?: string;
 }
 
 export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
@@ -34,7 +36,8 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
   onClose,
   deferredPrompt,
   onPwaInstalled,
-  initialTab
+  initialTab,
+  basePage,
 }) => {
   const { currentLang } = useLanguage();
   const pick = <T,>(vi: T, en: T, zh?: T) => pickLang(currentLang, vi, en, zh);
@@ -207,6 +210,7 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
                 onClick={() => {
                   setActiveTab('mobile');
                   setInstallStatusMessage(null);
+                  if (basePage) pushPageRoute([basePage, 'install', 'mobile']);
                 }}
                 className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold transition-all cursor-pointer ${
                   activeTab === 'mobile'
@@ -223,6 +227,7 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
                 onClick={() => {
                   setActiveTab('pc');
                   setInstallStatusMessage(null);
+                  if (basePage) pushPageRoute([basePage, 'install', 'pc']);
                 }}
                 className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold transition-all cursor-pointer ${
                   activeTab === 'pc'

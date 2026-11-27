@@ -38,6 +38,8 @@ import {
   SANCTION_TIERS,
   SanctionTierKey,
 } from '../utils/devModeration';
+import { UserBadgeTag } from '../utils/badges';
+import { setUserWebAdminRole } from '../utils/achievements';
 
 interface ProfileUserInput {
   uid?: string;
@@ -54,6 +56,7 @@ interface ProfileUserInput {
   customAvatarUrl?: string;
   avatarColor?: string;
   isDev?: boolean;
+  isWebAdmin?: boolean;
   isOnline?: boolean;
   deviceName?: string;
   deviceType?: string;
@@ -61,6 +64,7 @@ interface ProfileUserInput {
   bio?: string;
   customBio?: string;
   customBadgeText?: string;
+  equippedBadgeId?: string | null;
   createdAt?: string;
   lastSeen?: string;
   lastActive?: string;
@@ -129,6 +133,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
   const [banReason, setBanReason] = useState('');
   const [confirmPendingAction, setConfirmPendingAction] = useState<'ban' | 'unban' | null>(null);
   const [isSubmittingMod, setIsSubmittingMod] = useState(false);
+  const [isUpdatingWebAdmin, setIsUpdatingWebAdmin] = useState(false);
   const [modFeedback, setModFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const isCurrentDev = isDevUser(currentUser?.email);
@@ -198,14 +203,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
       user.phoneNumber ||
       '';
     const resolvedAvatar =
-      u.customAvatarUrl ||
-      u.avatarUrl ||
-      u.photoURL ||
-      p.customAvatarUrl ||
-      user.customAvatarUrl ||
-      user.avatarUrl ||
-      user.photoURL ||
-      '';
+      [
+        u.customAvatarUrl,
+        u.avatarUrl,
+        u.photoURL,
+        p.customAvatarUrl,
+        user.customAvatarUrl,
+        user.avatarUrl,
+        user.photoURL,
+      ]
+        .map((candidate) => (typeof candidate === 'string' && /^https?:\/\/graph\.facebook\.com\/.*\/picture/i.test(candidate.trim()) && !/[?&]access_token=/i.test(candidate) ? '' : candidate))
+        .find((v) => typeof v === 'string' && v.trim().length > 0) || '';
     const lastSeenRaw = p.lastSeen || u.lastSeen || u.lastActive || user.lastSeen || user.lastActive || '';
     const lastSeenMs = lastSeenRaw ? new Date(lastSeenRaw).getTime() : 0;
     const isPresenceFresh = Boolean(lastSeenMs && Date.now() - lastSeenMs <= 3 * 60 * 1000 && p.status !== 'offline');
@@ -225,12 +233,22 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
       bannerUrl: u.bannerUrl || p.bannerUrl || user.bannerUrl || '',
       customBio: u.customBio || u.bio || p.customBio || user.customBio || user.bio || '',
       customBadgeText: u.customBadgeText || p.customBadgeText || user.customBadgeText || '',
+      equippedBadgeId:
+        u.equippedBadgeId !== undefined
+          ? u.equippedBadgeId
+          : p.equippedBadgeId !== undefined
+          ? p.equippedBadgeId
+          : user.equippedBadgeId ?? null,
       deviceName: p.deviceName || u.deviceName || user.deviceName || '',
       deviceType: p.deviceType || u.deviceType || user.deviceType || '',
       createdAt: u.createdAt || user.createdAt || '',
       lastSeen: lastSeenRaw,
       isOnline,
       isDev: Boolean(user.isDev || isDevUser(resolvedEmail)),
+      isWebAdmin: Boolean(
+        (u.isWebAdmin !== undefined ? u.isWebAdmin : p.isWebAdmin !== undefined ? p.isWebAdmin : user.isWebAdmin) &&
+          !(user.isDev || isDevUser(resolvedEmail))
+      ),
       authProvider: u.authProvider || user.authProvider,
       googleUid: u.googleUid || user.googleUid,
       facebookUid: u.facebookUid || user.facebookUid,
@@ -520,6 +538,46 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
     }
   };
 
+  const handleToggleWebAdmin = async () => {
+    if (!canDevModerate || !currentUser?.email) return;
+    const nextGrant = !mergedUser.isWebAdmin;
+    setIsUpdatingWebAdmin(true);
+    setModFeedback(null);
+    try {
+      const res = await setUserWebAdminRole({
+        targetUid,
+        grant: nextGrant,
+        grantedByEmail: currentUser.email,
+      });
+      setLiveUserDoc((prev) => ({
+        ...(prev || {}),
+        isWebAdmin: res.isWebAdmin,
+        unlockedBadgeIds: res.unlockedBadgeIds,
+      }));
+      setModFeedback({
+        type: 'success',
+        text: res.isWebAdmin
+          ? pick(
+              `Đã cấp quyền & huy hiệu Admin Web cho ${mergedUser.displayName}!`,
+              `Granted Web Admin role & badge to ${mergedUser.displayName}!`,
+              `已授予 ${mergedUser.displayName} 网站管理员权限与徽章！`
+            )
+          : pick(
+              `Đã thu hồi quyền Admin Web của ${mergedUser.displayName}.`,
+              `Revoked Web Admin role from ${mergedUser.displayName}.`,
+              `已收回 ${mergedUser.displayName} 的网站管理员权限。`
+            ),
+      });
+    } catch (err: any) {
+      setModFeedback({
+        type: 'error',
+        text: err?.message || pick('Không thể cập nhật quyền Admin Web.', 'Failed to update Web Admin role.', '无法更新网站管理员权限。'),
+      });
+    } finally {
+      setIsUpdatingWebAdmin(false);
+    }
+  };
+
   const transformOrigin = coords.centered
     ? 'center center'
     : coords.arrowSide === 'top'
@@ -566,16 +624,35 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
         </button>
 
         {/* Banner Area */}
-        <div className="h-26 w-full bg-cover bg-center relative rounded-t-2xl overflow-hidden" style={{ background: bannerGradient }}>
+        <div
+          className="h-26 w-full bg-cover bg-center relative rounded-t-2xl overflow-hidden"
+          style={{ background: 'linear-gradient(to right, #059669, #0d9488, #4f46e5)' }}
+        >
+          {mergedUser.bannerUrl && (
+            <img
+              src={mergedUser.bannerUrl}
+              alt={mergedUser.displayName}
+              className="absolute inset-0 w-full h-full object-cover"
+              onError={(e) => {
+                (e.target as HTMLElement).style.display = 'none';
+              }}
+            />
+          )}
           {mergedUser.customBadgeText && (
-            <div className="absolute top-3 right-12 px-2 py-0.5 bg-black/60 backdrop-blur-xs rounded-full border border-emerald-500/40 text-[10.5px] text-emerald-300 font-bold shadow-md max-w-[140px] truncate">
+            <div className="absolute top-3 right-12 z-10 px-2 py-0.5 bg-black/60 backdrop-blur-xs rounded-full border border-emerald-500/40 text-[10.5px] text-emerald-300 font-bold shadow-md max-w-[140px] truncate">
               {mergedUser.customBadgeText}
             </div>
           )}
           {targetIsDev && (
-            <div className="absolute top-3 left-3 px-2 py-0.5 bg-black/50 backdrop-blur-xs rounded-full border border-amber-500/40 flex items-center gap-1 text-[11px] text-amber-300 font-bold">
+            <div className="absolute top-3 left-3 z-10 px-2 py-0.5 bg-black/50 backdrop-blur-xs rounded-full border border-amber-500/40 flex items-center gap-1 text-[11px] text-amber-300 font-bold">
               <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
               <span>{pick('DEV Chính Chủ', 'Verified DEV', '认证 DEV')}</span>
+            </div>
+          )}
+          {!targetIsDev && mergedUser.isWebAdmin && (
+            <div className="badge-sheen-frame absolute top-3 left-3 z-10 px-2.5 py-0.5 bg-black/55 backdrop-blur-xs rounded-full border border-emerald-400/50 flex items-center gap-1 text-[11px] text-emerald-200 font-bold">
+              <ShieldCheck className="w-3 h-3 text-emerald-400 relative z-[1]" />
+              <span className="relative z-[1]">{pick('Admin Web', 'Web Admin', '网站管理员')}</span>
             </div>
           )}
         </div>
@@ -614,9 +691,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
               <h2 className="text-lg font-extrabold text-white tracking-wide truncate max-w-[230px]">
                 {mergedUser.displayName}
               </h2>
-              {targetIsDev && (
+              <UserBadgeTag
+                badgeId={mergedUser.equippedBadgeId}
+                isDev={targetIsDev}
+                isWebAdmin={Boolean(mergedUser.isWebAdmin)}
+                lang={currentLang}
+              />
+              {targetIsDev && mergedUser.equippedBadgeId !== 'dev_architect' && (
                 <span className="px-1.5 py-0.5 rounded-sm bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold uppercase tracking-wider">
                   Developer
+                </span>
+              )}
+              {!targetIsDev && mergedUser.isWebAdmin && mergedUser.equippedBadgeId !== 'web_admin' && (
+                <span className="px-1.5 py-0.5 rounded-sm bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 text-[10px] font-bold uppercase tracking-wider">
+                  Admin Web
                 </span>
               )}
               {isCurrentDev && isActivelyBanned && (
@@ -830,6 +918,32 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
               {/* DEV Action Buttons (Only non-DEV targets) */}
               {canDevModerate && (
                 <div className="pt-1 space-y-2">
+                  {/* Owner-only Web Admin Promotion / Revocation */}
+                  <button
+                    type="button"
+                    disabled={isUpdatingWebAdmin || isSubmittingMod}
+                    onClick={handleToggleWebAdmin}
+                    className={`w-full py-2 px-3 rounded-lg border text-[11px] font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 ${
+                      mergedUser.isWebAdmin
+                        ? 'bg-emerald-500/15 hover:bg-rose-500/15 border-emerald-400/45 hover:border-rose-400/45 text-emerald-200 hover:text-rose-200'
+                        : 'bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-300'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isUpdatingWebAdmin
+                          ? pick('Đang cập nhật quyền...', 'Updating role...', '正在更新权限...')
+                          : mergedUser.isWebAdmin
+                          ? pick('Thu hồi quyền Admin Web', 'Revoke Web Admin', '收回网站管理员')
+                          : pick('Cấp quyền & huy hiệu Admin Web', 'Grant Web Admin Role & Badge', '授予网站管理员权限与徽章')}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-mono opacity-80">
+                      {mergedUser.isWebAdmin ? pick('Đang là Admin Web', 'Active', '已启用') : pick('Quyền < DEV', 'Scoped < DEV', '权限 < DEV')}
+                    </span>
+                  </button>
+
                   <div className="flex items-center gap-2">
                     {hasActiveSanction && (
                       confirmPendingAction === 'unban' ? (

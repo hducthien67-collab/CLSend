@@ -306,19 +306,19 @@ const NavbarComponent: React.FC<NavbarProps> = ({
               className="w-8 h-8 rounded-xl flex items-center justify-center text-white text-xs font-bold cursor-pointer ring-2 ring-emerald-500/40 hover:ring-emerald-400 transition-all shadow-md overflow-hidden relative"
               style={{ backgroundColor: settings.avatarColor }}
             >
-              {activeAvatarUrl ? (
+              <span>
+                {(currentUser?.displayName || currentUser?.email || 'U')[0].toUpperCase()}
+              </span>
+              {activeAvatarUrl && (
                 <img 
                   src={activeAvatarUrl} 
                   alt={currentUser?.displayName || 'Avatar'} 
-                  className="w-full h-full object-cover" 
+                  className="absolute inset-0 w-full h-full object-cover z-10" 
                   referrerPolicy="no-referrer"
-                  crossOrigin="anonymous"
                   onError={(e) => {
                     (e.target as HTMLElement).style.display = 'none';
                   }}
                 />
-              ) : (
-                (currentUser?.displayName || currentUser?.email || 'U')[0].toUpperCase()
               )}
             </div>
 
@@ -474,7 +474,7 @@ const NavbarComponent: React.FC<NavbarProps> = ({
       </div>
 
       {/* Mobile Bottom Navigation Bar - LocalSend native style */}
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur-lg border-t border-slate-800 px-3 py-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl">
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900 border-t border-slate-800 px-3 py-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl">
         <div className="flex items-center justify-around gap-1 max-w-md mx-auto">
           <button
             id="mobile-nav-send"

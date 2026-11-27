@@ -55,8 +55,10 @@ export const AudioPreviewPlayer: React.FC<AudioPreviewPlayerProps> = ({
       audioRef.current.pause();
     } else {
       setAudioError(null);
-      audioRef.current.play().catch((err) => {
-        console.warn('Audio play prevented or failed:', err);
+      audioRef.current.play().catch((err: any) => {
+        if (err?.name !== 'AbortError') {
+          console.warn('Audio play prevented or failed:', err);
+        }
       });
     }
   };

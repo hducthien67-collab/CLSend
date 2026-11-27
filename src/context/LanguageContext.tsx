@@ -31,6 +31,7 @@ import { SV_DICT, SV_PHRASES } from './translations/phrases/sv_2';
 import { DA_DICT, DA_PHRASES } from './translations/phrases/da_2';
 import { NO_DICT, NO_PHRASES } from './translations/phrases/no_2';
 import { FI_DICT, FI_PHRASES } from './translations/phrases/fi_2';
+import { getAnnouncementRoomTitle, getAnnouncementRoomDesc } from '../utils/announcementLocales';
 
 export type LanguageCode =
   | 'vi'
@@ -333,6 +334,12 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const t = useCallback((key: string, fallback?: string): string => {
+    if (key === 'chat.public_lounge' || key === 'chat.global_lounge') {
+      return getAnnouncementRoomTitle(currentLang);
+    }
+    if (key === 'chat.public_lounge_desc' || key === 'chat.global_lounge_desc') {
+      return getAnnouncementRoomDesc(currentLang);
+    }
     const dict = TRANSLATIONS[currentLang];
     if (dict && dict[key]) {
       return dict[key];

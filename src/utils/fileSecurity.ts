@@ -1,7 +1,7 @@
 /**
  * ClSend Secure File System & Content Protection Module
  * Fixes all file upload and download vulnerabilities:
- * 1. Dangerous executable / script extension blocking (.exe, .bat, .cmd, .vbs, .ps1, .sh, .jar, .scr, etc.)
+ * 1. Dangerous script / system extension blocking (.bat, .cmd, .vbs, .ps1, .sh, .jar, .scr, etc.; .exe allowed)
  * 2. Double-extension attack defense (e.g. document.pdf.exe, photo.jpg.vbs)
  * 3. Unicode Bidi / Right-to-Left Override (RLO) spoofing defense (U+202E, etc.)
  * 4. Path traversal sanitization (../, ..\\, null bytes \0, shell metacharacters)
@@ -12,12 +12,13 @@
 
 import { pickActiveLang } from '../context/LanguageContext';
 
-// Comprehensive blacklist of dangerous executable and script file extensions
+// Comprehensive blacklist of dangerous executable, installer, and script file extensions
 export const DANGEROUS_EXTENSIONS = new Set([
-  'exe', 'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'msc',
+  'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'msc',
   'ps1', 'ps1xml', 'ps2', 'ps2xml', 'psc1', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml',
   'sh', 'bash', 'csh', 'ksh', 'zsh',
   'msi', 'msp', 'mst', 'reg', 'scr', 'pif', 'com', 'hta', 'cpl', 'jar',
+  'apk', 'apkm', 'xapk', 'aab', 'dmg', 'pkg', 'appimage', 'deb', 'rpm', 'cab', 'crx', 'xpi',
   'dll', 'drv', 'sys', 'ocx', 'vxd',
   'inf', 'ins', 'isp', 'scf', 'sct', 'shb', 'shs',
   'iso', 'img', 'vhd', 'vhdx', 'lnk', 'gadget'
@@ -25,15 +26,15 @@ export const DANGEROUS_EXTENSIONS = new Set([
 
 // Dangerous MIME types
 export const DANGEROUS_MIME_TYPES = new Set([
-  'application/x-msdownload',
-  'application/x-msdos-program',
-  'application/x-executable',
   'application/x-sh',
   'application/x-csh',
   'application/x-bat',
   'application/x-msi',
   'application/x-powershell',
   'application/x-vbs',
+  'application/vnd.android.package-archive',
+  'application/x-apple-diskimage',
+  'application/x-debian-package',
   'application/javascript',
   'text/javascript',
   'application/x-javascript'

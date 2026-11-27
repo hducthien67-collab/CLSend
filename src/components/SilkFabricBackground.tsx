@@ -49,8 +49,9 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
     if (!ctx) return;
 
     let animationFrameId: number | null = null;
-    let isPaused = false;
-    const canvasScale = 0.4; // Low internal resolution CSS-upscaled to eliminate fillrate strain
+    let frameTimerId: number | null = null;
+    let isDisposed = false;
+    const canvasScale = 0.35; // Low internal resolution CSS-upscaled to eliminate fillrate strain
 
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -89,6 +90,11 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
       }
     ];
 
+    // Pre-allocate reusable point buffers to avoid GC churn per frame
+    const steps = 12;
+    const topPoints = Array.from({ length: steps + 1 }, () => ({ x: 0, y: 0 }));
+    const bottomPoints = Array.from({ length: steps + 1 }, () => ({ x: 0, y: 0 }));
+
     let cachedGradients: CanvasGradient[] = [];
     const rebuildGradients = () => {
       cachedGradients = ribbons.map(ribbon => {
@@ -123,15 +129,19 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
     let currentMouseX = targetMouseX;
     let currentMouseY = targetMouseY;
 
+    const shouldPauseLoop = () =>
+      document.hidden ||
+      document.body.classList.contains('modal-open') ||
+      document.body.classList.contains('is-scrolling') ||
+      document.documentElement.classList.contains('clsend-reduce-motion');
+
     const handleMouseMove = (e: MouseEvent) => {
+      if (shouldPauseLoop()) return;
       targetMouseX = e.clientX;
       targetMouseY = e.clientY;
     };
 
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
-
-    // No visibility pausing
-
 
     // Pre-rendered particle cache canvases to eliminate expensive per-frame createRadialGradient calls
     const spriteSize = 32;
@@ -179,36 +189,42 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
 
     let time = 0;
     let lastTime = performance.now();
-    let lastDrawTime = 0;
-    const minFrameInterval = 50; // Cap background render at ~20 FPS for snappy main thread UI
+    const minFrameInterval = 66; // ~15 FPS ambient motion using timer-paced RAF (0 idle main-thread spin)
 
-    const handleVisibilityChange = () => {
-      isPaused = document.hidden;
-      if (!isPaused && animationFrameId === null) {
-        lastTime = performance.now();
-        animationFrameId = requestAnimationFrame(render);
+    const cancelScheduled = () => {
+      if (frameTimerId !== null) {
+        window.clearTimeout(frameTimerId);
+        frameTimerId = null;
+      }
+      if (animationFrameId !== null) {
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
       }
     };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const scheduleNextFrame = () => {
+      if (isDisposed || shouldPauseLoop()) return;
+      if (frameTimerId !== null || animationFrameId !== null) return;
+      frameTimerId = window.setTimeout(() => {
+        frameTimerId = null;
+        if (!isDisposed && !shouldPauseLoop()) {
+          animationFrameId = requestAnimationFrame(render);
+        }
+      }, minFrameInterval);
+    };
 
     const render = (now: number) => {
-      if (isPaused) {
-        animationFrameId = null;
+      animationFrameId = null;
+      if (isDisposed || shouldPauseLoop()) {
         return;
       }
 
-      if (now - lastDrawTime < minFrameInterval || document.body.classList.contains('modal-open')) {
-        animationFrameId = requestAnimationFrame(render);
-        return;
-      }
-      lastDrawTime = now;
-
-      const delta = Math.min(60, now - lastTime);
+      const delta = Math.min(90, now - lastTime);
       lastTime = now;
       time += delta;
 
-      currentMouseX += (targetMouseX - currentMouseX) * 0.05;
-      currentMouseY += (targetMouseY - currentMouseY) * 0.05;
+      currentMouseX += (targetMouseX - currentMouseX) * 0.08;
+      currentMouseY += (targetMouseY - currentMouseY) * 0.08;
 
       ctx.clearRect(0, 0, width, height);
 
@@ -226,19 +242,15 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
       const nx = -uy;
       const ny = ux;
 
-      const steps = 12;
-
       const mouseFactorX = ((currentMouseX / width) - 0.5) * 30;
       const mouseFactorY = ((currentMouseY / height) - 0.5) * 30;
 
-      ribbons.forEach((ribbon, rIndex) => {
+      for (let rIndex = 0; rIndex < ribbons.length; rIndex++) {
+        const ribbon = ribbons[rIndex];
         ctx.beginPath();
 
         const phaseOffset = rIndex * 1.85;
         const currentPhase = time * ribbon.speed + phaseOffset;
-
-        const topPoints: { x: number; y: number }[] = [];
-        const bottomPoints: { x: number; y: number }[] = [];
 
         for (let i = 0; i <= steps; i++) {
           const t = i / steps;
@@ -251,34 +263,30 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
           const wave2 = Math.sin(distAlong * ribbon.freq * 0.6 - currentPhase * 0.8) * (ribbon.amp * 0.4);
           const displacement = wave1 + wave2 + (mouseFactorX * (1 - t) + mouseFactorY * t);
 
-          topPoints.push({
-            x: cx + nx * displacement,
-            y: cy + ny * displacement
-          });
+          topPoints[i].x = cx + nx * displacement;
+          topPoints[i].y = cy + ny * displacement;
 
           const dynamicDepth = ribbon.depth * (0.85 + 0.25 * Math.sin(distAlong * 0.0028 + currentPhase * 1.2));
-          bottomPoints.push({
-            x: cx + nx * (displacement + dynamicDepth),
-            y: cy + ny * (displacement + dynamicDepth)
-          });
+          bottomPoints[i].x = cx + nx * (displacement + dynamicDepth);
+          bottomPoints[i].y = cy + ny * (displacement + dynamicDepth);
         }
 
         // Draw smooth top edge
         ctx.moveTo(topPoints[0].x, topPoints[0].y);
-        for (let i = 1; i < topPoints.length - 1; i++) {
-          const mx = (topPoints[i].x + topPoints[i + 1].x) / 2;
-          const my = (topPoints[i].y + topPoints[i + 1].y) / 2;
+        for (let i = 1; i < steps; i++) {
+          const mx = (topPoints[i].x + topPoints[i + 1].x) * 0.5;
+          const my = (topPoints[i].y + topPoints[i + 1].y) * 0.5;
           ctx.quadraticCurveTo(topPoints[i].x, topPoints[i].y, mx, my);
         }
-        ctx.lineTo(topPoints[topPoints.length - 1].x, topPoints[topPoints.length - 1].y);
+        ctx.lineTo(topPoints[steps].x, topPoints[steps].y);
 
         // Connect to bottom edge
-        ctx.lineTo(bottomPoints[bottomPoints.length - 1].x, bottomPoints[bottomPoints.length - 1].y);
+        ctx.lineTo(bottomPoints[steps].x, bottomPoints[steps].y);
 
         // Draw smooth bottom edge in reverse
-        for (let i = bottomPoints.length - 2; i > 0; i--) {
-          const mx = (bottomPoints[i].x + bottomPoints[i - 1].x) / 2;
-          const my = (bottomPoints[i].y + bottomPoints[i - 1].y) / 2;
+        for (let i = steps - 1; i > 0; i--) {
+          const mx = (bottomPoints[i].x + bottomPoints[i - 1].x) * 0.5;
+          const my = (bottomPoints[i].y + bottomPoints[i - 1].y) * 0.5;
           ctx.quadraticCurveTo(bottomPoints[i].x, bottomPoints[i].y, mx, my);
         }
         ctx.lineTo(bottomPoints[0].x, bottomPoints[0].y);
@@ -286,13 +294,15 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
 
         ctx.fillStyle = cachedGradients[rIndex] || `${ribbon.color1} 0.08)`;
         ctx.fill();
-      });
+      }
 
       // 2. High-speed particle rendering using pre-rendered offscreen sprite cache
       if (showParticles && particles.length > 0) {
-        particles.forEach((p) => {
-          p.y += p.speedY;
-          p.x += p.speedX;
+        const stepFactor = delta / 16.67;
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          p.y += p.speedY * stepFactor;
+          p.x += p.speedX * stepFactor;
           p.pulsePhase += p.pulseSpeed * delta;
           p.alpha = p.baseAlpha * (0.6 + 0.4 * Math.sin(p.pulsePhase)) * opacityMultiplier;
 
@@ -307,28 +317,46 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
           const drawRadius = p.size * 3;
           ctx.globalAlpha = Math.min(1, Math.max(0, p.alpha));
           ctx.drawImage(
-            sprite, 
-            p.x - drawRadius, 
-            p.y - drawRadius, 
-            drawRadius * 2, 
+            sprite,
+            p.x - drawRadius,
+            p.y - drawRadius,
+            drawRadius * 2,
             drawRadius * 2
           );
-        });
+        }
         ctx.globalAlpha = 1.0;
       }
 
-      animationFrameId = requestAnimationFrame(render);
+      scheduleNextFrame();
     };
 
-    animationFrameId = requestAnimationFrame(render);
+    const handleStateSync = () => {
+      if (shouldPauseLoop()) {
+        cancelScheduled();
+      } else {
+        lastTime = performance.now();
+        if (animationFrameId === null && frameTimerId === null) {
+          animationFrameId = requestAnimationFrame(render);
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleStateSync);
+    const classObserver = new MutationObserver(handleStateSync);
+    classObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
+    if (!shouldPauseLoop()) {
+      animationFrameId = requestAnimationFrame(render);
+    }
 
     return () => {
+      isDisposed = true;
       window.removeEventListener('resize', resizeCanvas);
       window.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (animationFrameId !== null) {
-        cancelAnimationFrame(animationFrameId);
-      }
+      document.removeEventListener('visibilitychange', handleStateSync);
+      classObserver.disconnect();
+      cancelScheduled();
     };
   }, [opacityMultiplier, particleCount, showParticles]);
 

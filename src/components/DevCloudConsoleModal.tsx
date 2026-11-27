@@ -46,12 +46,15 @@ import { ChatRoom, ChatMessage, UserSanction, UserDevice } from './types';
 import { openSafeExternalTab } from '../utils/fileDownload';
 import { applyTierSanction, removeDevSanction, isDevUser, SANCTION_TIERS } from '../utils/devModeration';
 import { runDevContentAudit, censorProfanity, ContentAuditReport } from '../utils/moderation';
+import { pushPageRoute } from '../utils/urlRoute';
 
 interface DevCloudConsoleModalProps {
   isOpen: boolean;
   onClose: () => void;
   isStandalone?: boolean;
   onSwitchToStandalone?: () => void;
+  basePage?: string;
+  initialTab?: string;
 }
 
 interface UserAuditProfile {
@@ -84,12 +87,26 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
   isOpen, 
   onClose,
   isStandalone = false,
-  onSwitchToStandalone
+  onSwitchToStandalone,
+  basePage,
+  initialTab,
 }) => {
   const { currentUser } = useAuth();
 
   // Navigation tabs
-  const [activeTab, setActiveTab] = useState<'users_audit' | 'rooms_feed' | 'bans_manager'>('users_audit');
+  const [activeTab, setActiveTab] = useState<'users_audit' | 'rooms_feed' | 'bans_manager'>(() => {
+    if (initialTab === 'rooms' || initialTab === 'rooms_feed') return 'rooms_feed';
+    if (initialTab === 'bans' || initialTab === 'bans_manager') return 'bans_manager';
+    return 'users_audit';
+  });
+
+  const handleSelectConsoleTab = (tab: 'users_audit' | 'rooms_feed' | 'bans_manager') => {
+    setActiveTab(tab);
+    if (basePage) {
+      const seg = tab === 'users_audit' ? 'users' : tab === 'rooms_feed' ? 'rooms' : 'bans';
+      pushPageRoute([basePage, 'dev-console', seg]);
+    }
+  };
   
   // Rooms & Messages state
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -687,9 +704,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
         <div className="flex items-center gap-2 px-4 sm:px-6 py-2.5 bg-slate-900/60 border-b border-slate-800 overflow-x-auto">
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('users_audit');
-            }}
+            onClick={() => handleSelectConsoleTab('users_audit')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
               activeTab === 'users_audit'
                 ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
@@ -702,7 +717,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
 
           <button
             type="button"
-            onClick={() => setActiveTab('rooms_feed')}
+            onClick={() => handleSelectConsoleTab('rooms_feed')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
               activeTab === 'rooms_feed'
                 ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
@@ -715,7 +730,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
 
           <button
             type="button"
-            onClick={() => setActiveTab('bans_manager')}
+            onClick={() => handleSelectConsoleTab('bans_manager')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
               activeTab === 'bans_manager'
                 ? 'bg-rose-600 text-white shadow-md shadow-rose-600/30'

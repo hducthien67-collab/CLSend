@@ -14,6 +14,8 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { DirectTransfer, DeviceType } from './types';
+import { P2PReceivedFile } from '../utils/webrtcP2P';
+import { getPageSegments, getPrimaryPage, pushPageRoute } from '../utils/urlRoute';
 import { 
   Download, 
   FileText, 
@@ -50,7 +52,10 @@ import {
   HelpCircle,
   AlertCircle,
   Film,
-  Play
+  Play,
+  Ban,
+  ShieldCheck,
+  ShieldAlert
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
 import { playReceiveSound } from '../utils/sound';
@@ -60,6 +65,8 @@ import { extractUrls, hasUrls, renderClickableText } from '../utils/textFormat';
 import { downloadFileSafely, openSafeExternalTab } from '../utils/fileDownload';
 import { showGlobalToast } from '../utils/toast';
 import { VideoPreviewPlayer } from './VideoPreviewPlayer';
+import { inspectFileSecurity } from '../utils/fileSecurity';
+import { usePeerSafety } from '../utils/peerSafety';
 
 type ReceiveCategoryTab = 'all' | 'files' | 'text' | 'saved_cloud' | 'pending';
 
@@ -76,7 +83,18 @@ const ReceiveViewComponent: React.FC = () => {
   const { currentUser, settings, updateSettings } = useAuth();
   const { t, currentLang } = useLanguage();
   const pick = <T,>(vi: T, en: T, zh: T): T => pickLang(currentLang, vi, en, zh);
+  const { blockedSet, guardMode, blockPeer } = usePeerSafety();
   const [transfers, setTransfers] = useState<DirectTransfer[]>([]);
+  const [p2pTransfers, setP2pTransfers] = useState<DirectTransfer[]>([]);
+  const allTransfers = useMemo(() => {
+    const merged = [...p2pTransfers, ...transfers].filter((item) => {
+      if (item.senderId && blockedSet.has(item.senderId)) return false;
+      if (guardMode === 'verified_only' && item.senderId?.startsWith('guest_')) return false;
+      return true;
+    });
+    merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return merged;
+  }, [p2pTransfers, transfers, blockedSet, guardMode]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewMedia, setPreviewMedia] = useState<{ type: 'image' | 'video'; url: string; name?: string } | null>(null);
   const setPreviewImage = (url: string | null) => setPreviewMedia(url ? { type: 'image', url } : null);
@@ -87,7 +105,22 @@ const ReceiveViewComponent: React.FC = () => {
   const [isSavingAllToCloud, setIsSavingAllToCloud] = useState(false);
   
   // Tab Management in ReceiveView
-  const [activeTab, setActiveTab] = useState<ReceiveCategoryTab>('all');
+  const [activeTab, setActiveTab] = useState<ReceiveCategoryTab>(() => {
+    const segs = getPageSegments();
+    if (segs[0] === 'receive') {
+      const sub = segs[1];
+      if (sub === 'files' || sub === 'text' || sub === 'saved_cloud' || sub === 'pending') {
+        return sub;
+      }
+    }
+    return 'all';
+  });
+  const handleSelectReceiveTab = (tab: ReceiveCategoryTab) => {
+    setActiveTab(tab);
+    if (getPrimaryPage() === 'receive') {
+      pushPageRoute(tab === 'all' ? ['receive'] : ['receive', tab]);
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   
   // Auto-save toggle state (persisted locally)
@@ -143,10 +176,16 @@ const ReceiveViewComponent: React.FC = () => {
       snapshot.forEach((docSnap) => {
         const data = { id: docSnap.id, ...docSnap.data() } as DirectTransfer;
         items.push(data);
-        if (data.status === 'pending') {
+        const isSenderBlocked = Boolean(data.senderId && blockedSet.has(data.senderId));
+        const isGuestFiltered = guardMode === 'verified_only' && Boolean(data.senderId?.startsWith('guest_'));
+        const isUnsafeAttachment = data.fileName
+          ? !inspectFileSecurity({ name: data.fileName, type: data.fileType }).isSafe
+          : false;
+
+        if (data.status === 'pending' && !isSenderBlocked && !isGuestFiltered) {
           hasNewPending = true;
-          // If autoAccept is enabled, automatically mark as accepted
-          if (settings.autoAccept) {
+          // Only auto-accept if safe file and sender is not filtered/blocked
+          if (settings.autoAccept && !isUnsafeAttachment) {
             updateDoc(doc(db, 'transfers', docSnap.id), { status: 'completed' }).catch(console.error);
           }
         }
@@ -165,7 +204,34 @@ const ReceiveViewComponent: React.FC = () => {
     });
 
     return () => unsubscribe();
-  }, [currentUser, settings.autoAccept, settings.soundEnabled]);
+  }, [currentUser, settings.autoAccept, settings.soundEnabled, blockedSet, guardMode]);
+
+  // Listen to live WebRTC P2P received files so user can download/preview immediately without Cloud download
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser) return;
+    const onP2PReceived = (ev: Event) => {
+      const detail = (ev as CustomEvent<P2PReceivedFile>).detail;
+      if (!detail || !detail.blobUrl) return;
+      const item: DirectTransfer = {
+        id: detail.id,
+        senderId: detail.senderUid,
+        senderName: detail.senderName,
+        senderDevice: detail.senderDevice,
+        receiverId: currentUser.uid,
+        receiverName: settings.deviceName,
+        fileName: detail.fileName,
+        fileSize: detail.fileSize,
+        fileType: detail.fileType,
+        fileUrl: detail.blobUrl,
+        transferMode: 'p2p_webrtc',
+        status: 'completed',
+        createdAt: detail.receivedAt,
+      };
+      setP2pTransfers((prev) => [item, ...prev.filter((x) => x.id !== item.id)].slice(0, 30));
+    };
+    window.addEventListener('clsend:p2p-received', onP2PReceived as EventListener);
+    return () => window.removeEventListener('clsend:p2p-received', onP2PReceived as EventListener);
+  }, [currentUser?.uid, settings.deviceName]);
 
   // Handle Accept
   const handleAccept = async (id: string) => {
@@ -193,13 +259,33 @@ const ReceiveViewComponent: React.FC = () => {
 
   // Handle Delete Single
   const handleDelete = async (id: string) => {
+    setP2pTransfers(prev => prev.filter(t => t.id !== id));
     setTransfers(prev => prev.filter(t => t.id !== id));
     showToast(pick('Đã xóa mục khỏi lịch sử nhận.', 'Removed item from received history.', '已从接收记录中移除。'), 'info');
+    if (id.startsWith('p2p_')) return;
     try {
       await deleteDoc(doc(db, 'transfers', id));
     } catch (err) {
       console.error('Delete transfer error:', err);
     }
+  };
+
+  const handleBlockSender = (item: DirectTransfer) => {
+    if (!item.senderId || item.senderId === 'u_clsend_official') return;
+    blockPeer({
+      uid: item.senderId,
+      name: item.senderName,
+      deviceName: item.senderDevice,
+      reason: 'spam_or_unwanted',
+    });
+    showToast(
+      pick(
+        'Đã chặn "{name}". Mọi tệp từ thiết bị này sẽ bị ẩn và chặn.',
+        'Blocked "{name}". Future files from this sender are blocked.',
+        '已屏蔽 “{name}”。来自此设备的后续传输将被拦截。'
+      ).replace('{name}', item.senderDevice || item.senderName || 'Guest'),
+      'info'
+    );
   };
 
   // Handle Clear All
@@ -234,6 +320,17 @@ const ReceiveViewComponent: React.FC = () => {
 
   // Handle Download File Safely
   const handleDownloadFile = async (item: DirectTransfer) => {
+    if (item.fileName) {
+      const safety = inspectFileSecurity({ name: item.fileName, type: item.fileType });
+      if (!safety.isSafe) {
+        showToast(
+          safety.error || pick('Tệp chứa định dạng nguy hiểm và đã bị chặn tải xuống.', 'Dangerous file format blocked from download.', '危险文件格式已被禁止下载。'),
+          'error'
+        );
+        return;
+      }
+    }
+
     let fileSource = item.fileUrl || item.fileData;
     let name = item.fileName || 'cloudsend-file';
 
@@ -282,6 +379,16 @@ const ReceiveViewComponent: React.FC = () => {
       showToast(pick('Vui lòng đăng nhập để lưu tệp vào Kho Cloud.', 'Please log in to save files to Cloud Drive.', '请登录以将文件保存到云盘。'), 'error');
       return;
     }
+    if (item.fileName) {
+      const safety = inspectFileSecurity({ name: item.fileName, type: item.fileType });
+      if (!safety.isSafe) {
+        showToast(
+          safety.error || pick('Không thể lưu tệp thực thi nguy hiểm vào Kho Cloud.', 'Cannot save dangerous file to Cloud Drive.', '无法将危险文件保存到云盘。'),
+          'error'
+        );
+        return;
+      }
+    }
 
     setSavedCloudIds(prev => ({ ...prev, [item.id]: 'saving' }));
 
@@ -292,7 +399,9 @@ const ReceiveViewComponent: React.FC = () => {
       const category = getFileCategory(fileType, fileName);
 
       let fileUrl = item.fileUrl || item.fileData || '';
-      let fileViewUrl = item.fileUrl ? item.fileUrl.replace('/api/files/download/', '/api/files/view/') : fileUrl;
+      let fileViewUrl = item.fileUrl
+        ? item.fileUrl.replace('/api/files/download/', '/api/files/view/').replace('/api/storage/download/', '/api/storage/view/')
+        : fileUrl;
 
       // For text snippets, create safe text data URL
       if (!item.fileUrl && !item.fileData && item.textContent) {
@@ -354,7 +463,9 @@ const ReceiveViewComponent: React.FC = () => {
         const category = getFileCategory(fileType, fileName);
 
         let fileUrl = item.fileUrl || item.fileData || '';
-        let fileViewUrl = item.fileUrl ? item.fileUrl.replace('/api/files/download/', '/api/files/view/') : fileUrl;
+        let fileViewUrl = item.fileUrl
+          ? item.fileUrl.replace('/api/files/download/', '/api/files/view/').replace('/api/storage/download/', '/api/storage/view/')
+          : fileUrl;
 
         if (!item.fileUrl && !item.fileData && item.textContent) {
           fileUrl = `data:text/plain;charset=utf-8,${encodeURIComponent(item.textContent)}`;
@@ -428,7 +539,7 @@ const ReceiveViewComponent: React.FC = () => {
 
   // Filtered transfers by Tab and Search
   const filteredTransfers = useMemo(() => {
-    return transfers.filter((item) => {
+    return allTransfers.filter((item) => {
       // 1. Tab filter
       if (activeTab === 'files') {
         if (!item.fileName && !item.fileUrl && !item.fileData) return false;
@@ -451,23 +562,23 @@ const ReceiveViewComponent: React.FC = () => {
 
       return true;
     });
-  }, [transfers, activeTab, searchQuery, savedCloudIds]);
+  }, [allTransfers, activeTab, searchQuery, savedCloudIds]);
 
   // Tab badge counts
   const tabCounts = useMemo(() => {
     return {
-      all: transfers.length,
-      files: transfers.filter(t => !!(t.fileName || t.fileUrl || t.fileData)).length,
-      text: transfers.filter(t => !!t.textContent).length,
+      all: allTransfers.length,
+      files: allTransfers.filter(t => !!(t.fileName || t.fileUrl || t.fileData)).length,
+      text: allTransfers.filter(t => !!t.textContent).length,
       saved_cloud: Object.values(savedCloudIds).filter(v => v === 'saved').length,
-      pending: transfers.filter(t => t.status === 'pending').length,
+      pending: allTransfers.filter(t => t.status === 'pending').length,
     };
-  }, [transfers, savedCloudIds]);
+  }, [allTransfers, savedCloudIds]);
 
   // Total transferred size calculation
   const totalReceivedBytes = useMemo(() => {
-    return transfers.reduce((acc, t) => acc + (t.fileSize || 0), 0);
-  }, [transfers]);
+    return allTransfers.reduce((acc, t) => acc + (t.fileSize || 0), 0);
+  }, [allTransfers]);
 
   const isTv = settings.deviceType === 'tv' || settings.tvModeEnabled;
 
@@ -627,7 +738,7 @@ const ReceiveViewComponent: React.FC = () => {
           <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
             <span className="text-[11px] text-slate-400 block">{t('receive.stat_total')}</span>
             <span className="text-sm font-bold text-white font-mono mt-0.5 block">
-              {transfers.length}
+              {allTransfers.length}
             </span>
           </div>
           <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
@@ -691,7 +802,7 @@ const ReceiveViewComponent: React.FC = () => {
             {/* TAB 1: TẤT CẢ */}
             <button
               type="button"
-              onClick={() => setActiveTab('all')}
+              onClick={() => handleSelectReceiveTab('all')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTab === 'all'
                   ? 'bg-emerald-500 text-slate-950 shadow-md'
@@ -710,7 +821,7 @@ const ReceiveViewComponent: React.FC = () => {
             {/* TAB 2: TỆP TIN & ẢNH */}
             <button
               type="button"
-              onClick={() => setActiveTab('files')}
+              onClick={() => handleSelectReceiveTab('files')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTab === 'files'
                   ? 'bg-emerald-500 text-slate-950 shadow-md'
@@ -729,7 +840,7 @@ const ReceiveViewComponent: React.FC = () => {
             {/* TAB 3: VĂN BẢN & LIÊN KẾT */}
             <button
               type="button"
-              onClick={() => setActiveTab('text')}
+              onClick={() => handleSelectReceiveTab('text')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTab === 'text'
                   ? 'bg-teal-500 text-slate-950 shadow-md'
@@ -748,7 +859,7 @@ const ReceiveViewComponent: React.FC = () => {
             {/* TAB 4: ĐÃ LƯU KHO CLOUD */}
             <button
               type="button"
-              onClick={() => setActiveTab('saved_cloud')}
+              onClick={() => handleSelectReceiveTab('saved_cloud')}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 activeTab === 'saved_cloud'
                   ? 'bg-sky-500 text-slate-950 shadow-md'
@@ -768,7 +879,7 @@ const ReceiveViewComponent: React.FC = () => {
             {tabCounts.pending > 0 && (
               <button
                 type="button"
-                onClick={() => setActiveTab('pending')}
+                onClick={() => handleSelectReceiveTab('pending')}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
                   activeTab === 'pending'
                     ? 'bg-amber-500 text-slate-950 shadow-md'
@@ -920,18 +1031,27 @@ const ReceiveViewComponent: React.FC = () => {
               const hasFile = !!(item.fileData || item.fileUrl);
               const isImage = (item.fileType?.startsWith('image/') || isImageFile({ name: item.fileName, type: item.fileType })) && hasFile;
               const isVideo = (item.fileType?.startsWith('video/') || isVideoFile({ name: item.fileName, type: item.fileType })) && hasFile;
-              const viewUrl = item.fileUrl ? item.fileUrl.replace('/api/files/download/', '/api/files/view/') : '';
+              const viewUrl = item.fileUrl
+                ? item.fileUrl.replace('/api/files/download/', '/api/files/view/').replace('/api/storage/download/', '/api/storage/view/')
+                : '';
               const mediaSrc = item.fileData || viewUrl || item.fileUrl;
               const imageSrc = mediaSrc;
               const isSavedInCloud = savedCloudIds[item.id] === 'saved';
               const isSavingInCloud = savedCloudIds[item.id] === 'saving';
+              const fileSafety = item.fileName
+                ? inspectFileSecurity({ name: item.fileName, type: item.fileType })
+                : { isSafe: true, sanitizedName: '' };
+              const isUnsafeFile = !fileSafety.isSafe;
+              const isGuestSender = Boolean(item.senderId?.startsWith('guest_'));
 
               return (
                 <div
                   key={item.id}
                   id={`transfer-item-${item.id}`}
                   className={`bg-slate-900 border rounded-2xl p-4 sm:p-5 transition-all shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                    isPending 
+                    isUnsafeFile
+                      ? 'border-rose-500/50 bg-rose-950/20'
+                      : isPending 
                       ? 'border-emerald-500/50 bg-emerald-500/5' 
                       : 'border-slate-800 hover:border-slate-700'
                   }`}
@@ -1007,12 +1127,24 @@ const ReceiveViewComponent: React.FC = () => {
                             <HardDrive className="w-3 h-3 text-blue-400" /> TeraBox 1TB
                           </span>
                         )}
+                        {isUnsafeFile && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/40 font-semibold flex items-center gap-1">
+                            <ShieldAlert className="w-3 h-3" /> {pick('Bị chặn (.exe/.apk)', 'Unsafe blocked', '已拦截危险文件')}
+                          </span>
+                        )}
                       </div>
 
-                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
                         <span>{t('receive.from')} <strong className="text-slate-200">{item.senderDevice}</strong> ({item.senderName})</span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1">
+                        <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${isGuestSender ? 'text-amber-400' : 'text-emerald-400'}`}>
+                          {isGuestSender ? (
+                            <><ShieldAlert className="w-3 h-3" /> {pick('Khách', 'Guest', '访客')}</>
+                          ) : (
+                            <><ShieldCheck className="w-3 h-3" /> {pick('Xác minh', 'Verified', '已验证')}</>
+                          )}
+                        </span>
+                        <span>·</span>
+                        <span className="flex items-center gap-1 tabular-nums">
                           <Clock className="w-3 h-3 text-slate-500" />
                           {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
@@ -1070,34 +1202,36 @@ const ReceiveViewComponent: React.FC = () => {
                     ) : (
                       <>
                         {/* 1. NÚT LƯU VÀO KHO CLOUD */}
-                        <button
-                          type="button"
-                          onClick={() => handleSaveToCloudDrive(item)}
-                          disabled={isSavingInCloud || isSavedInCloud}
-                          title={t('receive.save_cloud')}
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer ${
-                            isSavedInCloud
-                              ? 'bg-sky-500/20 border-sky-500/40 text-sky-300'
-                              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200 hover:text-white'
-                          }`}
-                        >
-                          {isSavingInCloud ? (
-                            <>
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
-                              <span>{t('receive.saved')}...</span>
-                            </>
-                          ) : isSavedInCloud ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-sky-400 stroke-[3]" />
-                              <span>{t('receive.saved')}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                              <span>{t('receive.save_cloud')}</span>
-                            </>
-                          )}
-                        </button>
+                        {!isUnsafeFile && (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveToCloudDrive(item)}
+                            disabled={isSavingInCloud || isSavedInCloud}
+                            title={t('receive.save_cloud')}
+                            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer ${
+                              isSavedInCloud
+                                ? 'bg-sky-500/20 border-sky-500/40 text-sky-300'
+                                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200 hover:text-white'
+                            }`}
+                          >
+                            {isSavingInCloud ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                                <span>{t('receive.saved')}...</span>
+                              </>
+                            ) : isSavedInCloud ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-sky-400 stroke-[3]" />
+                                <span>{t('receive.saved')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                                <span>{t('receive.save_cloud')}</span>
+                              </>
+                            )}
+                          </button>
+                        )}
 
                         {/* Văn bản actions */}
                         {item.textContent && (
@@ -1137,7 +1271,7 @@ const ReceiveViewComponent: React.FC = () => {
                         )}
 
                         {/* File actions */}
-                        {hasFile && (
+                        {hasFile && !isUnsafeFile && (
                           <>
                             {isImage && imageSrc && (
                               <button
@@ -1200,6 +1334,17 @@ const ReceiveViewComponent: React.FC = () => {
                               </>
                             )}
                           </>
+                        )}
+
+                        {item.senderId && item.senderId !== 'u_clsend_official' && (
+                          <button
+                            type="button"
+                            title={pick('Chặn người gửi này', 'Block this sender', '屏蔽此发送者')}
+                            onClick={() => handleBlockSender(item)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
                         )}
 
                         <button

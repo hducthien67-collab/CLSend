@@ -11,7 +11,6 @@ import { db } from '../firebase/config';
 import { AppUser, CloudDriveFile, UserDevice } from '../types';
 import { uploadFileToServer, generateVideoThumbnail, formatFileSize } from './fileUpload';
 import { saveVideoToIndexedDB } from '../components/AllInOneVideoPlayer';
-import { storeFileBlobLocally } from './idbStorage';
 import { pickActiveLang } from '../context/LanguageContext';
 
 /**
@@ -268,15 +267,13 @@ export async function syncVideoFileToCloud(params: {
     thumbnail: thumb || null,
   });
 
-  if (file) {
+  if (file && file.size <= 15 * 1024 * 1024) {
     saveVideoToIndexedDB({
       id: docId,
       title: cleanName,
       blob: file,
       size: formatFileSize(resolvedSize),
     }).catch(() => {});
-    storeFileBlobLocally(docId, file).catch(() => {});
-    storeFileBlobLocally(cleanName, file).catch(() => {});
   }
 
   return docData;

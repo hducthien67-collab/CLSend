@@ -10,6 +10,7 @@ import { pickActiveLang } from '../context/LanguageContext';
 
 declare global {
   interface Window {
+    __TAURI_INTERNALS__?: Record<string, unknown>;
     electronAPI?: {
       isElectron?: boolean;
       sendNotification?: (title: string, body: string) => void;
@@ -22,14 +23,31 @@ declare global {
 }
 
 /**
- * Checks if running inside native Electron desktop app wrapper
+ * Checks if running inside native Tauri v2 desktop wrapper
  */
-export function isElectronApp(): boolean {
+export function isTauriApp(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
+
+/**
+ * Checks if running inside native Electron IPC bridge (/electron/preload.cjs)
+ */
+function hasElectronBridge(): boolean {
   return typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
 }
 
 /**
- * Checks if running in standalone PWA mode on desktop
+ * Checks if running inside native Electron / Nativefier desktop app wrapper
+ */
+export function isElectronApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (hasElectronBridge()) return true;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  return /\bElectron\/\d+/i.test(ua);
+}
+
+/**
+ * Checks if running in standalone PWA mode on desktop/mobile
  */
 export function isPwaStandalone(): boolean {
   if (typeof window === 'undefined') return false;
@@ -40,13 +58,22 @@ export function isPwaStandalone(): boolean {
 }
 
 /**
+ * Checks if running inside any installed desktop/standalone app (Electron, Nativefier, Tauri, or PWA)
+ */
+export function isDesktopOrStandaloneApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return isElectronApp() || isTauriApp() || isPwaStandalone() || params.get('desktop') === '1';
+}
+
+/**
  * Requests desktop notification permission from user
  */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
   if (typeof window === 'undefined') return 'denied';
 
-  // If in Electron, permission is always granted natively
-  if (isElectronApp()) {
+  // If in custom Electron IPC wrapper, permission is granted natively
+  if (hasElectronBridge()) {
     return 'granted';
   }
 

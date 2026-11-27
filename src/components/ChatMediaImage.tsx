@@ -12,7 +12,33 @@ interface ChatMediaImageProps {
   onDownload?: (e: React.MouseEvent) => void;
 }
 
-export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
+type ViewportCallback = (isIntersecting: boolean) => void;
+
+let sharedMediaObserver: IntersectionObserver | null = null;
+const observedElements = new WeakMap<Element, ViewportCallback>();
+
+function getSharedMediaObserver(): IntersectionObserver | null {
+  if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
+    return null;
+  }
+  if (!sharedMediaObserver) {
+    sharedMediaObserver = new IntersectionObserver(
+      (entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const cb = observedElements.get(entry.target);
+          if (cb) {
+            cb(entry.isIntersecting);
+          }
+        }
+      },
+      { rootMargin: '360px 0px' }
+    );
+  }
+  return sharedMediaObserver;
+}
+
+const ChatMediaImageComponent: React.FC<ChatMediaImageProps> = ({
   src,
   backupSrc,
   alt,
@@ -27,13 +53,18 @@ export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
   const [retryCount, setRetryCount] = useState(0);
   const [renderAsVideo, setRenderAsVideo] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [hasEnteredViewport, setHasEnteredViewport] = useState<boolean>(() =>
+    Boolean(src && src.startsWith('data:image/'))
+  );
+  const [isInViewport, setIsInViewport] = useState(true);
   const [isLoaded, setIsLoaded] = useState<boolean>(() => Boolean(src && src.startsWith('data:image/')));
   const prevSrcRef = useRef<string>(src);
+  const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     if (prevSrcRef.current === src) {
-      // Check if cached image already finished loading synchronously
       if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
         setIsLoaded(true);
         setHasError(false);
@@ -46,8 +77,44 @@ export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
     setRetryCount(0);
     setRenderAsVideo(false);
     setHasError(false);
+    setHasEnteredViewport(Boolean(src && src.startsWith('data:image/')));
     setIsLoaded(Boolean(src && src.startsWith('data:image/')));
   }, [src]);
+
+  // Shared singleton IntersectionObserver to avoid allocating one observer per image
+  useEffect(() => {
+    const el = containerRef.current;
+    const observer = getSharedMediaObserver();
+    if (!el || !observer) {
+      setHasEnteredViewport(true);
+      setIsInViewport(true);
+      return;
+    }
+
+    observedElements.set(el, (intersecting) => {
+      setIsInViewport(intersecting);
+      if (intersecting) {
+        setHasEnteredViewport(true);
+      }
+    });
+    observer.observe(el);
+
+    return () => {
+      observer.unobserve(el);
+      observedElements.delete(el);
+    };
+  }, [src]);
+
+  // Pause animated video GIF loops when off-screen
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !renderAsVideo) return;
+    if (isInViewport) {
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
+  }, [isInViewport, renderAsVideo]);
 
   // Also detect synchronous cache completion whenever activeSrc or retryCount updates
   useEffect(() => {
@@ -56,7 +123,7 @@ export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
       setIsLoaded(true);
       setHasError(false);
     }
-  }, [activeSrc, retryCount]);
+  }, [activeSrc, retryCount, hasEnteredViewport]);
 
   const handleImageError = async () => {
     if (!triedBackup && backupSrc && backupSrc !== activeSrc) {
@@ -87,6 +154,7 @@ export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
   if (hasError) {
     return (
       <div
+        ref={containerRef}
         className={`w-full ${minHeightClass} bg-slate-900/90 flex flex-col items-center justify-center gap-2 p-4 text-center`}
       >
         <div className="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400">
@@ -128,15 +196,16 @@ export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
 
   if (renderAsVideo) {
     return (
-      <div className={`relative w-full bg-slate-950/60 ${!isLoaded ? minHeightClass : ''}`}>
+      <div ref={containerRef} className={`relative w-full bg-slate-950/60 ${!isLoaded ? minHeightClass : ''}`}>
         <video
+          ref={videoRef}
           key={`vid_${activeSrc}_${retryCount}`}
-          src={activeSrc}
+          src={hasEnteredViewport ? activeSrc : undefined}
           autoPlay
           loop
           muted
           playsInline
-          preload="auto"
+          preload={hasEnteredViewport ? 'metadata' : 'none'}
           onLoadedData={() => {
             setHasError(false);
             setIsLoaded(true);
@@ -152,32 +221,40 @@ export const ChatMediaImage: React.FC<ChatMediaImageProps> = ({
     );
   }
 
+  // Pause Chromium GIF frame decoding/rasterization when scrolled well outside viewport while keeping exact box size
+  const hideOffscreenAnimatedGif = Boolean(isGif && isLoaded && !isInViewport);
+
   return (
-    <div className={`relative w-full bg-slate-950/60 ${!isLoaded ? minHeightClass : ''}`}>
+    <div ref={containerRef} className={`relative w-full bg-slate-950/60 ${!isLoaded ? minHeightClass : ''}`}>
       {!isLoaded && (
-        <div className="absolute inset-0 z-0 bg-slate-900/60 flex items-center justify-center pointer-events-none">
+        <div className="absolute inset-0 z-0 bg-slate-900/70 flex items-center justify-center pointer-events-none">
           {isGif ? (
-            <Film className="w-5 h-5 text-emerald-400/50 animate-pulse" />
+            <Film className="w-5 h-5 text-emerald-400/50" />
           ) : (
-            <ImageIcon className="w-5 h-5 text-slate-500/50 animate-pulse" />
+            <ImageIcon className="w-5 h-5 text-slate-500/50" />
           )}
         </div>
       )}
-      <img
-        ref={imgRef}
-        key={`img_${activeSrc}_${retryCount}`}
-        src={activeSrc}
-        alt={alt}
-        loading="eager"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onLoad={() => {
-          setIsLoaded(true);
-          setHasError(false);
-        }}
-        onError={handleImageError}
-        className={`relative z-[1] ${className}`}
-      />
+      {hasEnteredViewport && (
+        <img
+          ref={imgRef}
+          key={`img_${activeSrc}_${retryCount}`}
+          src={activeSrc}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          style={hideOffscreenAnimatedGif ? { visibility: 'hidden' } : undefined}
+          onLoad={() => {
+            setIsLoaded(true);
+            setHasError(false);
+          }}
+          onError={handleImageError}
+          className={`relative z-[1] ${className}`}
+        />
+      )}
     </div>
   );
 };
+
+export const ChatMediaImage = React.memo(ChatMediaImageComponent);

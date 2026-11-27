@@ -104,6 +104,7 @@ import {
 } from '../utils/fileUpload';
 import { unwrapSecureBase64Message } from '../utils/base64Security';
 import { DataStorageAvatarsModal } from './DataStorageAvatars';
+import { DEFAULT_ANNOUNCEMENT_ROOM_AVATAR } from '../utils/announcements';
 
 interface DevDatastorePageProps {
   onBackToApp?: () => void;
@@ -153,7 +154,7 @@ interface ViolationIncident {
   severity: 'light' | 'medium' | 'heavy' | 'critical';
 }
 
-const DEFAULT_GLOBAL_LOUNGE_AVATAR = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="%23064e3b" stroke="%2310b981" stroke-width="3"/><circle cx="50" cy="50" r="38" fill="%23047857"/><ellipse cx="50" cy="50" rx="18" ry="38" fill="none" stroke="%2334d399" stroke-width="2.5"/><line x1="12" y1="50" x2="88" y2="50" stroke="%2334d399" stroke-width="2.5"/><path d="M20 30 Q50 38 80 30" fill="none" stroke="%236ee7b7" stroke-width="2"/><path d="M20 70 Q50 62 80 70" fill="none" stroke="%236ee7b7" stroke-width="2"/></svg>`;
+const DEFAULT_GLOBAL_LOUNGE_AVATAR = DEFAULT_ANNOUNCEMENT_ROOM_AVATAR;
 
 export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp }) => {
   const { currentUser, settings } = useAuth();
@@ -1658,7 +1659,7 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
 
     try {
       const targetRoomsMap = new Map<string, { id: string; name: string; code?: string }>();
-      targetRoomsMap.set('public-relay-lounge', { id: 'public-relay-lounge', name: 'Đại Sảnh Toàn Cầu', code: 'GLOBAL' });
+      targetRoomsMap.set('public-relay-lounge', { id: 'public-relay-lounge', name: 'ClSend Thông báo', code: 'OFFICIAL' });
       rooms.forEach(r => targetRoomsMap.set(r.id, { id: r.id, name: r.name, code: r.code }));
 
       interface RawScannedMsg {
@@ -2030,7 +2031,7 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
       const roomListToScan = targetType === 'rooms'
         ? rooms.filter(r => r.id === targetId).map(r => ({ id: r.id, name: r.name, code: r.code }))
         : [
-            { id: 'public-relay-lounge', name: 'Đại Sảnh Toàn Cầu', code: 'GLOBAL' },
+            { id: 'public-relay-lounge', name: 'ClSend Thông báo', code: 'OFFICIAL' },
             ...rooms.filter(r => r.id !== 'public-relay-lounge').map(r => ({ id: r.id, name: r.name, code: r.code }))
           ];
 
@@ -2594,10 +2595,10 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
     });
   };
 
-  // DEV xóa vĩnh viễn phòng chat (bảo vệ Đại Sảnh Toàn Cầu)
+  // DEV xóa vĩnh viễn phòng chat (bảo vệ ClSend Thông báo)
   const handleDeleteRoom = (roomId: string) => {
     if (roomId === 'public-relay-lounge') {
-      showDevToast('Không thể xóa Đại Sảnh Toàn Cầu (Global Lounge)! Đây là phòng công khai mặc định của hệ thống.', 'error');
+      showDevToast('Không thể xóa ClSend Thông báo! Đây là kênh thông báo chính thức của hệ thống.', 'error');
       return;
     }
     setConfirmDialog({
@@ -2620,22 +2621,22 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
     });
   };
 
-  // DEV dọn dẹp tất cả các phòng ảo / phòng thử nghiệm (Chỉ giữ lại Đại Sảnh Toàn Cầu)
+  // DEV dọn dẹp tất cả các phòng ảo / phòng thử nghiệm (Chỉ giữ lại ClSend Thông báo)
   const handlePurgeTestRooms = () => {
     const testRooms = rooms.filter(r => r.id !== 'public-relay-lounge');
     if (testRooms.length === 0) {
-      showDevToast('Hệ thống hiện tại chỉ có duy nhất Đại Sảnh Toàn Cầu (Global Lounge), không có phòng test nào khác!', 'info');
+      showDevToast('Hệ thống hiện tại chỉ có duy nhất kênh ClSend Thông báo, không có phòng test nào khác!', 'info');
       return;
     }
     setConfirmDialog({
       title: `Xóa ${testRooms.length} phòng thử nghiệm`,
-      message: `Bạn có chắc chắn muốn XÓA TẤT CẢ ${testRooms.length} phòng thử nghiệm / phòng không thật không? Chỉ duy nhất Đại Sảnh Toàn Cầu sẽ được giữ lại!`,
+      message: `Bạn có chắc chắn muốn XÓA TẤT CẢ ${testRooms.length} phòng thử nghiệm / phòng không thật không? Chỉ duy nhất kênh ClSend Thông báo sẽ được giữ lại!`,
       confirmLabel: 'Xóa các phòng test',
       danger: true,
       onConfirm: async () => {
         try {
           await Promise.all(testRooms.map(r => deleteDoc(doc(db, 'rooms', r.id))));
-          showDevToast(`Đã xóa thành công ${testRooms.length} phòng test. Hiện chỉ còn duy nhất Đại Sảnh Toàn Cầu!`, 'success');
+          showDevToast(`Đã xóa thành công ${testRooms.length} phòng test. Hiện chỉ còn duy nhất kênh ClSend Thông báo!`, 'success');
           if (selectedItemId && selectedItemId !== 'public-relay-lounge') {
             setSelectedItemId(null);
           }
@@ -3525,7 +3526,7 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
                         {(selectedItemData as any).avatar ? (
                           <img src={(selectedItemData as any).avatar} alt={(selectedItemData as any).name} className="w-full h-full object-cover" />
                         ) : (selectedItemData as any).id === 'public-relay-lounge' ? (
-                          <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="Đại Sảnh Toàn Cầu" className="w-full h-full object-cover" />
+                          <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="ClSend Thông báo" className="w-full h-full object-cover" />
                         ) : (
                           <span>{((selectedItemData as any).name || 'P').charAt(0).toUpperCase()}</span>
                         )}
@@ -5013,7 +5014,7 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
                         type="button"
                         onClick={handlePurgeTestRooms}
                         className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm shrink-0 active:scale-95 whitespace-nowrap"
-                        title="Xóa tất cả phòng thử nghiệm / phòng không thật, chỉ giữ lại Đại Sảnh Toàn Cầu"
+                        title="Xóa tất cả phòng thử nghiệm / phòng không thật, chỉ giữ lại kênh ClSend Thông báo"
                       >
                         <Trash2 className="w-3.5 h-3.5 text-rose-400" />
                         <span>Dọn phòng test</span>
@@ -5301,7 +5302,7 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
                                 {item.avatar ? (
                                   <img src={item.avatar} alt={item.name} className="w-full h-full object-cover" />
                                 ) : item.id === 'public-relay-lounge' ? (
-                                  <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="Đại Sảnh Toàn Cầu" className="w-full h-full object-cover" />
+                                  <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="ClSend Thông báo" className="w-full h-full object-cover" />
                                 ) : (
                                   <span>{(item.name || 'P').charAt(0).toUpperCase()}</span>
                                 )}
@@ -5507,7 +5508,7 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
                                   {item.avatar ? (
                                     <img src={item.avatar} alt={item.name} className="w-full h-full object-cover" />
                                   ) : item.id === 'public-relay-lounge' ? (
-                                    <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="Đại Sảnh Toàn Cầu" className="w-full h-full object-cover" />
+                                    <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="ClSend Thông báo" className="w-full h-full object-cover" />
                                   ) : (
                                     <span>{(item.name || 'P').charAt(0).toUpperCase()}</span>
                                   )}

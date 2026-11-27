@@ -127,6 +127,8 @@ export default function AllInOneVideoPlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const playPromiseRef = useRef<Promise<void> | null>(null);
+  const wantsPlayRef = useRef<boolean>(false);
 
   const [playlist, setPlaylist] = useState<VideoItem[]>([]);
   const [currentVideo, setCurrentVideo] = useState<VideoItem | null>(null);
@@ -145,6 +147,9 @@ export default function AllInOneVideoPlayer({
   const [hoverSeekPos, setHoverSeekPos] = useState<number>(0);
   const progressBarRef = useRef<HTMLDivElement>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [isPlayPending, setIsPlayPending] = useState<boolean>(false);
+  const [isMetadataLoading, setIsMetadataLoading] = useState<boolean>(false);
+  const [retrySeed, setRetrySeed] = useState<number>(0);
 
   // Tab dưới thanh công cụ: 'files' | 'details' | 'url' | 'tips' | null (đóng)
   const [activeBottomTab, setActiveBottomTab] = useState<'files' | 'details' | 'url' | 'tips' | null>(null);
@@ -163,6 +168,8 @@ export default function AllInOneVideoPlayer({
   tRef.current = t;
   const prevVideoSrcRef = useRef<string>('');
   const waitingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const metadataWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRetriedMetadataRef = useRef<boolean>(false);
 
   // Đọc danh sách video đã lưu trong IndexedDB khi khởi tạo (chỉ dùng cho chế độ standalone playlist)
   useEffect(() => {
@@ -319,20 +326,17 @@ export default function AllInOneVideoPlayer({
 
       const tryQuickIdbLookup = async (): Promise<Blob | null> => {
         if (initialSrc.startsWith('blob:') || initialSrc.startsWith('data:')) return null;
-        for (const k of lookupKeys) {
-          try {
-            const b = await getFileBlobLocally(k);
-            if (b && b.size > 0) return b;
-          } catch {}
-        }
-        return null;
+        const results = await Promise.all(
+          lookupKeys.map((k) => getFileBlobLocally(k).catch(() => null))
+        );
+        return results.find((b): b is Blob => Boolean(b && b.size > 0)) || null;
       };
 
       (async () => {
-        // Allow up to 450ms so heavy cached blobs (>100MB) in IndexedDB resolve locally before touching network
+        // Check IndexedDB keys in parallel (max 150ms) before starting live network stream
         const foundBlob = await Promise.race([
           tryQuickIdbLookup(),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 450)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 150)),
         ]);
 
         if (isCancelled) return;
@@ -394,11 +398,64 @@ export default function AllInOneVideoPlayer({
     const nextSrc = currentVideo?.src || '';
     if (prevVideoSrcRef.current === nextSrc) return;
     prevVideoSrcRef.current = nextSrc;
+    playPromiseRef.current = null;
+    wantsPlayRef.current = false;
+    autoRetriedMetadataRef.current = false;
     setIsPlaying(false);
+    setIsPlayPending(false);
     setCurrentTime(0);
+    setDuration(0);
     setPlaybackError(null);
     setIsBuffering(false);
+    setIsMetadataLoading(Boolean(nextSrc && !nextSrc.startsWith('blob:') && !nextSrc.startsWith('data:')));
   }, [currentVideo?.src]);
+
+  // Phát hiện & tự phục hồi khi luồng mạng thực sự bị treo (không ngắt ngang khi trình duyệt vẫn đang tải NETWORK_LOADING)
+  useEffect(() => {
+    if (metadataWatchdogRef.current) {
+      clearTimeout(metadataWatchdogRef.current);
+      metadataWatchdogRef.current = null;
+    }
+    const src = currentVideo?.src || '';
+    if (!src || src.startsWith('blob:') || src.startsWith('data:') || playbackError) {
+      return;
+    }
+
+    const startedAt = Date.now();
+    const checkStall = () => {
+      const v = videoRef.current;
+      if (!v || v.readyState > 0 || playbackError) return;
+      const elapsed = Date.now() - startedAt;
+      const isActivelyDownloading = v.networkState === HTMLMediaElement.NETWORK_LOADING;
+
+      // Nếu trình duyệt vẫn đang nhận dữ liệu từ server Telegram (file lớn), tiếp tục đợi tối đa ~65s trước khi báo lỗi
+      if (isActivelyDownloading && elapsed < 60000) {
+        metadataWatchdogRef.current = setTimeout(checkStall, 15000);
+        return;
+      }
+
+      if (!autoRetriedMetadataRef.current) {
+        autoRetriedMetadataRef.current = true;
+        setIsMetadataLoading(true);
+        setRetrySeed((s) => s + 1);
+      } else {
+        wantsPlayRef.current = false;
+        setIsMetadataLoading(false);
+        setIsPlayPending(false);
+        setIsBuffering(false);
+        setPlaybackError(tRef.current('player.stream_failed', 'Không thể tải luồng video trực tiếp. Vui lòng thử lại hoặc tải tệp về máy.'));
+      }
+    };
+
+    metadataWatchdogRef.current = setTimeout(checkStall, 35000);
+
+    return () => {
+      if (metadataWatchdogRef.current) {
+        clearTimeout(metadataWatchdogRef.current);
+        metadataWatchdogRef.current = null;
+      }
+    };
+  }, [currentVideo?.src, retrySeed, playbackError]);
 
   const togglePlay = (e?: React.SyntheticEvent) => {
     e?.stopPropagation?.();
@@ -406,56 +463,126 @@ export default function AllInOneVideoPlayer({
     const video = videoRef.current;
     if (!video) return;
 
-    if (video.paused || video.ended) {
-      if (!currentVideo?.src) {
-        setPlaybackError(t('player.cannot_play_default'));
-        return;
-      }
-      setPlaybackError(null);
-      if (video.readyState === 0) {
-        try {
-          video.load();
-        } catch {}
-      }
-      const playPromise = video.play();
-      if (playPromise !== undefined) {
-        playPromise
-          .then(() => {
-            setIsPlaying(true);
-            setPlaybackError(null);
-          })
-          .catch((err: any) => {
-            console.warn('Playback warning:', err);
-            if (err?.name === 'NotAllowedError') {
-              try {
-                video.muted = true;
-                setIsMuted(true);
-                const retryPromise = video.play();
-                if (retryPromise !== undefined) {
-                  retryPromise
-                    .then(() => {
-                      setIsPlaying(true);
-                      setPlaybackError(null);
-                    })
-                    .catch(() => {
-                      setPlaybackError(t('player.click_to_play'));
-                      setIsPlaying(false);
-                    });
-                  return;
-                }
-              } catch {}
-              setPlaybackError(t('player.click_to_play'));
-            } else if (err?.name === 'NotSupportedError' || err?.message?.toLowerCase().includes('no supported sources')) {
-              setPlaybackError(t('player.cannot_play_default'));
-            } else if (err?.name !== 'AbortError') {
-              setPlaybackError(t('player.cannot_play_title') + ': ' + (err?.message || 'Unknown error'));
-            }
-            setIsPlaying(false);
-          });
-      }
-    } else {
-      video.pause();
+    const shouldPause = wantsPlayRef.current || (!video.paused && !video.ended);
+    if (shouldPause) {
+      wantsPlayRef.current = false;
       setIsPlaying(false);
+      setIsPlayPending(false);
+      const pendingPlay = playPromiseRef.current;
+      if (pendingPlay) {
+        pendingPlay
+          .then(() => {
+            if (!wantsPlayRef.current && videoRef.current && !videoRef.current.paused) {
+              videoRef.current.pause();
+            }
+          })
+          .catch(() => {});
+      } else if (!video.paused) {
+        video.pause();
+      }
+      return;
+    }
+
+    if (!currentVideo?.src) {
+      setPlaybackError(t('player.cannot_play_default'));
+      return;
+    }
+
+    if (video.error || video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+      try {
+        video.load();
+      } catch {}
+    }
+
+    setPlaybackError(null);
+    wantsPlayRef.current = true;
+    setIsPlayPending(true);
+    setIsBuffering(true);
+
+    if (playPromiseRef.current) {
+      return;
+    }
+
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromiseRef.current = playPromise;
+      playPromise
+        .then(() => {
+          if (playPromiseRef.current === playPromise) {
+            playPromiseRef.current = null;
+          }
+          setIsPlayPending(false);
+          if (!wantsPlayRef.current) {
+            if (!video.paused) video.pause();
+            setIsPlaying(false);
+            setIsBuffering(false);
+          } else {
+            setIsPlaying(true);
+            if (video.readyState >= 3) setIsBuffering(false);
+            setPlaybackError(null);
+          }
+        })
+        .catch((err: any) => {
+          if (playPromiseRef.current === playPromise) {
+            playPromiseRef.current = null;
+          }
+          if (err?.name === 'AbortError') {
+            setIsPlayPending(false);
+            setIsBuffering(false);
+            setIsPlaying(false);
+            return;
+          }
+          console.warn('Playback warning:', err);
+          if (err?.name === 'NotAllowedError') {
+            try {
+              video.muted = true;
+              setIsMuted(true);
+              const retryPromise = video.play();
+              if (retryPromise !== undefined) {
+                playPromiseRef.current = retryPromise;
+                retryPromise
+                  .then(() => {
+                    if (playPromiseRef.current === retryPromise) {
+                      playPromiseRef.current = null;
+                    }
+                    setIsPlayPending(false);
+                    if (!wantsPlayRef.current) {
+                      if (!video.paused) video.pause();
+                      setIsPlaying(false);
+                      setIsBuffering(false);
+                    } else {
+                      setIsPlaying(true);
+                      if (video.readyState >= 3) setIsBuffering(false);
+                      setPlaybackError(null);
+                    }
+                  })
+                  .catch((retryErr: any) => {
+                    if (playPromiseRef.current === retryPromise) {
+                      playPromiseRef.current = null;
+                    }
+                    setIsPlayPending(false);
+                    setIsBuffering(false);
+                    if (retryErr?.name !== 'AbortError') {
+                      setPlaybackError(t('player.click_to_play'));
+                    }
+                    setIsPlaying(false);
+                  });
+                return;
+              }
+            } catch {}
+            setPlaybackError(t('player.click_to_play'));
+          } else if (err?.name === 'NotSupportedError' || err?.message?.toLowerCase().includes('no supported sources')) {
+            setPlaybackError(t('player.cannot_play_default'));
+          } else {
+            setPlaybackError(t('player.cannot_play_title') + ': ' + (err?.message || 'Unknown error'));
+          }
+          wantsPlayRef.current = false;
+          setIsPlayPending(false);
+          setIsBuffering(false);
+          setIsPlaying(false);
+        });
+    } else {
+      setIsPlayPending(false);
     }
   };
 
@@ -593,9 +720,8 @@ export default function AllInOneVideoPlayer({
   // TÍNH NĂNG TẢI VIDEO VỀ MÁY TÍNH ("và có thể tải về")
   const handleDownload = () => {
     if (!currentVideo) return;
-    if (onDownload && currentVideo.id.startsWith('initial-')) {
+    if (onDownload && currentVideo.src === initialSrc) {
       onDownload();
-      showToast(t('player.downloading_toast', 'Đang tải "{name}"...').replace('{name}', currentVideo.title));
       return;
     }
 
@@ -620,9 +746,7 @@ export default function AllInOneVideoPlayer({
         if (downloadUrl.includes('/api/files/view/')) {
           downloadUrl = downloadUrl.replace('/api/files/view/', '/api/files/download/');
         }
-
-        downloadFileSafely(downloadUrl, currentVideo.title);
-        showToast(t('player.downloading_toast', 'Đang tải "{name}"...').replace('{name}', currentVideo.title));
+        downloadFileSafely(downloadUrl, currentVideo.title, undefined, [initialId, currentVideo.id].filter(Boolean));
       }
     } catch (err: any) {
       console.error('Download error:', err);
@@ -650,9 +774,13 @@ export default function AllInOneVideoPlayer({
   };
 
   const formatTime = (secs: number) => {
-    if (isNaN(secs)) return '00:00';
-    const mins = Math.floor(secs / 60);
+    if (!isFinite(secs) || isNaN(secs) || secs < 0) return '00:00';
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
     const s = Math.floor(secs % 60);
+    if (hrs > 0) {
+      return `${hrs}:${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
     return `${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
@@ -687,6 +815,9 @@ export default function AllInOneVideoPlayer({
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
       if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
+        if (typeof document !== 'undefined' && document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
         togglePlay();
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -832,11 +963,11 @@ export default function AllInOneVideoPlayer({
               <button
                 type="button"
                 onClick={() => {
+                  autoRetriedMetadataRef.current = false;
                   setPlaybackError(null);
                   setIsBuffering(true);
-                  try {
-                    videoRef.current?.load();
-                  } catch {}
+                  setIsMetadataLoading(true);
+                  setRetrySeed((s) => s + 1);
                 }}
                 className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer flex items-center gap-1.5"
               >
@@ -865,8 +996,16 @@ export default function AllInOneVideoPlayer({
           </div>
         )}
 
-        {/* Buffering Spinner */}
-        {isBuffering && isPlaying && !playbackError && (
+        {/* Metadata preloading subtle pill */}
+        {isMetadataLoading && !isPlayPending && !isPlaying && !playbackError && currentVideo?.src && (
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/85 border border-white/10 text-[11px] font-medium text-slate-200 pointer-events-none">
+            <span className="w-2.5 h-2.5 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin" />
+            <span>{t('player.loading_video', 'Đang tải video...')}</span>
+          </div>
+        )}
+
+        {/* Buffering Spinner (active both while play() is starting and while mid-playback buffering) */}
+        {(isPlayPending || (isBuffering && (isPlaying || wantsPlayRef.current))) && !playbackError && (
           <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none bg-black/40 backdrop-blur-xs">
             <div className="flex flex-col items-center gap-2">
               <div className="w-12 h-12 border-3 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin" />
@@ -877,13 +1016,18 @@ export default function AllInOneVideoPlayer({
 
         {currentVideo?.src && (
           <video
-            key={currentVideo.src}
+            key={`${currentVideo.src}::${retrySeed}`}
             ref={videoRef}
             src={currentVideo.src}
-            preload="metadata"
+            preload="auto"
             playsInline
             {...({ 'webkit-playsinline': 'true', 'x-webkit-playsinline': 'true', 'x-webkit-airplay': 'allow' } as any)}
             onClick={togglePlay}
+            onLoadStart={() => {
+              if (!currentVideo.src.startsWith('blob:') && !currentVideo.src.startsWith('data:')) {
+                setIsMetadataLoading(true);
+              }
+            }}
             onTimeUpdate={() => {
               if (waitingTimerRef.current) {
                 clearTimeout(waitingTimerRef.current);
@@ -891,12 +1035,21 @@ export default function AllInOneVideoPlayer({
               }
               if (videoRef.current) {
                 setCurrentTime(videoRef.current.currentTime);
+                const d = videoRef.current.duration;
+                if (isFinite(d) && d > 0) setDuration(d);
                 setIsBuffering(false);
+                setIsPlayPending(false);
               }
             }}
             onLoadedMetadata={() => {
+              if (metadataWatchdogRef.current) {
+                clearTimeout(metadataWatchdogRef.current);
+                metadataWatchdogRef.current = null;
+              }
+              setIsMetadataLoading(false);
               if (videoRef.current) {
-                setDuration(videoRef.current.duration);
+                const d = videoRef.current.duration;
+                setDuration(isFinite(d) && d > 0 ? d : 0);
                 setPlaybackError(null);
                 setIsBuffering(false);
                 if (videoRef.current.videoWidth && videoRef.current.videoHeight) {
@@ -905,11 +1058,25 @@ export default function AllInOneVideoPlayer({
                 }
               }
             }}
+            onDurationChange={() => {
+              if (videoRef.current) {
+                const d = videoRef.current.duration;
+                if (isFinite(d) && d > 0) {
+                  setDuration(d);
+                }
+              }
+            }}
             onLoadedData={() => {
               if (waitingTimerRef.current) {
                 clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = null;
               }
+              if (metadataWatchdogRef.current) {
+                clearTimeout(metadataWatchdogRef.current);
+                metadataWatchdogRef.current = null;
+              }
+              setPlaybackError(null);
+              setIsMetadataLoading(false);
               setIsBuffering(false);
             }}
             onCanPlay={() => {
@@ -917,6 +1084,12 @@ export default function AllInOneVideoPlayer({
                 clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = null;
               }
+              if (metadataWatchdogRef.current) {
+                clearTimeout(metadataWatchdogRef.current);
+                metadataWatchdogRef.current = null;
+              }
+              setPlaybackError(null);
+              setIsMetadataLoading(false);
               setIsBuffering(false);
             }}
             onCanPlayThrough={() => {
@@ -924,6 +1097,7 @@ export default function AllInOneVideoPlayer({
                 clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = null;
               }
+              setIsMetadataLoading(false);
               setIsBuffering(false);
             }}
             onSeeked={() => {
@@ -935,13 +1109,13 @@ export default function AllInOneVideoPlayer({
               if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
             }}
             onWaiting={() => {
-              if (videoRef.current && !videoRef.current.paused) {
+              if (videoRef.current && (!videoRef.current.paused || wantsPlayRef.current)) {
                 if (waitingTimerRef.current) clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = setTimeout(() => {
-                  if (videoRef.current && !videoRef.current.paused && videoRef.current.readyState < 3) {
+                  if (videoRef.current && (!videoRef.current.paused || wantsPlayRef.current) && videoRef.current.readyState < 3) {
                     setIsBuffering(true);
                   }
-                }, 250);
+                }, 200);
               }
             }}
             onPlaying={() => {
@@ -949,6 +1123,12 @@ export default function AllInOneVideoPlayer({
                 clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = null;
               }
+              if (metadataWatchdogRef.current) {
+                clearTimeout(metadataWatchdogRef.current);
+                metadataWatchdogRef.current = null;
+              }
+              setIsMetadataLoading(false);
+              setIsPlayPending(false);
               setIsBuffering(false);
               setIsPlaying(true);
               setPlaybackError(null);
@@ -958,6 +1138,7 @@ export default function AllInOneVideoPlayer({
                 clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = null;
               }
+              setIsPlayPending(false);
               setIsPlaying(false);
               setIsBuffering(false);
             }}
@@ -966,6 +1147,12 @@ export default function AllInOneVideoPlayer({
                 clearTimeout(waitingTimerRef.current);
                 waitingTimerRef.current = null;
               }
+              if (metadataWatchdogRef.current) {
+                clearTimeout(metadataWatchdogRef.current);
+                metadataWatchdogRef.current = null;
+              }
+              setIsMetadataLoading(false);
+              setIsPlayPending(false);
               // 1. Full IndexedDB fallback check before displaying playback error
               if (currentVideo?.src && !currentVideo.src.startsWith('blob:')) {
                 try {
@@ -998,7 +1185,8 @@ export default function AllInOneVideoPlayer({
                     const assembledBlob = await fetchVerifiedBlobFromUrl(
                       currentVideo.src,
                       currentVideo.title || 'video.mp4',
-                      numericHint || undefined
+                      numericHint || undefined,
+                      { forceRangeProbe: true }
                     );
                     if (assembledBlob.size > 0 && assembledBlob.size <= 60 * 1024 * 1024) {
                       if (activeBlobUrlRef.current) URL.revokeObjectURL(activeBlobUrlRef.current);
@@ -1012,6 +1200,7 @@ export default function AllInOneVideoPlayer({
                   } catch {}
                 }
               }
+              wantsPlayRef.current = false;
               setPlaybackError(tRef.current('player.cannot_play_default'));
               setIsBuffering(false);
               setIsPlaying(false);
@@ -1020,10 +1209,13 @@ export default function AllInOneVideoPlayer({
           />
         )}
 
-        {currentVideo?.src && !isPlaying && !playbackError && (
+        {currentVideo?.src && !isPlaying && !isPlayPending && !playbackError && (
           <button
             type="button"
-            onClick={togglePlay}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              togglePlay(e);
+            }}
             className="absolute z-10 w-16 h-16 rounded-full bg-indigo-600/90 hover:bg-indigo-600 text-white flex items-center justify-center shadow-xl shadow-indigo-600/30 transition-all hover:scale-110 active:scale-95 cursor-pointer backdrop-blur-xs"
           >
             <Play className="w-8 h-8 translate-x-0.5 fill-current" />

@@ -1,5 +1,5 @@
 import { UserProfileModal } from './UserProfileModal';
-import React, { useState, useEffect, useLayoutEffect, useRef, startTransition } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, startTransition } from 'react';
 import { yieldToMain } from '../utils/scheduler';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, pickLang, getLocaleTag } from '../context/LanguageContext';
@@ -74,7 +74,9 @@ import {
   History,
   Film,
   Cloud,
-  ExternalLink
+  ExternalLink,
+  Megaphone,
+  Rocket
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
 import { playSendSound, playReceiveSound, playDestructSound, playShieldAlertSound } from '../utils/sound';
@@ -137,11 +139,876 @@ import { CloudDriveFile } from './types';
 import { cleanFirestoreObject } from '../utils/firestoreClean';
 import { triggerIncomingChatMessageNotification } from '../utils/tabNotification';
 import { extractRoomMediaFromMessages, openMediaInLargeViewer } from '../utils/mediaViewerSession';
-
-// Default Earth / Globe SVG Avatar for Global Lounge (Đại Sảnh Toàn Cầu)
-const DEFAULT_GLOBAL_LOUNGE_AVATAR = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="%23064e3b" stroke="%2310b981" stroke-width="3"/><circle cx="50" cy="50" r="38" fill="%23047857"/><ellipse cx="50" cy="50" rx="18" ry="38" fill="none" stroke="%2334d399" stroke-width="2.5"/><line x1="12" y1="50" x2="88" y2="50" stroke="%2334d399" stroke-width="2.5"/><path d="M20 30 Q50 38 80 30" fill="none" stroke="%236ee7b7" stroke-width="2"/><path d="M20 70 Q50 62 80 70" fill="none" stroke="%236ee7b7" stroke-width="2"/></svg>`;
+import { ChatGifPicker } from './ChatGifPicker';
+import { UserGifItem } from '../utils/gifLibrary';
+import { UserBadgeTag, resolveEffectiveBadge } from '../utils/badges';
+import { trackAchievementActivity } from '../utils/achievements';
+import {
+  PUBLIC_ANNOUNCEMENT_ROOM_ID,
+  DEFAULT_ANNOUNCEMENT_ROOM_AVATAR,
+  getAnnouncementRoomTitle,
+  getAnnouncementRoomDesc,
+  getUpdateLevelLabel,
+  translateAnnouncementAllLanguages,
+} from '../utils/announcements';
+import { AutoTranslatedAnnouncementText } from './AutoTranslatedAnnouncementText';
+import {
+  MESSAGE_LOAD_BYTE_BUDGET,
+  estimateMessagePayloadBytes,
+  sliceMessagesByByteBudget,
+  computeExpandedLiveByteAllowance,
+} from '../utils/messageSizeLoader';
+import { notifyScrolling, formatCachedMessageTime } from '../utils/scrollPerformance';
 
 const ROOM_PRESET_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#6366f1'];
+
+type MemberMetaEntry = {
+  displayName: string;
+  avatarUrl?: string;
+  avatarColor?: string;
+  isDev?: boolean;
+  isWebAdmin?: boolean;
+  isOnline?: boolean;
+  lastSeen?: string;
+  email?: string;
+  deviceName?: string;
+  deviceType?: string;
+  bannerUrl?: string;
+  customBio?: string;
+  customBadgeText?: string;
+  equippedBadgeId?: string | null;
+  createdAt?: string;
+};
+
+function areMemberMetaEntriesEquivalent(a: MemberMetaEntry | undefined, b: MemberMetaEntry): boolean {
+  if (!a) return false;
+  return (
+    a.displayName === b.displayName &&
+    a.avatarUrl === b.avatarUrl &&
+    a.avatarColor === b.avatarColor &&
+    a.isDev === b.isDev &&
+    a.isWebAdmin === b.isWebAdmin &&
+    a.isOnline === b.isOnline &&
+    a.email === b.email &&
+    a.deviceName === b.deviceName &&
+    a.deviceType === b.deviceType &&
+    a.bannerUrl === b.bannerUrl &&
+    a.customBio === b.customBio &&
+    a.customBadgeText === b.customBadgeText &&
+    a.equippedBadgeId === b.equippedBadgeId &&
+    a.createdAt === b.createdAt
+  );
+}
+
+function mergeNamesMapIfChanged(prev: Record<string, string>, next: Record<string, string>): Record<string, string> {
+  const keys = Object.keys(next);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (prev[k] !== next[k]) {
+      return { ...prev, ...next };
+    }
+  }
+  return prev;
+}
+
+function mergeMetaMapIfChanged(
+  prev: Record<string, MemberMetaEntry>,
+  next: Record<string, MemberMetaEntry>
+): Record<string, MemberMetaEntry> {
+  const keys = Object.keys(next);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (!areMemberMetaEntriesEquivalent(prev[k], next[k])) {
+      return { ...prev, ...next };
+    }
+  }
+  return prev;
+}
+
+function getMsgTimeMs(msg: Partial<ChatMessage>): number {
+  if (msg.serverTimestamp && typeof (msg.serverTimestamp as any).toMillis === 'function') {
+    return (msg.serverTimestamp as any).toMillis();
+  }
+  if (msg.serverTimestamp && typeof (msg.serverTimestamp as any).seconds === 'number') {
+    return (msg.serverTimestamp as any).seconds * 1000;
+  }
+  if (typeof msg.timestamp === 'number' && msg.timestamp > 0) {
+    return msg.timestamp;
+  }
+  if (msg.createdAt) {
+    const parsed = new Date(msg.createdAt).getTime();
+    if (!isNaN(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+interface ChatMessageFeedProps {
+  visibleMessages: ChatMessage[];
+  isLoadingOlder: boolean;
+  hasMoreOlder: boolean;
+  isInitialLoadingMessages: boolean;
+  activeRoomId: string;
+  activeRoom: ChatRoom | undefined;
+  currentUserUid?: string;
+  currentUserEmail?: string | null;
+  currentUserPhotoURL?: string | null;
+  userProfileDisplayName?: string;
+  userProfileAvatarUrl?: string;
+  userProfileAvatarColor?: string;
+  userProfileIsWebAdmin?: boolean;
+  userProfileEquippedBadgeId?: string | null;
+  settingsAvatarUrl?: string;
+  settingsAvatarColor?: string;
+  settingsEquippedBadgeId?: string | null;
+  memberMetaMap: Record<string, MemberMetaEntry>;
+  memberNamesMap: Record<string, string>;
+  roomMediaGalleryRef: React.RefObject<ReturnType<typeof extractRoomMediaFromMessages>>;
+  currentLang: ReturnType<typeof useLanguage>['currentLang'];
+  t: (key: string) => string;
+  onLoadOlder: () => void;
+  onDeleteMessage: (messageId: string) => void;
+  onReportMessage: (msg: ChatMessage) => void;
+  onOpenSelfDestruct: (msg: ChatMessage) => void;
+  onOpenUserProfile: (anchor: any, profileUser: any) => void;
+}
+
+interface ChatMessageItemProps {
+  msg: ChatMessage;
+  showDateHeader: boolean;
+  activeRoomId: string;
+  roomOwnerId?: string;
+  roomCreatedBy?: string;
+  currentUserUid?: string;
+  currentUserPhotoURL?: string | null;
+  selfDisplayName?: string;
+  userProfileAvatarUrl?: string;
+  userProfileAvatarColor?: string;
+  userProfileEquippedBadgeId?: string | null;
+  settingsAvatarUrl?: string;
+  settingsAvatarColor?: string;
+  settingsEquippedBadgeId?: string | null;
+  senderMeta?: MemberMetaEntry;
+  senderMappedName?: string;
+  isCurrentUserDev: boolean;
+  isCurrentWebAdmin: boolean;
+  isPublicRoomFeed: boolean;
+  roomMediaGalleryRef: React.RefObject<ReturnType<typeof extractRoomMediaFromMessages>>;
+  currentLang: ReturnType<typeof useLanguage>['currentLang'];
+  onDeleteMessage: (messageId: string) => void;
+  onReportMessage: (msg: ChatMessage) => void;
+  onOpenSelfDestruct: (msg: ChatMessage) => void;
+  onOpenUserProfile: (anchor: any, profileUser: any) => void;
+}
+
+const ChatMessageItem = React.memo<ChatMessageItemProps>(({
+  msg,
+  showDateHeader,
+  activeRoomId,
+  roomOwnerId,
+  roomCreatedBy,
+  currentUserUid,
+  currentUserPhotoURL,
+  selfDisplayName,
+  userProfileAvatarUrl,
+  userProfileAvatarColor,
+  userProfileEquippedBadgeId,
+  settingsAvatarUrl,
+  settingsAvatarColor,
+  settingsEquippedBadgeId,
+  senderMeta,
+  senderMappedName,
+  isCurrentUserDev,
+  isCurrentWebAdmin,
+  isPublicRoomFeed,
+  roomMediaGalleryRef,
+  currentLang,
+  onDeleteMessage,
+  onReportMessage,
+  onOpenSelfDestruct,
+  onOpenUserProfile,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
+
+  const isMe = msg.senderId === currentUserUid;
+  const isDevMsg = !!(msg.isDevMessage || isDevUser(msg.senderEmail) || (msg.senderName && msg.senderName.includes('DEV')));
+  const isWarned = !!(msg.hasProfanity || msg.hasWarning || msg.isReported);
+
+  const { imageAttachments, videoAttachments, otherAttachments } = useMemo(() => {
+    const all: ChatAttachment[] = [];
+    if (msg.attachments && msg.attachments.length > 0) {
+      all.push(...msg.attachments);
+    } else if (msg.fileData || msg.fileUrl) {
+      all.push({
+        name: msg.fileName || 'file',
+        size: msg.fileSize || 0,
+        type: msg.fileType || 'application/octet-stream',
+        data: msg.fileData || '',
+        url: msg.fileUrl,
+      });
+    }
+    return {
+      imageAttachments: all.filter((a) => isImageFile(a)),
+      videoAttachments: all.filter((a) => isVideoFile(a)),
+      otherAttachments: all.filter((a) => !isImageFile(a) && !isVideoFile(a)),
+    };
+  }, [msg.attachments, msg.fileData, msg.fileUrl, msg.fileName, msg.fileSize, msg.fileType]);
+
+  const isWebAdminMsg = !isDevMsg && Boolean(msg.isWebAdminMessage || senderMeta?.isWebAdmin);
+  const canDeleteMsg =
+    isMe ||
+    roomOwnerId === currentUserUid ||
+    roomCreatedBy === currentUserUid ||
+    isCurrentUserDev ||
+    (isCurrentWebAdmin && activeRoomId === 'public-relay-lounge' && !isDevMsg);
+
+  const effectiveAvatarUrl =
+    msg.senderAvatar ||
+    (isMe ? (userProfileAvatarUrl || settingsAvatarUrl || currentUserPhotoURL) : senderMeta?.avatarUrl);
+  const effectiveAvatarColor =
+    msg.senderAvatarColor ||
+    (isMe ? (userProfileAvatarColor || settingsAvatarColor || '#10b981') : (senderMeta?.avatarColor || '#10b981'));
+  const senderDisplayName = isMe
+    ? (selfDisplayName || pick('Bạn', 'You', '你'))
+    : (senderMappedName || senderMeta?.displayName || msg.senderName || pick('Người dùng', 'User', '用户'));
+  const initialChar = (senderDisplayName.trim().charAt(0) || 'U').toUpperCase();
+  const resolvedBadgeId = isMe
+    ? (settingsEquippedBadgeId !== undefined
+        ? settingsEquippedBadgeId
+        : userProfileEquippedBadgeId ?? msg.senderBadgeId ?? null)
+    : (senderMeta?.equippedBadgeId !== undefined
+        ? senderMeta.equippedBadgeId
+        : msg.senderBadgeId ?? null);
+
+  const formattedTime = formatCachedMessageTime(getMsgTimeMs(msg), currentLang);
+
+  const openSenderProfile = (e: React.MouseEvent<HTMLElement>) => {
+    if (isMe || (currentUserUid && msg.senderId === currentUserUid)) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    onOpenUserProfile(
+      {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+        isRightHalf: false,
+        isMe: false,
+      },
+      {
+        uid: msg.senderId || msg.senderDevice,
+        displayName: senderDisplayName,
+        email: senderMeta?.email || msg.senderEmail || '',
+        avatarUrl: effectiveAvatarUrl,
+        avatarColor: effectiveAvatarColor,
+        isDev: isDevMsg,
+        isWebAdmin: isWebAdminMsg,
+        isOnline: isMe || Boolean(senderMeta?.isOnline),
+        deviceName: senderMeta?.deviceName || msg.senderDevice,
+        deviceType: senderMeta?.deviceType,
+        createdAt: senderMeta?.createdAt,
+        bannerUrl: senderMeta?.bannerUrl,
+        customBio: senderMeta?.customBio || (senderMeta as any)?.bio,
+        customBadgeText: senderMeta?.customBadgeText,
+        equippedBadgeId: resolvedBadgeId,
+        isMe: false,
+      }
+    );
+  };
+
+  return (
+    <>
+      {showDateHeader && (
+        <div className="flex items-center justify-center my-3 select-none">
+          <div className="px-3.5 py-1 rounded-full bg-slate-800/95 border border-slate-700/80 text-[11px] font-semibold text-slate-300 shadow-sm flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{formatGroupDateHeader(msg.createdAt)}</span>
+          </div>
+        </div>
+      )}
+
+      <div className={`chat-bubble-item flex flex-col ${isMe ? 'items-end' : 'items-start'} group`}>
+        {/* Sender Header with Avatar on top of chat frame */}
+        <div className={`flex items-center gap-2 mb-1 px-1 text-[11px] text-slate-400 flex-wrap ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
+          <div
+            className={`relative shrink-0 select-none ${isMe ? '' : 'cursor-pointer'}`}
+            onClick={openSenderProfile}
+            title={isMe ? undefined : pick("Xem hồ sơ cá nhân", "View user profile", "查看个人资料")}
+          >
+            {effectiveAvatarUrl ? (
+              <img
+                src={effectiveAvatarUrl}
+                alt={senderDisplayName}
+                loading="lazy"
+                decoding="async"
+                className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover ring-1 ring-slate-700/80"
+              />
+            ) : (
+              <div
+                className="w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center font-bold text-white text-[10px] ring-1 ring-white/10"
+                style={{ backgroundColor: effectiveAvatarColor }}
+              >
+                {initialChar}
+              </div>
+            )}
+            {isDevMsg ? (
+              <span
+                className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-gradient-to-tr from-amber-500 to-amber-300 rounded-full flex items-center justify-center ring-1 ring-slate-900"
+                title={pick("DEV Chính Chủ", "Official DEV", "官方 DEV")}
+              >
+                <Crown className="w-2 h-2 text-slate-950 fill-slate-950" />
+              </span>
+            ) : (isMe || senderMeta?.isOnline) ? (
+              <span
+                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-500 rounded-full ring-2 ring-slate-900"
+                title={pick("Đang hoạt động (Online - Thời gian sống 3p)", "Online (3m active TTL)", "在线（3 分钟活跃）")}
+              />
+            ) : null}
+          </div>
+
+          {isDevMsg ? (
+            <div
+              className={`flex items-center gap-1.5 flex-wrap ${isMe ? '' : 'cursor-pointer hover:underline'}`}
+              onClick={openSenderProfile}
+            >
+              <span className="font-extrabold text-xs bg-gradient-to-r from-amber-300 via-emerald-300 to-teal-300 bg-clip-text text-transparent truncate max-w-[150px]">
+                {senderDisplayName}
+              </span>
+              {resolvedBadgeId !== 'dev_architect' && (
+                <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 inline-flex items-center gap-0.5 shrink-0">
+                  👑 DEV
+                </span>
+              )}
+              <UserBadgeTag badgeId={resolvedBadgeId} isDev={isDevMsg} isWebAdmin={false} lang={currentLang} compact />
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                onClick={openSenderProfile}
+                className={`font-semibold truncate max-w-[150px] ${isWebAdminMsg ? 'text-rose-200' : 'text-slate-200'} ${isMe ? '' : 'cursor-pointer hover:underline hover:text-emerald-300'}`}
+              >
+                {senderDisplayName}
+              </span>
+              {isWebAdminMsg && resolvedBadgeId !== 'web_admin' && (
+                <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap">
+                  🛡️ Admin Web
+                </span>
+              )}
+              <UserBadgeTag badgeId={resolvedBadgeId} isDev={false} isWebAdmin={isWebAdminMsg} lang={currentLang} compact />
+            </div>
+          )}
+
+          <span>•</span>
+          <span className="text-slate-500 truncate max-w-[120px]">
+            {msg.senderDevice}
+          </span>
+          <span>•</span>
+          <span className="text-slate-500 font-mono shrink-0">
+            {formattedTime}
+          </span>
+
+          {canDeleteMsg && (
+            <button
+              type="button"
+              onClick={() => onDeleteMessage(msg.id)}
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-opacity ml-1 inline-flex items-center gap-0.5"
+              title={
+                isCurrentWebAdmin && !isMe && !isCurrentUserDev
+                  ? pick('Admin Web: Xóa tin nhắn vi phạm tại Đại Sảnh', 'Web Admin: Remove violating message in Lounge', 'Web 管理员：删除大厅违规消息')
+                  : pick("Xóa / tiêu hủy tin nhắn này", "Delete / destruct this message", "删除/销毁此消息")
+              }
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {isCurrentWebAdmin && !isMe && !isCurrentUserDev && (
+                <span className="text-[9px] font-mono font-bold text-rose-300">Admin</span>
+              )}
+            </button>
+          )}
+
+          {msg.text && (
+            <button
+              type="button"
+              onClick={() => {
+                const textToCopy = unwrapSecureBase64Message(msg.text || '');
+                if (textToCopy) {
+                  navigator.clipboard.writeText(textToCopy);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }
+              }}
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-opacity ml-1 cursor-pointer"
+              title={pick("Sao chép nội dung tin nhắn", "Copy message text", "复制消息内容")}
+            >
+              {copied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
+          {!isMe && (
+            <button
+              type="button"
+              onClick={() => onReportMessage(msg)}
+              className="opacity-60 sm:opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition-opacity ml-1"
+              title={pick("Tố cáo tin nhắn này đến DEV (lách luật, 18+, quấy rối)", "Report this message to DEV (spam, 18+, harassment)", "向 DEV 举报此消息（违规、18+、骚扰）")}
+            >
+              <Flag className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Message Bubble */}
+        <div
+          className={`max-w-[85%] sm:max-w-md md:max-w-lg rounded-2xl px-3.5 py-2 space-y-1.5 shadow-sm text-xs sm:text-[13px] ${
+            isWarned
+              ? 'border-2 border-rose-500'
+              : activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && msg.updateLevel === 'major'
+              ? 'bg-gradient-to-br from-emerald-950/95 via-slate-900 to-amber-950/60 border-2 border-amber-400/80 text-white'
+              : activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && msg.updateLevel === 'minor'
+              ? 'bg-gradient-to-br from-sky-950/90 via-slate-900 to-emerald-950/50 border border-sky-400/60 text-white'
+              : isDevMsg
+              ? 'bg-gradient-to-r from-emerald-950/90 via-slate-900 to-amber-950/50 border-2 border-amber-400/70 text-white'
+              : isMe
+              ? 'bg-emerald-600 text-white rounded-tr-sm'
+              : 'bg-slate-800 text-slate-100 rounded-tl-sm border border-slate-700/60'
+          }`}
+        >
+          {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+              <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide">
+                {msg.updateLevel === 'major' ? (
+                  <>
+                    <Rocket className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="text-amber-300">
+                      {getUpdateLevelLabel('major', currentLang)}
+                    </span>
+                  </>
+                ) : msg.updateLevel === 'minor' ? (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="text-sky-300">
+                      {getUpdateLevelLabel('minor', currentLang)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Megaphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-emerald-300">
+                      {getUpdateLevelLabel('info', currentLang)}
+                    </span>
+                  </>
+                )}
+              </div>
+              {isDevMsg && (
+                <span className="inline-flex items-center gap-1 text-[9px] font-mono text-amber-300/90">
+                  <Crown className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+                  DEV
+                </span>
+              )}
+            </div>
+          ) : isDevMsg ? (
+            <div className="flex items-center gap-1.5 pb-1 border-b border-amber-500/20 text-[10px] text-amber-300 font-semibold">
+              <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+              <span>{pick('Thông điệp từ Nhà Phát Triển (DEV)', 'Message from Developer (DEV)', '来自开发者 (DEV) 的消息')}</span>
+            </div>
+          ) : null}
+          {isWarned && (
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/25 border border-rose-500/40 text-rose-200 text-[10px] font-semibold w-fit">
+              <AlertTriangle className="w-3 h-3 text-rose-300" />
+              <span>{pick('Nội dung bị cảnh cáo vi phạm', 'Flagged policy violation', '内容因违规被警告')}</span>
+            </div>
+          )}
+          {msg.isSelfDestruct && (
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-orange-500/20 border border-orange-500/40 text-orange-200 text-[10px] font-semibold w-fit">
+              <Flame className="w-3 h-3 text-orange-400" />
+              <span>
+                {msg.selfDestructDuration
+                  ? pick('Ảnh tự hủy sau {sec}s', 'Self-destruct image in {sec}s', '{sec} 秒后自动销毁的图片').replace('{sec}', String(msg.selfDestructDuration))
+                  : pick('Ảnh bảo mật (Xem 1 lần)', 'Protected image (View once)', '加密图片（仅限查看一次）')}
+              </span>
+            </div>
+          )}
+
+          {imageAttachments.length > 0 && (
+            msg.isSelfDestruct ? (
+              <div
+                onClick={() => onOpenSelfDestruct(msg)}
+                className="cursor-pointer group/destruct rounded-xl overflow-hidden bg-slate-950/80 border border-orange-500/40 p-3.5 flex flex-col items-center justify-center text-center space-y-2 hover:border-orange-500 transition-colors"
+              >
+                <div className="w-10 h-10 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400">
+                  <Flame className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-orange-200">
+                    {msg.selfDestructDuration
+                      ? pick('Ảnh tự hủy ({sec} giây)', 'Self-destruct image ({sec} seconds)', '自动销毁图片（{sec} 秒）').replace('{sec}', String(msg.selfDestructDuration))
+                      : pick('Ảnh tự hủy (Xem 1 lần)', 'Self-destruct image (View once)', '阅后即焚图片（查看 1 次）')}
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    {pick('Nhấn để mở xem ({count} ảnh) • Tự động tiêu hủy sau khi xem', 'Tap to open ({count} photos) • Auto-destructs after viewing', '点击打开查看（{count} 张图片）• 查看后自动销毁').replace('{count}', String(imageAttachments.length))}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className={`grid gap-1.5 ${
+                imageAttachments.length === 1
+                  ? 'grid-cols-1'
+                  : imageAttachments.length === 2
+                    ? 'grid-cols-2'
+                    : 'grid-cols-2 sm:grid-cols-3'
+              }`}>
+                {imageAttachments.map((img, idx) => {
+                  const viewUrl = img.url
+                    ? (img.url.includes('/api/telegram/download')
+                        ? (img.url.includes('inline=true') ? img.url : `${img.url}${img.url.includes('?') ? '&' : '?'}inline=true`)
+                        : img.url.replace('/api/files/download/', '/api/files/view/'))
+                    : '';
+                  const isGif = isGifFile(img.name || img.url || '', img.type);
+                  const imgSrc = isGif
+                    ? (viewUrl || img.url || (img.data?.startsWith('data:image/gif') ? img.data : '') || img.data || '')
+                    : (img.data || viewUrl || img.url || '');
+                  const backupSrc = img.data && img.data !== imgSrc ? img.data : (viewUrl && viewUrl !== imgSrc ? viewUrl : undefined);
+                  const zoomUrl = viewUrl || imgSrc;
+                  const imgDownload = img.url || img.data;
+                  return (
+                    <div
+                      key={img.url || `${img.name}_${idx}`}
+                      onClick={() => {
+                        if (!zoomUrl) return;
+                        openMediaInLargeViewer({
+                          source: 'chat',
+                          roomId: activeRoomId,
+                          roomMedia: roomMediaGalleryRef.current?.unifiedMedia || [],
+                          activeItem: {
+                            id: `${msg.id}_i_${idx}`,
+                            name: img.name || pick('Ảnh', 'Image', '图片'),
+                            title: img.name || pick('Ảnh', 'Image', '图片'),
+                            src: zoomUrl,
+                            downloadUrl: imgDownload,
+                            thumbnail: (img.data && img.data.startsWith('data:image/') ? img.data : imgSrc) || null,
+                            size: img.size,
+                            type: 'image',
+                            mimeType: isGif ? 'image/gif' : img.type || 'image/jpeg',
+                            isGif,
+                            senderName: senderDisplayName,
+                            senderAvatar: effectiveAvatarUrl || null,
+                            createdAt: msg.createdAt,
+                            roomId: activeRoomId,
+                          },
+                        });
+                      }}
+                      className="relative group rounded-xl overflow-hidden bg-black/40 border border-white/10 cursor-pointer"
+                    >
+                      <ChatMediaImage
+                        src={imgSrc}
+                        backupSrc={backupSrc}
+                        alt={img.name}
+                        isGif={isGif}
+                        minHeightClass={imageAttachments.length === 1 ? 'min-h-[120px] min-w-[180px]' : 'h-32 sm:h-36'}
+                        className={`w-full ${imageAttachments.length === 1 ? 'max-h-56 sm:max-h-64' : 'h-32 sm:h-36'} object-cover cursor-pointer`}
+                        onDownload={(e) => {
+                          e.stopPropagation();
+                          downloadFileSafely(imgDownload, img.name);
+                        }}
+                      />
+                      {isGif && (
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-bold text-emerald-300 border border-emerald-500/40 pointer-events-none z-10">
+                          GIF
+                        </span>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent p-2 flex items-center justify-between opacity-90 group-hover:opacity-100 transition-opacity z-10">
+                        <span className="text-[11px] text-white truncate max-w-[130px] font-medium">
+                          {img.name}
+                        </span>
+                        <button
+                          type="button"
+                          className="p-1 rounded-md bg-black/40 hover:bg-emerald-600 text-white transition-colors cursor-pointer"
+                          title={pick("Tải ảnh về máy", "Download image", "下载图片")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            downloadFileSafely(imgDownload, img.name);
+                          }}
+                        >
+                          <Download className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {videoAttachments.length > 0 && (
+            <div className="space-y-2 mt-1.5">
+              {videoAttachments.map((vid, idx) => {
+                const viewUrl = vid.url
+                  ? (vid.url.includes('/api/telegram/download')
+                      ? (vid.url.includes('inline=true') ? vid.url : `${vid.url}${vid.url.includes('?') ? '&' : '?'}inline=true`)
+                      : vid.url.replace('/api/files/download/', '/api/files/view/'))
+                  : '';
+                const vidPoster = vid.data && vid.data.startsWith('data:image/') ? vid.data : undefined;
+                const vidSrc =
+                  viewUrl ||
+                  (vid.url && !vid.url.startsWith('data:image/') ? vid.url : '') ||
+                  (vid.data && vid.data.startsWith('data:video/') ? vid.data : '');
+                const vidDownload = vid.url
+                  ? vid.url.replace('/api/files/view/', '/api/files/download/').replace(/[?&]inline=true/g, '')
+                  : vidSrc;
+                const openVideoPlayer = () => {
+                  if (!vidSrc) return;
+                  openMediaInLargeViewer({
+                    source: 'chat',
+                    roomId: activeRoomId,
+                    roomMedia: roomMediaGalleryRef.current?.unifiedMedia || [],
+                    activeItem: {
+                      id: `${msg.id}_v_${idx}`,
+                      name: vid.name || 'Video',
+                      title: vid.name || 'Video',
+                      src: vidSrc,
+                      downloadUrl: vidDownload,
+                      thumbnail: vidPoster || null,
+                      size: vid.size,
+                      type: 'video',
+                      mimeType: vid.type || 'video/mp4',
+                      senderName: senderDisplayName,
+                      senderAvatar: effectiveAvatarUrl || null,
+                      createdAt: msg.createdAt,
+                      roomId: activeRoomId,
+                    },
+                  });
+                };
+                return (
+                  <ChatInlineVideoPlayer
+                    key={vidSrc || `${vid.name}_${idx}`}
+                    src={vidSrc}
+                    downloadUrl={vidDownload}
+                    poster={vidPoster}
+                    fileName={vid.name || 'Video'}
+                    fileSize={vid.size}
+                    messageId={`${msg.id}_v_${idx}`}
+                    onOpenFullPlayer={openVideoPlayer}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {otherAttachments.length > 0 && (
+            <div className="space-y-1">
+              {otherAttachments.map((file, idx) => {
+                const fileHref = file.url || file.data;
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-xl p-2.5 flex items-center justify-between gap-3 ${
+                      isMe ? 'bg-emerald-700/60 border border-emerald-500/30' : 'bg-slate-900/90 border border-slate-700/80'
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <FileDocIcon fileName={file.name} mimeType={file.type} size="sm" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate text-white">{file.name}</p>
+                        <p className="text-[10px] opacity-80">
+                          {formatFileSize(file.size)} • {getDocumentTypeInfo(file.name, file.type, currentLang).label}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => downloadFileSafely(fileHref, file.name)}
+                      className="p-1.5 rounded-lg bg-black/25 hover:bg-emerald-600 text-white transition-colors shrink-0 cursor-pointer"
+                      title={pick("Tải tệp", "Download file", "下载文件")}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {msg.text && (
+            activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+              <AutoTranslatedAnnouncementText
+                messageId={msg.id}
+                roomId={activeRoomId}
+                rawText={msg.text}
+                sourceLang={msg.sourceLang}
+                translations={msg.translations}
+                currentLang={currentLang}
+                isMe={isMe}
+              />
+            ) : (
+              <div
+                className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full chat-message-text select-text cursor-text [user-select:text] selection:bg-emerald-500 selection:text-slate-950"
+                data-chat-message="true"
+              >
+                {renderClickableText(
+                  getCachedCleanMessageText(msg.text, Boolean(isPublicRoomFeed)),
+                  isMe
+                )}
+              </div>
+            )
+          )}
+        </div>
+      </div>
+    </>
+  );
+});
+
+const ChatMessageFeed = React.memo<ChatMessageFeedProps>(({
+  visibleMessages,
+  isLoadingOlder,
+  hasMoreOlder,
+  isInitialLoadingMessages,
+  activeRoomId,
+  activeRoom,
+  currentUserUid,
+  currentUserEmail,
+  currentUserPhotoURL,
+  userProfileDisplayName,
+  userProfileAvatarUrl,
+  userProfileAvatarColor,
+  userProfileIsWebAdmin,
+  userProfileEquippedBadgeId,
+  settingsAvatarUrl,
+  settingsAvatarColor,
+  settingsEquippedBadgeId,
+  memberMetaMap,
+  memberNamesMap,
+  roomMediaGalleryRef,
+  currentLang,
+  t,
+  onLoadOlder,
+  onDeleteMessage,
+  onReportMessage,
+  onOpenSelfDestruct,
+  onOpenUserProfile,
+}) => {
+  const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
+  const isCurrentUserDev = isDevUser(currentUserEmail);
+  const isCurrentWebAdmin = Boolean(userProfileIsWebAdmin && !isCurrentUserDev);
+  const isPublicRoomFeed = Boolean(activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true));
+  const selfDisplayName = memberNamesMap[currentUserUid || ''] || userProfileDisplayName;
+
+  return (
+    <>
+      {/* Size-based message history status bar */}
+      {isLoadingOlder ? (
+        <div className="py-2 flex items-center justify-center text-xs text-slate-400 gap-2 select-none">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+          <span>
+            {pick('Đang tải thêm tin nhắn cũ (~{budget})...', 'Loading older messages (~{budget})...', '正在加载历史消息（约 {budget}）...').replace('{budget}', formatFileSize(MESSAGE_LOAD_BYTE_BUDGET))}
+          </span>
+        </div>
+      ) : hasMoreOlder ? (
+        <div className="py-1.5 flex items-center justify-center select-none">
+          <button
+            type="button"
+            onClick={onLoadOlder}
+            className="px-3 py-1 rounded-full bg-slate-800/80 hover:bg-slate-700/90 border border-slate-700/70 text-[11px] font-medium text-slate-300 hover:text-emerald-300 shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5 text-emerald-400" />
+            <span>
+              {pick('Tải thêm tin nhắn cũ (~{budget})', 'Load older messages (~{budget})', '加载历史消息（约 {budget}）').replace('{budget}', formatFileSize(MESSAGE_LOAD_BYTE_BUDGET))}
+            </span>
+          </button>
+        </div>
+      ) : visibleMessages.length > 0 ? (
+        <div className="py-2 text-center text-xs text-slate-500 font-medium select-none border-b border-slate-800/60 mb-2 flex items-center justify-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+          <span>{t('chat.reached_beginning')}</span>
+        </div>
+      ) : null}
+
+      {/* Shimmer Skeleton on Uncached Room Initial Fetch */}
+      {isInitialLoadingMessages && visibleMessages.length === 0 ? (
+        <div className="py-4 space-y-4 animate-pulse">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <div key={row} className={`flex flex-col ${row % 2 === 1 ? 'items-end' : 'items-start'} gap-1.5`}>
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-full bg-slate-800" />
+                <div className="h-3 w-24 rounded bg-slate-800" />
+              </div>
+              <div className={`h-10 rounded-2xl bg-slate-800/70 ${row % 2 === 0 ? 'w-64' : 'w-48'}`} />
+            </div>
+          ))}
+        </div>
+      ) : visibleMessages.length === 0 ? (
+        <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-slate-800 text-emerald-400 flex items-center justify-center shadow-inner">
+            {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+              <Megaphone className="w-6 h-6" />
+            ) : (
+              <MessagesSquare className="w-6 h-6" />
+            )}
+          </div>
+          <div>
+            <p className="text-sm sm:text-base font-semibold text-slate-200">
+              {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                ? pickLang(currentLang, 'Chưa có thông báo cập nhật nào từ ClSend.', 'No ClSend update announcements yet.', '暂无 ClSend 更新公告。')
+                : t('chat.empty')}
+            </p>
+            <p className="text-xs text-slate-500 max-w-sm mt-1">
+              {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                ? pickLang(
+                    currentLang,
+                    'Các bản cập nhật lớn & nhỏ mới nhất của ClSend sẽ hiển thị tại đây.',
+                    'Latest major & minor updates from ClSend will appear here.',
+                    'ClSend 最新重大及小版本更新公告将在此展示。'
+                  )
+                : pickLang(currentLang, 'Gửi tin nhắn hoặc đính kèm tệp tin bên dưới để bắt đầu!', 'Send a message or drop files below to start the conversation!', '在下方发送消息或拖放文件即可开始对话！')}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Memoized Message Rows */}
+      {visibleMessages.map((msg, index) => {
+        const currentDateKey = getGroupDateKey(msg.createdAt);
+        const prevDateKey = index > 0 ? getGroupDateKey(visibleMessages[index - 1].createdAt) : null;
+        const showDateHeader = index === 0 || currentDateKey !== prevDateKey;
+        const senderMeta = memberMetaMap[msg.senderId] || memberMetaMap[msg.senderDevice];
+        const senderMappedName = memberNamesMap[msg.senderId];
+
+        return (
+          <ChatMessageItem
+            key={msg.id || `msg_${index}`}
+            msg={msg}
+            showDateHeader={showDateHeader}
+            activeRoomId={activeRoomId}
+            roomOwnerId={activeRoom?.ownerId}
+            roomCreatedBy={activeRoom?.createdBy}
+            currentUserUid={currentUserUid}
+            currentUserPhotoURL={currentUserPhotoURL}
+            selfDisplayName={selfDisplayName}
+            userProfileAvatarUrl={userProfileAvatarUrl}
+            userProfileAvatarColor={userProfileAvatarColor}
+            userProfileEquippedBadgeId={userProfileEquippedBadgeId}
+            settingsAvatarUrl={settingsAvatarUrl}
+            settingsAvatarColor={settingsAvatarColor}
+            settingsEquippedBadgeId={settingsEquippedBadgeId}
+            senderMeta={senderMeta}
+            senderMappedName={senderMappedName}
+            isCurrentUserDev={isCurrentUserDev}
+            isCurrentWebAdmin={isCurrentWebAdmin}
+            isPublicRoomFeed={isPublicRoomFeed}
+            roomMediaGalleryRef={roomMediaGalleryRef}
+            currentLang={currentLang}
+            onDeleteMessage={onDeleteMessage}
+            onReportMessage={onReportMessage}
+            onOpenSelfDestruct={onOpenSelfDestruct}
+            onOpenUserProfile={onOpenUserProfile}
+          />
+        );
+      })}
+    </>
+  );
+});
 
 const ChatRoomViewComponent: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
@@ -149,17 +1016,19 @@ const ChatRoomViewComponent: React.FC = () => {
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
   
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
-  const [activeRoomId, setActiveRoomId] = useState<string>('public-relay-lounge');
+  const [activeRoomId, setActiveRoomId] = useState<string>(PUBLIC_ANNOUNCEMENT_ROOM_ID);
   // Message state: today & yesterday loaded by default, older messages loaded when scrolling up
   const [recentMessages, setRecentMessages] = useState<ChatMessage[]>([]);
   const [olderMessages, setOlderMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
+  const [announcementUpdateLevel, setAnnouncementUpdateLevel] = useState<'major' | 'minor' | 'info'>('major');
   const [memberNamesMap, setMemberNamesMap] = useState<Record<string, string>>({});
   const [memberMetaMap, setMemberMetaMap] = useState<Record<string, {
     displayName: string;
     avatarUrl?: string;
     avatarColor?: string;
     isDev?: boolean;
+    isWebAdmin?: boolean;
     isOnline?: boolean;
     lastSeen?: string;
     email?: string;
@@ -168,6 +1037,7 @@ const ChatRoomViewComponent: React.FC = () => {
     bannerUrl?: string;
     customBio?: string;
     customBadgeText?: string;
+    equippedBadgeId?: string | null;
     createdAt?: string;
   }>>({});
   const [selectedProfileUser, setSelectedProfileUser] = useState<any>(null);
@@ -231,6 +1101,8 @@ const ChatRoomViewComponent: React.FC = () => {
       memberMetaMap,
     });
   }, [messages, activeRoomId, currentUser?.uid, currentUser?.photoURL, userProfile?.displayName, userProfile?.customAvatarUrl, settings?.customAvatarUrl, memberNamesMap, memberMetaMap]);
+  const roomMediaGalleryRef = useRef(roomMediaGallery);
+  roomMediaGalleryRef.current = roomMediaGallery;
   
   // Create / Join Room state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -254,8 +1126,14 @@ const ChatRoomViewComponent: React.FC = () => {
   const [showRules, setShowRules] = useState(false);
   const [showRoomReportModal, setShowRoomReportModal] = useState(false);
 
+  const draftSaveTimerRef = useRef<number | null>(null);
+
   // Restore draft when active room changes
   useEffect(() => {
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
     try {
       const savedDraft = localStorage.getItem(`cloudsend_chat_draft_${activeRoomId}`) || '';
       setInputText(savedDraft);
@@ -263,6 +1141,12 @@ const ChatRoomViewComponent: React.FC = () => {
     } catch {
       // ignore
     }
+    return () => {
+      if (draftSaveTimerRef.current !== null) {
+        window.clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+    };
   }, [activeRoomId]);
 
   // Formatting & anti-glitch text toolbar
@@ -308,12 +1192,15 @@ const ChatRoomViewComponent: React.FC = () => {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const [isCloudPickerOpen, setIsCloudPickerOpen] = useState(false);
+  const [isGifPickerOpen, setIsGifPickerOpen] = useState(false);
 
   const INITIAL_LIVE_PAGE_SIZE = 35;
-  const OLDER_PAGE_BATCH_SIZE = 25;
+  const OLDER_PAGE_CHUNK_SIZE = 12;
+
+  const [liveByteAllowance, setLiveByteAllowance] = useState<number>(MESSAGE_LOAD_BYTE_BUDGET);
+  const liveArrivedMsgIdsRef = useRef<Set<string>>(new Set());
 
   const [copiedCode, setCopiedCode] = useState(false);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showResetServerModal, setShowResetServerModal] = useState(false);
 
   // Discord / Zalo / Messenger cursor-based message pagination & instant cache
@@ -351,6 +1238,8 @@ const ChatRoomViewComponent: React.FC = () => {
   useEffect(() => {
     initialLoadRef.current = true;
     initialMessageIdsRef.current.clear();
+    liveArrivedMsgIdsRef.current.clear();
+    setLiveByteAllowance(MESSAGE_LOAD_BYTE_BUDGET);
     roomMountTimeRef.current = Date.now();
     lastSeenMessageIdRef.current = null;
     latestMessageIdRef.current = null;
@@ -390,14 +1279,14 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   }, [activeRoomId]);
 
-  // Zero-jump scroll restoration BEFORE browser paint when prepending 25 older messages
+  // Zero-jump scroll restoration BEFORE browser paint when prepending older messages or revealing buffered ones
   useLayoutEffect(() => {
     const el = chatContainerRef.current;
     if (!el || !pendingScrollAnchorRef.current) return;
     const heightDiff = el.scrollHeight - pendingScrollAnchorRef.current.prevScrollHeight;
     el.scrollTop = pendingScrollAnchorRef.current.prevScrollTop + heightDiff;
     pendingScrollAnchorRef.current = null;
-  }, [olderMessages]);
+  }, [olderMessages, liveByteAllowance]);
 
   // Instant snap to bottom on initial cache/snapshot load before paint
   useLayoutEffect(() => {
@@ -407,31 +1296,7 @@ const ChatRoomViewComponent: React.FC = () => {
     pendingInitialSnapRef.current = false;
   }, [recentMessages, activeRoomId]);
 
-  // Auto clear Global Lounge messages every Monday morning
-  useEffect(() => {
-    if (activeRoomId !== 'public-relay-lounge') return;
-    const checkMondayClear = async () => {
-      const now = new Date();
-      if (now.getDay() === 1) { // Monday
-        const mondayKey = `global_lounge_monday_clear_${now.getFullYear()}_${now.getMonth()}_${now.getDate()}`;
-        if (!localStorage.getItem(mondayKey)) {
-          try {
-            const messagesRef = collection(db, 'rooms', 'public-relay-lounge', 'messages');
-            const snap = await getDocs(messagesRef);
-            if (!snap.empty) {
-              const batch = writeBatch(db);
-              snap.docs.forEach(d => batch.delete(d.ref));
-              await batch.commit();
-            }
-            localStorage.setItem(mondayKey, 'true');
-          } catch (err) {
-            console.warn('Monday auto clear error:', err);
-          }
-        }
-      }
-    };
-    checkMondayClear();
-  }, [activeRoomId]);
+  // Official announcement channel (public-relay-lounge) persists all updates permanently (no Monday wipe)
 
   // Optimized scroll to bottom of messages
   const scrollToBottom = (smooth = true) => {
@@ -457,10 +1322,37 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   };
 
-  // Cursor-based one-shot getDocs pagination (never tears down live onSnapshot listener)
+  // Size-based pagination: first reveal buffered live messages within byte budget, then query Firestore in byte-capped batches
   const handleLoadOlderMessages = async () => {
-    if (isFetchingOlderRef.current || !hasMoreOlder || !activeRoomId) return;
-    const cursorDoc = oldestCursorDocRef.current;
+    if (isFetchingOlderRef.current || !activeRoomId) return;
+
+    const filteredLive = recentMessages.filter((m) => !m.deletedBySender && !m.isDeletedBySender);
+    const liveSlice = sliceMessagesByByteBudget(filteredLive, liveByteAllowance, {
+      alwaysIncludeIds: liveArrivedMsgIdsRef.current,
+      minMessages: 3,
+      maxMessages: 40,
+    });
+
+    if (liveSlice.hiddenOlderCount > 0) {
+      const el = chatContainerRef.current;
+      if (el) {
+        pendingScrollAnchorRef.current = {
+          prevScrollHeight: el.scrollHeight,
+          prevScrollTop: el.scrollTop,
+        };
+      }
+      const nextAllowance = computeExpandedLiveByteAllowance(
+        filteredLive,
+        liveSlice.hiddenOlderCount,
+        liveSlice.loadedBytes,
+        MESSAGE_LOAD_BYTE_BUDGET
+      );
+      setLiveByteAllowance(nextAllowance);
+      return;
+    }
+
+    if (!hasMoreOlder) return;
+    let cursorDoc: QueryDocumentSnapshot<DocumentData> | null = oldestCursorDocRef.current;
     if (!cursorDoc) return;
 
     const targetRoomId = activeRoomId;
@@ -469,29 +1361,47 @@ const ChatRoomViewComponent: React.FC = () => {
 
     try {
       const messagesRef = collection(db, 'rooms', targetRoomId, 'messages');
-      const olderQuery = query(
-        messagesRef,
-        orderBy('createdAt', 'desc'),
-        startAfter(cursorDoc),
-        limit(OLDER_PAGE_BATCH_SIZE)
-      );
-      const snap = await getDocs(olderQuery);
-
-      // Ignore stale response if user switched rooms while fetching
-      if (activeRoomIdRef.current !== targetRoomId) return;
-
       const olderBatch: ChatMessage[] = [];
-      snap.forEach((docSnap) => {
-        const data = docSnap.data({ serverTimestamps: 'estimate' });
-        olderBatch.push({ id: docSnap.id, ...data } as ChatMessage);
-        initialMessageIdsRef.current.add(docSnap.id);
-      });
+      let accumulatedBytes = 0;
+      let exhausted = false;
 
-      if (snap.docs.length > 0) {
-        oldestCursorDocRef.current = snap.docs[snap.docs.length - 1];
+      // Fetch up to 3 compact chunks until byte budget is reached
+      for (let step = 0; step < 3; step++) {
+        if (!cursorDoc) break;
+        const activeCursor: QueryDocumentSnapshot<DocumentData> = cursorDoc;
+        const olderQuery = query(
+          messagesRef,
+          orderBy('createdAt', 'desc'),
+          startAfter(activeCursor),
+          limit(OLDER_PAGE_CHUNK_SIZE)
+        );
+        const snap = await getDocs(olderQuery);
+
+        if (activeRoomIdRef.current !== targetRoomId) return;
+
+        snap.forEach((docSnap) => {
+          const data = docSnap.data({ serverTimestamps: 'estimate' });
+          const msg = { id: docSnap.id, ...data } as ChatMessage;
+          olderBatch.push(msg);
+          initialMessageIdsRef.current.add(docSnap.id);
+          accumulatedBytes += estimateMessagePayloadBytes(msg);
+        });
+
+        if (snap.docs.length > 0) {
+          cursorDoc = snap.docs[snap.docs.length - 1];
+          oldestCursorDocRef.current = cursorDoc;
+        }
+        if (snap.docs.length < OLDER_PAGE_CHUNK_SIZE) {
+          exhausted = true;
+          break;
+        }
+        if (accumulatedBytes >= MESSAGE_LOAD_BYTE_BUDGET || olderBatch.length >= 25) {
+          break;
+        }
       }
+
       hasLoadedOlderHistoryRef.current = true;
-      setHasMoreOlder(snap.docs.length >= OLDER_PAGE_BATCH_SIZE);
+      setHasMoreOlder(!exhausted);
 
       if (olderBatch.length > 0) {
         const el = chatContainerRef.current;
@@ -524,6 +1434,7 @@ const ChatRoomViewComponent: React.FC = () => {
 
   // Smooth pre-fetch near top + unread / scroll-to-bottom tracking (Throttled via rAF)
   const handleScrollChat = () => {
+    notifyScrolling(chatContainerRef.current);
     if (scrollRafIdRef.current !== null) return;
 
     scrollRafIdRef.current = requestAnimationFrame(() => {
@@ -531,11 +1442,11 @@ const ChatRoomViewComponent: React.FC = () => {
       const el = chatContainerRef.current;
       if (!el) return;
 
-      // Pre-fetch 25 older messages cleanly when user approaches top (<= 160px)
+      // Pre-fetch next byte-budget chunk cleanly when user approaches top (<= 160px)
       const now = Date.now();
       if (
         el.scrollTop <= 160 &&
-        hasMoreOlder &&
+        effectiveHasMoreOlder &&
         !isFetchingOlderRef.current &&
         now - lastLoadOlderTimeRef.current > 350
       ) {
@@ -584,27 +1495,48 @@ const ChatRoomViewComponent: React.FC = () => {
   useEffect(() => {
     if (!currentUser) return;
 
-    // Ensure Public Lounge room exists without overwriting custom edits
+    // Ensure Official ClSend Thông báo room exists and migrate legacy metadata cleanly
     const ensurePublicRoom = async () => {
       try {
-        const publicRoomRef = doc(db, 'rooms', 'public-relay-lounge');
+        const publicRoomRef = doc(db, 'rooms', PUBLIC_ANNOUNCEMENT_ROOM_ID);
         const snap = await getDoc(publicRoomRef);
         if (!snap.exists()) {
           await setDoc(publicRoomRef, {
-            id: 'public-relay-lounge',
-            name: 'Đại Sảnh Toàn Cầu (Global Lounge)',
-            code: 'PUBLIC',
+            id: PUBLIC_ANNOUNCEMENT_ROOM_ID,
+            name: 'ClSend Thông báo',
+            code: 'OFFICIAL',
             isPrivate: false,
+            autoWeeklyReset: false,
             createdBy: 'system',
-            createdByName: 'Hệ thống CloudSend',
+            createdByName: 'Hệ thống ClSend',
             ownerId: 'system',
-            ownerName: 'Hệ thống CloudSend',
+            ownerName: 'Hệ thống ClSend',
             avatar: '',
-            avatarColor: '#10b981',
+            avatarColor: '#059669',
             createdAt: '2026-01-01T00:00:00.000Z',
-            description: 'Sảnh kết nối công khai không giới hạn cho mọi thiết bị trên mạng',
+            description: getAnnouncementRoomDesc('vi'),
             members: [],
           });
+        } else {
+          const data = snap.data() as Partial<ChatRoom>;
+          const needsMigration =
+            !data.name ||
+            data.name.includes('Đại Sảnh') ||
+            data.name.includes('Global Lounge') ||
+            data.name.includes('<') ||
+            data.description?.includes('Tự động dịch') ||
+            data.code === 'PUBLIC' ||
+            data.autoWeeklyReset === true;
+          if (needsMigration) {
+            await updateDoc(publicRoomRef, {
+              name: 'ClSend Thông báo',
+              code: 'OFFICIAL',
+              avatar: '',
+              avatarColor: '#059669',
+              autoWeeklyReset: false,
+              description: getAnnouncementRoomDesc('vi'),
+            }).catch(() => {});
+          }
         }
       } catch (err) {
         console.warn('Init public room error:', err);
@@ -642,9 +1574,9 @@ const ChatRoomViewComponent: React.FC = () => {
         setOlderMessages([]);
         setModerationWarning(
           pick(
-            '📢 Phòng chat bạn đang tham gia đã được Chủ phòng giải tán. Bạn đã được chuyển về Đại Sảnh Toàn Cầu.',
-            '📢 The chat room you were in was disbanded by the room owner. You have been moved back to the Global Lounge.',
-            '📢 您所在的聊天室已被房主解散，已为您切换回全球大厅。'
+            '📢 Phòng chat bạn đang tham gia đã được Chủ phòng giải tán. Bạn đã được chuyển về ClSend Thông báo.',
+            '📢 The chat room you were in was disbanded by the room owner. You have been moved back to ClSend Announcements.',
+            '📢 您所在的聊天室已被房主解散，已为您切换回 ClSend 公告。'
           )
         );
         setTimeout(() => setModerationWarning(null), 8000);
@@ -655,17 +1587,20 @@ const ChatRoomViewComponent: React.FC = () => {
   // Maintain real-time member names & avatars map so when any user updates their profile, it immediately reflects across chat messages
   useEffect(() => {
     const names: Record<string, string> = {};
-    const meta: Record<string, { displayName: string; avatarUrl?: string; avatarColor?: string; isDev?: boolean }> = {};
+    const meta: Record<string, { displayName: string; avatarUrl?: string; avatarColor?: string; isDev?: boolean; isWebAdmin?: boolean; equippedBadgeId?: string | null }> = {};
     
     // 1. Current user
     if (currentUser?.uid) {
       const myName = userProfile?.displayName || currentUser.displayName || settings.deviceName || pick('Bạn', 'You', '你');
+      const myIsDev = isDevUser(currentUser.email);
       names[currentUser.uid] = myName;
       meta[currentUser.uid] = {
         displayName: myName,
         avatarUrl: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || undefined,
         avatarColor: userProfile?.avatarColor || settings.avatarColor || '#10b981',
-        isDev: isDevUser(currentUser.email)
+        isDev: myIsDev,
+        isWebAdmin: !myIsDev && Boolean(userProfile?.isWebAdmin),
+        equippedBadgeId: settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null,
       };
     }
 
@@ -679,22 +1614,23 @@ const ChatRoomViewComponent: React.FC = () => {
             displayName: m.displayName,
             avatarUrl: (m as any).customAvatarUrl || undefined,
             avatarColor: m.avatarColor || '#10b981',
-            isDev: Boolean(m.isDev)
+            isDev: Boolean(m.isDev),
+            isWebAdmin: !m.isDev && Boolean(m.isWebAdmin),
           };
         }
       });
     }
 
-    setMemberNamesMap((prev) => ({ ...prev, ...names }));
-    setMemberMetaMap((prev) => ({ ...prev, ...meta }));
-  }, [currentUser?.uid, currentUser?.email, currentUser?.photoURL, userProfile?.displayName, userProfile?.customAvatarUrl, userProfile?.avatarColor, settings.deviceName, settings.customAvatarUrl, settings.avatarColor, rooms, activeRoomId]);
+    setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
+    setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
+  }, [currentUser?.uid, currentUser?.email, currentUser?.photoURL, userProfile?.displayName, userProfile?.customAvatarUrl, userProfile?.avatarColor, userProfile?.isWebAdmin, userProfile?.equippedBadgeId, settings.deviceName, settings.customAvatarUrl, settings.avatarColor, settings.equippedBadgeId, rooms, activeRoomId]);
 
   // Listen to presence collection to keep live names, avatars and online status of all connected peers updated
   useEffect(() => {
     const presenceRef = collection(db, 'presence');
     const unsubscribePresence = onSnapshot(presenceRef, (snapshot) => {
       const names: Record<string, string> = {};
-      const meta: Record<string, { displayName: string; avatarUrl?: string; avatarColor?: string; isDev?: boolean; isOnline?: boolean; lastSeen?: string }> = {};
+      const meta: Record<string, { displayName: string; avatarUrl?: string; avatarColor?: string; isDev?: boolean; isWebAdmin?: boolean; isOnline?: boolean; lastSeen?: string; equippedBadgeId?: string | null }> = {};
       const now = Date.now();
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
@@ -702,6 +1638,7 @@ const ChatRoomViewComponent: React.FC = () => {
         const avatarUrl = data.customAvatarUrl || data.photoURL || undefined;
         const avatarColor = data.avatarColor || '#10b981';
         const isDev = Boolean(data.isDev || isDevUser(data.email));
+        const isWebAdmin = !isDev && Boolean(data.isWebAdmin);
 
         const peerTime = data.lastSeenServer?.toMillis?.() || 
           (data.lastSeenServer?.seconds ? data.lastSeenServer.seconds * 1000 : 0) || 
@@ -711,7 +1648,16 @@ const ChatRoomViewComponent: React.FC = () => {
         const isOnline = peerTime > 0 && Math.abs(now - peerTime) <= 180000 && data.status !== 'offline';
 
         if (displayName) {
-          const item = { displayName, avatarUrl, avatarColor, isDev, isOnline, lastSeen: data.lastSeen };
+          const item = {
+            displayName,
+            avatarUrl,
+            avatarColor,
+            isDev,
+            isWebAdmin,
+            isOnline,
+            lastSeen: data.lastSeen,
+            ...(data.equippedBadgeId !== undefined ? { equippedBadgeId: data.equippedBadgeId } : {}),
+          };
           if (data.uid) {
             names[data.uid] = displayName;
             meta[data.uid] = item;
@@ -723,8 +1669,8 @@ const ChatRoomViewComponent: React.FC = () => {
           meta[docSnap.id] = item;
         }
       });
-      setMemberNamesMap((prev) => ({ ...prev, ...names }));
-      setMemberMetaMap((prev) => ({ ...prev, ...meta }));
+      setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
+      setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
     }, (err) => {
       console.warn('Presence listener notice:', err);
     });
@@ -737,12 +1683,14 @@ const ChatRoomViewComponent: React.FC = () => {
         avatarUrl?: string;
         avatarColor?: string;
         isDev?: boolean;
+        isWebAdmin?: boolean;
         email?: string;
         deviceName?: string;
         deviceType?: string;
         bannerUrl?: string;
         customBio?: string;
         customBadgeText?: string;
+        equippedBadgeId?: string | null;
         createdAt?: string;
       }> = {};
       snapshot.docs.forEach((docSnap) => {
@@ -751,9 +1699,11 @@ const ChatRoomViewComponent: React.FC = () => {
         const avatarUrl = data.customAvatarUrl || data.photoURL || undefined;
         const avatarColor = data.avatarColor || '#10b981';
         const isDev = Boolean(data.isDev || isDevUser(data.email));
+        const isWebAdmin = !isDev && Boolean(data.isWebAdmin);
         const bannerUrl = data.bannerUrl || undefined;
         const customBio = (data.customBio || data.bio || '').replace(/^\$+\s*/, '').replace(/\$/g, '').trim();
         const customBadgeText = data.customBadgeText || undefined;
+        const equippedBadgeId = data.equippedBadgeId !== undefined ? data.equippedBadgeId : undefined;
         const email = data.email || '';
         const deviceName = data.deviceName || '';
         const deviceType = data.deviceType || '';
@@ -765,9 +1715,11 @@ const ChatRoomViewComponent: React.FC = () => {
             avatarUrl, 
             avatarColor, 
             isDev,
+            isWebAdmin,
             bannerUrl,
             customBio,
             customBadgeText,
+            equippedBadgeId,
             email,
             deviceName,
             deviceType,
@@ -781,8 +1733,8 @@ const ChatRoomViewComponent: React.FC = () => {
           }
         }
       });
-      setMemberNamesMap((prev) => ({ ...prev, ...names }));
-      setMemberMetaMap((prev) => ({ ...prev, ...meta }));
+      setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
+      setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
     }, (err) => {
       console.warn('Users listener notice:', err);
     });
@@ -831,13 +1783,15 @@ const ChatRoomViewComponent: React.FC = () => {
             if (change.type === 'added') {
               const data = change.doc.data();
               const msgTime = getMessageTime(data as any);
-              if (
-                !initialMessageIdsRef.current.has(change.doc.id) &&
-                data.senderId !== currentUser.uid &&
-                msgTime > roomMountTimeRef.current + 1500
-              ) {
-                addedExternalCount += 1;
+              if (!initialMessageIdsRef.current.has(change.doc.id)) {
+                liveArrivedMsgIdsRef.current.add(change.doc.id);
                 initialMessageIdsRef.current.add(change.doc.id);
+                if (
+                  data.senderId !== currentUser.uid &&
+                  msgTime > roomMountTimeRef.current + 1500
+                ) {
+                  addedExternalCount += 1;
+                }
               }
             }
           });
@@ -1177,6 +2131,13 @@ const ChatRoomViewComponent: React.FC = () => {
 
   // Process multiple incoming files (via file picker, drag drop, or paste) in parallel for high speed
   const processAndAttachFiles = async (fileList: FileList | File[]) => {
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) {
+      setModerationWarning(
+        pick('🔒 Chỉ Nhà phát triển (DEV) mới có quyền đăng cập nhật trong kênh ClSend Thông báo.', '🔒 Only Developers (DEV) can post in ClSend Announcements.', '🔒 仅开发者 (DEV) 可在 ClSend 公告 频道发布内容。')
+      );
+      setTimeout(() => setModerationWarning(null), 4000);
+      return;
+    }
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
@@ -1226,6 +2187,13 @@ const ChatRoomViewComponent: React.FC = () => {
   const handleCloudFilesSelected = async (chosen: CloudDriveFile[]) => {
     if (!chosen.length) return;
     setIsCloudPickerOpen(false);
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) {
+      setModerationWarning(
+        pick('🔒 Chỉ Nhà phát triển (DEV) mới có quyền đăng cập nhật trong kênh ClSend Thông báo.', '🔒 Only Developers (DEV) can post in ClSend Announcements.', '🔒 仅开发者 (DEV) 可在 ClSend 公告 频道发布内容。')
+      );
+      setTimeout(() => setModerationWarning(null), 4000);
+      return;
+    }
 
     const isPublicRoom = activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true);
     const blockedNames: string[] = [];
@@ -1298,6 +2266,7 @@ const ChatRoomViewComponent: React.FC = () => {
 
   // Handle drag & drop over chat
   const handleChatDragOver = (e: React.DragEvent) => {
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) return;
     e.preventDefault();
     e.stopPropagation();
     if (!isDraggingOverChat) {
@@ -1316,6 +2285,7 @@ const ChatRoomViewComponent: React.FC = () => {
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOverChat(false);
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) return;
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       processAndAttachFiles(e.dataTransfer.files);
@@ -1324,6 +2294,7 @@ const ChatRoomViewComponent: React.FC = () => {
 
   // Handle pasting images from clipboard directly in input (Ctrl+V / Cmd+V)
   const handleChatPaste = (e: React.ClipboardEvent) => {
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) return;
     const items = e.clipboardData?.items;
     if (!items) return;
 
@@ -1348,13 +2319,23 @@ const ChatRoomViewComponent: React.FC = () => {
     if (e) e.preventDefault();
     if (!currentUser) return;
 
+    const isAnnouncementRoom = activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID;
+    const isSenderDev = isDevUser(currentUser.email);
+    if (isAnnouncementRoom && !isSenderDev) {
+      setModerationWarning(
+        pick('🔒 Chỉ Nhà phát triển (DEV) mới có quyền đăng cập nhật trong kênh ClSend Thông báo.', '🔒 Only Developers (DEV) can post in ClSend Announcements.', '🔒 仅开发者 (DEV) 可在 ClSend 公告 频道发布内容。')
+      );
+      setTimeout(() => setModerationWarning(null), 4000);
+      return;
+    }
+
     const rawTextOriginal = typeof customText === 'string' ? customText : inputText;
     if (!rawTextOriginal.trim() && attachments.length === 0) return;
 
-    const isPublicRoom = activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true);
+    const isPublicRoom = isAnnouncementRoom || (activeRoom && activeRoom.isPrivate !== true);
 
     if (isPublicRoom && isCompressing) {
-      setModerationWarning(pick('⏳ AI đang kiểm tra an toàn hình ảnh trước khi gửi lên Đại Sảnh Toàn Cầu...', '⏳ AI is verifying image safety before sending to Global Lounge...', '⏳ AI 正在发送至全球大厅前检查图片安全性...'));
+      setModerationWarning(pick('⏳ AI đang kiểm tra an toàn hình ảnh trước khi gửi...', '⏳ AI is verifying image safety before sending...', '⏳ AI 正在发送前检查图片安全性...'));
       setTimeout(() => setModerationWarning(null), 3000);
       return;
     }
@@ -1429,6 +2410,10 @@ const ChatRoomViewComponent: React.FC = () => {
     setAttachments([]);
     setSelfDestructMode('off');
     setShowSelfDestructMenu(false);
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
     try {
       localStorage.removeItem(`cloudsend_chat_draft_${activeRoomId}`);
     } catch {}
@@ -1442,7 +2427,8 @@ const ChatRoomViewComponent: React.FC = () => {
     await yieldToMain();
 
     const sanitizedInput = sanitizeDisplayText(rawTextOriginal);
-    const { cleanText, hasProfanity, detectedList } = isPublicRoom
+    const shouldCensorInput = isPublicRoom && !isAnnouncementRoom;
+    const { cleanText, hasProfanity, detectedList } = shouldCensorInput
       ? censorProfanity(sanitizedInput)
       : { cleanText: sanitizedInput, hasProfanity: false, detectedList: [] };
     const textToSend = cleanText;
@@ -1462,6 +2448,13 @@ const ChatRoomViewComponent: React.FC = () => {
     const effectiveTimeMs = Date.now();
     const effectiveIso = new Date(effectiveTimeMs).toISOString();
     const isDev = isDevUser(currentUser.email);
+    const myIsWebAdmin = !isDev && Boolean(userProfile?.isWebAdmin);
+    const myBadgeId =
+      resolveEffectiveBadge({
+        equippedBadgeId: settings?.equippedBadgeId ?? userProfile?.equippedBadgeId,
+        isDev,
+        isWebAdmin: myIsWebAdmin,
+      })?.id || null;
 
     // Prepare safe attachments
     const safeAttachments = attachmentsToSend.map(att => ({
@@ -1480,6 +2473,7 @@ const ChatRoomViewComponent: React.FC = () => {
       senderDevice: settings.deviceName,
       senderAvatar: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || '',
       senderAvatarColor: userProfile?.avatarColor || settings.avatarColor || '#10b981',
+      senderBadgeId: myBadgeId,
       text: wrapSecureBase64Message(textToSend),
       rawText: wrapSecureBase64Message(rawTextOriginal),
       hasProfanity: hasProfanity,
@@ -1489,6 +2483,14 @@ const ChatRoomViewComponent: React.FC = () => {
       serverTimestamp: serverTimestamp(),
       clientTempId: tempId,
       isDevMessage: isDev,
+      isWebAdminMessage: myIsWebAdmin,
+      ...(isAnnouncementRoom
+        ? {
+            updateLevel: announcementUpdateLevel,
+            sourceLang: currentLang,
+            translations: textToSend.trim() ? { [currentLang]: textToSend.trim() } : {},
+          }
+        : {}),
     };
 
     if (isSelfDestruct) {
@@ -1522,6 +2524,36 @@ const ChatRoomViewComponent: React.FC = () => {
       const sanitizedPayload = cleanFirestoreObject(messagePayload);
       const docRef = await addDoc(collection(db, 'rooms', activeRoomId, 'messages'), sanitizedPayload);
 
+      // Auto-translate official announcement into all 33 languages in the background (zero commands needed)
+      if (isAnnouncementRoom && textToSend.trim()) {
+        const sourceText = textToSend.trim();
+        const initialLang = currentLang;
+        translateAnnouncementAllLanguages(sourceText)
+          .then((allTranslations) => {
+            const mergedTranslations = {
+              ...allTranslations,
+              [initialLang]: allTranslations[initialLang] || sourceText,
+            };
+            updateDoc(doc(db, 'rooms', activeRoomId, 'messages', docRef.id), {
+              translations: mergedTranslations,
+            }).catch(() => {});
+          })
+          .catch(() => {});
+      }
+
+      // Track achievement progress for messages & attachments
+      const achievementHints = { isDev, isWebAdmin: myIsWebAdmin };
+      if (textToSend.trim()) {
+        trackAchievementActivity(currentUser.uid, 'message', 1, achievementHints).catch(() => {});
+      }
+      if (safeAttachments.length > 0) {
+        const gifCount = safeAttachments.filter((a) => isGifFile(a.name || a.url || '', a.type)).length;
+        if (gifCount > 0) {
+          trackAchievementActivity(currentUser.uid, 'gif', gifCount, achievementHints).catch(() => {});
+        }
+        trackAchievementActivity(currentUser.uid, 'file', safeAttachments.length, achievementHints).catch(() => {});
+      }
+
       // Audit archiving in background
       setDoc(doc(db, 'rooms', activeRoomId, 'audit_messages', docRef.id), {
         ...sanitizedPayload,
@@ -1538,8 +2570,8 @@ const ChatRoomViewComponent: React.FC = () => {
       setTimeout(() => setModerationWarning(null), 4000);
     }
 
-    // 5. Background AI safety audit (only in public rooms to save tokens)
-    if (sanitizedInput && sanitizedInput.length >= 2 && isPublicRoom) {
+    // 5. Background AI safety audit (only in non-announcement public rooms to save tokens)
+    if (sanitizedInput && sanitizedInput.length >= 2 && isPublicRoom && !isAnnouncementRoom) {
       checkContentWithAI(sanitizedInput, currentUser?.email || undefined, currentUser?.uid)
         .then(aiCheck => {
           if (aiCheck?.isFlagged && (aiCheck.severity === 'high' || aiCheck.severity === 'critical')) {
@@ -1553,6 +2585,118 @@ const ChatRoomViewComponent: React.FC = () => {
           }
         })
         .catch(() => {});
+    }
+  };
+
+  // Send 1-click GIF from User GIF Shelf directly into chat
+  const handleSendGif = async (gif: UserGifItem) => {
+    if (!currentUser) return;
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser.email)) {
+      setModerationWarning(
+        pick('🔒 Chỉ Nhà phát triển (DEV) mới có quyền đăng cập nhật trong kênh ClSend Thông báo.', '🔒 Only Developers (DEV) can post in ClSend Announcements.', '🔒 仅开发者 (DEV) 可在 ClSend 公告 频道发布内容。')
+      );
+      setTimeout(() => setModerationWarning(null), 4000);
+      return;
+    }
+
+    const isPublicRoom = activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true);
+    if (isPublicRoom && !gif.aiVerifiedSafe) {
+      const checkSrc = gif.url || gif.data || '';
+      if (checkSrc) {
+        const imgMod = await moderateUploadedImage(checkSrc, gif.name);
+        if (!imgMod.safe) {
+          playShieldAlertSound();
+          setModerationWarning(
+            imgMod.reason ||
+              pick(
+                '🚫 Ảnh GIF này không phù hợp với Đại Sảnh Toàn Cầu.',
+                '🚫 This GIF violates Global Lounge safety rules.',
+                '🚫 此 GIF 不符合全球大厅安全规范。'
+              )
+          );
+          setTimeout(() => setModerationWarning(null), 7000);
+          return;
+        }
+      }
+    }
+
+    if (settings.soundEnabled) {
+      requestAnimationFrame(() => playSendSound());
+    }
+
+    const tempId = 'temp-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
+    const effectiveTimeMs = Date.now();
+    const effectiveIso = new Date(effectiveTimeMs).toISOString();
+    const isDev = isDevUser(currentUser.email);
+    const myIsWebAdmin = !isDev && Boolean(userProfile?.isWebAdmin);
+    const myBadgeId =
+      resolveEffectiveBadge({
+        equippedBadgeId: settings?.equippedBadgeId ?? userProfile?.equippedBadgeId,
+        isDev,
+        isWebAdmin: myIsWebAdmin,
+      })?.id || null;
+
+    const gifAtt: ChatAttachment = {
+      name: gif.name || 'animated.gif',
+      size: gif.size || 0,
+      type: 'image/gif',
+      data: gif.data && gif.data.length < 500000 ? gif.data : '',
+      url: gif.url && gif.url.length < 700000 ? gif.url : undefined,
+      aiVerifiedSafe: true,
+    };
+
+    const messagePayload: any = {
+      roomId: activeRoomId,
+      senderId: currentUser.uid,
+      senderName: userProfile?.displayName || settings.deviceName || pick('Người dùng', 'User', '用户'),
+      senderEmail: currentUser.email || userProfile?.email || '',
+      senderDevice: settings.deviceName,
+      senderAvatar: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || '',
+      senderAvatarColor: userProfile?.avatarColor || settings.avatarColor || '#10b981',
+      senderBadgeId: myBadgeId,
+      text: '',
+      fileName: gifAtt.name,
+      fileSize: gifAtt.size,
+      fileType: 'image/gif',
+      fileData: gifAtt.data || '',
+      ...(gifAtt.url ? { fileUrl: gifAtt.url } : {}),
+      attachments: [gifAtt],
+      createdAt: effectiveIso,
+      timestamp: effectiveTimeMs,
+      serverTimestamp: serverTimestamp(),
+      clientTempId: tempId,
+      isDevMessage: isDev,
+      isWebAdminMessage: myIsWebAdmin,
+    };
+
+    const optimisticMessage: ChatMessage = {
+      id: tempId,
+      ...messagePayload,
+      serverTimestamp: null,
+    };
+    setRecentMessages((prev) => [...prev.filter((m) => m.id !== tempId), optimisticMessage]);
+    requestAnimationFrame(() => scrollToBottom(true));
+
+    try {
+      const sanitizedPayload = cleanFirestoreObject(messagePayload);
+      const docRef = await addDoc(collection(db, 'rooms', activeRoomId, 'messages'), sanitizedPayload);
+      trackAchievementActivity(currentUser.uid, 'gif', 1, {
+        isDev,
+        isWebAdmin: myIsWebAdmin,
+      }).catch(() => {});
+      setDoc(doc(db, 'rooms', activeRoomId, 'audit_messages', docRef.id), {
+        ...sanitizedPayload,
+        id: docRef.id,
+        archivedAt: effectiveIso,
+        isDeletedBySender: false,
+      }).catch(() => {});
+    } catch (err) {
+      console.error('Send GIF error:', err);
+      setRecentMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setModerationWarning(
+        pick('Không thể gửi GIF, vui lòng thử lại.', 'Failed to send GIF. Please try again.', '发送 GIF 失败，请重试。')
+      );
+      setTimeout(() => setModerationWarning(null), 4000);
     }
   };
 
@@ -1601,6 +2745,7 @@ const ChatRoomViewComponent: React.FC = () => {
 
     const roomId = `room-${Date.now()}`;
     const isCreatorDev = isDevUser(currentUser.email);
+    const isCreatorWebAdmin = !isCreatorDev && Boolean(userProfile?.isWebAdmin);
     const creatorMember: RoomMember = {
       uid: currentUser.uid,
       displayName: userProfile?.displayName || currentUser.displayName || pick('Trưởng phòng', 'Room Owner', '房主'),
@@ -1609,7 +2754,8 @@ const ChatRoomViewComponent: React.FC = () => {
       role: 'owner',
       joinedAt: new Date().toISOString(),
       email: currentUser.email || '',
-      isDev: isCreatorDev
+      isDev: isCreatorDev,
+      isWebAdmin: isCreatorWebAdmin,
     };
 
     const randomCode = Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -1633,6 +2779,10 @@ const ChatRoomViewComponent: React.FC = () => {
       };
 
       await setDoc(doc(db, 'rooms', roomId), roomPayload);
+      trackAchievementActivity(currentUser.uid, 'room_join_or_create', 1, {
+        isDev: isCreatorDev,
+        isWebAdmin: isCreatorWebAdmin,
+      }).catch(() => {});
       setActiveRoomId(roomId);
       setShowCreateModal(false);
       setNewRoomName('');
@@ -1673,6 +2823,7 @@ const ChatRoomViewComponent: React.FC = () => {
 
       if (!isAlreadyMember && currentUser) {
         const isDev = isDevUser(currentUser.email);
+        const myIsWebAdmin = !isDev && Boolean(userProfile?.isWebAdmin);
         const newMember: RoomMember = {
           uid: currentUser.uid,
           displayName: userProfile?.displayName || currentUser.displayName || pick('Thành viên', 'Member', '成员'),
@@ -1681,7 +2832,8 @@ const ChatRoomViewComponent: React.FC = () => {
           role: 'member', // Là thành viên
           joinedAt: new Date().toISOString(),
           email: currentUser.email || '',
-          isDev: isDev
+          isDev: isDev,
+          isWebAdmin: myIsWebAdmin,
         };
 
         try {
@@ -1689,6 +2841,10 @@ const ChatRoomViewComponent: React.FC = () => {
             members: [...existingMembers, newMember],
             membersCount: existingMembers.length + 1
           });
+          trackAchievementActivity(currentUser.uid, 'room_join_or_create', 1, {
+            isDev,
+            isWebAdmin: myIsWebAdmin,
+          }).catch(() => {});
         } catch (err) {
           console.warn('Update room members error:', err);
         }
@@ -1709,19 +2865,68 @@ const ChatRoomViewComponent: React.FC = () => {
   };
 
   // Filter visible rooms: all public rooms, and private rooms where user is member or creator
-  const visibleRooms = rooms.filter(room => {
-    if (room.id === 'public-relay-lounge' || room.isPrivate === false) return true;
-    if (!currentUser) return false;
-    const isOwner = room.ownerId === currentUser.uid || room.createdBy === currentUser.uid;
-    const isMember = (room.members || []).some(m => m.uid === currentUser.uid);
-    return isOwner || isMember;
-  });
+  const visibleRooms = useMemo(() => {
+    return rooms.filter(room => {
+      if (room.id === 'public-relay-lounge' || room.isPrivate === false) return true;
+      if (!currentUser) return false;
+      const isOwner = room.ownerId === currentUser.uid || room.createdBy === currentUser.uid;
+      const isMember = (room.members || []).some(m => m.uid === currentUser.uid);
+      return isOwner || isMember;
+    });
+  }, [rooms, currentUser?.uid]);
 
-  const activeRoom = rooms.find(r => r.id === activeRoomId) || rooms[0];
+  const activeRoom = useMemo(
+    () => rooms.find(r => r.id === activeRoomId) || rooms[0],
+    [rooms, activeRoomId]
+  );
 
-  // Auto maintenance for DEV / rooms with weekly auto-reset
+  const { visibleMessages, effectiveHasMoreOlder } = useMemo(() => {
+    const cleanOlder = olderMessages.filter((m) => !m.deletedBySender && !m.isDeletedBySender);
+    const cleanRecent = recentMessages.filter((m) => !m.deletedBySender && !m.isDeletedBySender);
+    const liveSlice = sliceMessagesByByteBudget(cleanRecent, liveByteAllowance, {
+      alwaysIncludeIds: liveArrivedMsgIdsRef.current,
+      minMessages: 3,
+      maxMessages: 40,
+    });
+
+    const map = new Map<string, ChatMessage>();
+    for (const m of cleanOlder) map.set(m.id, m);
+    for (const m of liveSlice.visible) map.set(m.id, m);
+    const merged = Array.from(map.values());
+    merged.sort((a, b) => {
+      const timeA = getMessageTime(a);
+      const timeB = getMessageTime(b);
+      if (timeA !== timeB) return timeA - timeB;
+      const strA = a.createdAt || '';
+      const strB = b.createdAt || '';
+      if (strA !== strB) return strA.localeCompare(strB);
+      return a.id.localeCompare(b.id);
+    });
+
+    return {
+      visibleMessages: merged,
+      effectiveHasMoreOlder: hasMoreOlder || liveSlice.hiddenOlderCount > 0,
+    };
+  }, [olderMessages, recentMessages, liveByteAllowance, hasMoreOlder]);
+
+  const handleLoadOlderRef = useRef(handleLoadOlderMessages);
+  handleLoadOlderRef.current = handleLoadOlderMessages;
+  const onLoadOlderStable = useCallback(() => handleLoadOlderRef.current(), []);
+
+  const handleDeleteMessageRef = useRef(handleDeleteMessage);
+  handleDeleteMessageRef.current = handleDeleteMessage;
+  const onDeleteMessageStable = useCallback((id: string) => handleDeleteMessageRef.current(id), []);
+
+  const onReportMessageStable = useCallback((msg: ChatMessage) => setReportingMessage(msg), []);
+  const onOpenSelfDestructStable = useCallback((msg: ChatMessage) => setActiveDestructMessage(msg), []);
+  const onOpenUserProfileStable = useCallback((anchor: any, profileUser: any) => {
+    setProfileAnchor(anchor);
+    setSelectedProfileUser(profileUser);
+  }, []);
+
+  // Auto maintenance for DEV / non-announcement rooms with weekly auto-reset
   useEffect(() => {
-    if (!currentUser || !activeRoomId || !isDevUser(currentUser.email)) return;
+    if (!currentUser || !activeRoomId || activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID || !isDevUser(currentUser.email)) return;
     if (activeRoom && (activeRoom as any).autoWeeklyReset) {
       autoPruneWeeklyMessages(activeRoomId).catch(() => {});
     }
@@ -1791,12 +2996,12 @@ const ChatRoomViewComponent: React.FC = () => {
                 {/* Room Avatar thumbnail */}
                 <div 
                   className="w-9 h-9 rounded-xl flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0 border border-white/10 overflow-hidden"
-                  style={{ backgroundColor: room.avatarColor || '#10b981' }}
+                  style={{ backgroundColor: room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : (room.avatarColor || '#10b981') }}
                 >
-                  {room.avatar ? (
+                  {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                    <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt={getAnnouncementRoomTitle(currentLang)} className="w-full h-full object-cover" />
+                  ) : room.avatar ? (
                     <img src={room.avatar} alt={room.name} className="w-full h-full object-cover" />
-                  ) : room.id === 'public-relay-lounge' ? (
-                    <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt="Đại Sảnh Toàn Cầu" className="w-full h-full object-cover" />
                   ) : (
                     <span>{(room.name || 'P').charAt(0).toUpperCase()}</span>
                   )}
@@ -1804,14 +3009,15 @@ const ChatRoomViewComponent: React.FC = () => {
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {room.isPrivate !== false && room.id !== 'public-relay-lounge' && (
+                    {room.isPrivate !== false && room.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && (
                       <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     )}
                     <span className="font-semibold text-sm truncate">
-                      {room.id === 'public-relay-lounge' ? t('chat.public_lounge') : room.name}
+                      {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : room.name}
                     </span>
-                    {room.id === 'public-relay-lounge' ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono">
+                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono inline-flex items-center gap-1">
+                        <Megaphone className="w-2.5 h-2.5" />
                         {t('chat.public')}
                       </span>
                     ) : isOwner ? (
@@ -1826,7 +3032,7 @@ const ChatRoomViewComponent: React.FC = () => {
                     )}
                   </div>
                   <p className="text-xs text-slate-400 truncate mt-0.5">
-                    {room.id === 'public-relay-lounge' ? t('chat.global_lounge_desc') : (room.description || (room.isPrivate !== false ? pick('Mã riêng tư: {code}', 'Private code: {code}', '私密代码：{code}').replace('{code}', room.code || '') : pick('Phòng cộng đồng', 'Community room', '社区聊天室')))}
+                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomDesc(currentLang) : (room.description || (room.isPrivate !== false ? pick('Mã riêng tư: {code}', 'Private code: {code}', '私密代码：{code}').replace('{code}', room.code || '') : pick('Phòng cộng đồng', 'Community room', '社区聊天室')))}
                   </p>
                 </div>
                 {room.isPrivate !== false && room.id !== 'public-relay-lounge' && (
@@ -1878,14 +3084,14 @@ const ChatRoomViewComponent: React.FC = () => {
               {/* Room Avatar in Header - Before the Room Title */}
               <div 
                 className="w-10 h-10 rounded-2xl flex items-center justify-center text-white font-bold text-base shadow-md shrink-0 border border-white/10 overflow-hidden relative cursor-pointer group"
-                style={{ backgroundColor: activeRoom.avatarColor || '#10b981' }}
+                style={{ backgroundColor: activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : (activeRoom.avatarColor || '#10b981') }}
                 onClick={() => setShowRoomDetails(true)}
                 title={pick('Xem & Chỉnh sửa thông tin phòng (nút i)', 'View & Edit Room Details (i button)', '查看与编辑房间信息 (i 按钮)')}
               >
-                {activeRoom.avatar ? (
+                {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                  <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt={getAnnouncementRoomTitle(currentLang)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                ) : activeRoom.avatar ? (
                   <img src={activeRoom.avatar} alt={activeRoom.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                ) : activeRoom.id === 'public-relay-lounge' ? (
-                  <img src={DEFAULT_GLOBAL_LOUNGE_AVATAR} alt={t('chat.public_lounge')} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                 ) : (
                   <span>{(activeRoom.name || 'P').charAt(0).toUpperCase()}</span>
                 )}
@@ -1894,9 +3100,9 @@ const ChatRoomViewComponent: React.FC = () => {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm sm:text-base font-bold text-white truncate">
-                    {activeRoom.id === 'public-relay-lounge' ? t('chat.public_lounge') : activeRoom.name}
+                    {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : activeRoom.name}
                   </h2>
-                  {activeRoom.isPrivate !== false && activeRoom.id !== 'public-relay-lounge' && (
+                  {activeRoom.isPrivate !== false && activeRoom.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && (
                     <button
                       type="button"
                       onClick={() => handleCopyRoomCode(activeRoom.code)}
@@ -1909,7 +3115,7 @@ const ChatRoomViewComponent: React.FC = () => {
                   )}
                 </div>
                 <p className="text-[11px] sm:text-xs text-slate-400 truncate mt-0.5">
-                  {activeRoom.id === 'public-relay-lounge' ? t('chat.global_lounge_desc') : (activeRoom.description || (activeRoom.isPrivate !== false ? pick('Phòng riêng tư bảo mật', 'Private secure room', '私密安全房间') : pick('Sảnh kết nối công khai', 'Public connection lounge', '公共连接大厅')))}
+                  {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomDesc(currentLang) : (activeRoom.description || (activeRoom.isPrivate !== false ? pick('Phòng riêng tư bảo mật', 'Private secure room', '私密安全房间') : pick('Sảnh kết nối công khai', 'Public connection lounge', '公共连接大厅')))}
                 </p>
               </div>
             </div>
@@ -1942,622 +3148,58 @@ const ChatRoomViewComponent: React.FC = () => {
         )}
 
         {/* Message Feed */}
-        <div 
-          ref={chatContainerRef}
-          onScroll={handleScrollChat}
-          className="flex-1 chat-scroll-container p-3 sm:p-4 space-y-3 relative"
-        >
-          {(() => {
-            const visibleMessages = messages.filter(m => !m.deletedBySender && !m.isDeletedBySender);
+        <div className="flex-1 min-h-0 relative flex flex-col">
+          <div 
+            ref={chatContainerRef}
+            onScroll={handleScrollChat}
+            className="flex-1 chat-scroll-container p-3 sm:p-4 space-y-3"
+          >
+            <ChatMessageFeed
+              visibleMessages={visibleMessages}
+              isLoadingOlder={isLoadingOlder}
+              hasMoreOlder={effectiveHasMoreOlder}
+              isInitialLoadingMessages={isInitialLoadingMessages}
+              activeRoomId={activeRoomId}
+              activeRoom={activeRoom}
+              currentUserUid={currentUser?.uid}
+              currentUserEmail={currentUser?.email}
+              currentUserPhotoURL={currentUser?.photoURL}
+              userProfileDisplayName={userProfile?.displayName}
+              userProfileAvatarUrl={userProfile?.customAvatarUrl}
+              userProfileAvatarColor={userProfile?.avatarColor}
+              userProfileIsWebAdmin={userProfile?.isWebAdmin}
+              userProfileEquippedBadgeId={userProfile?.equippedBadgeId}
+              settingsAvatarUrl={settings?.customAvatarUrl}
+              settingsAvatarColor={settings?.avatarColor}
+              settingsEquippedBadgeId={settings?.equippedBadgeId}
+              memberMetaMap={memberMetaMap}
+              memberNamesMap={memberNamesMap}
+              roomMediaGalleryRef={roomMediaGalleryRef}
+              currentLang={currentLang}
+              t={t}
+              onLoadOlder={onLoadOlderStable}
+              onDeleteMessage={onDeleteMessageStable}
+              onReportMessage={onReportMessageStable}
+              onOpenSelfDestruct={onOpenSelfDestructStable}
+              onOpenUserProfile={onOpenUserProfileStable}
+            />
+            <div ref={messagesEndRef} />
+          </div>
 
-            return (
-              <>
-                {/* Discord / Zalo / Messenger smooth history status bar */}
-                {isLoadingOlder ? (
-                  <div className="py-2 flex items-center justify-center text-xs text-slate-400 gap-2 select-none">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                    <span>{t('chat.loading_older')}</span>
-                  </div>
-                ) : hasMoreOlder ? (
-                  <div className="py-1.5 flex items-center justify-center select-none">
-                    <button
-                      type="button"
-                      onClick={handleLoadOlderMessages}
-                      className="px-3 py-1 rounded-full bg-slate-800/80 hover:bg-slate-700/90 border border-slate-700/70 text-[11px] font-medium text-slate-300 hover:text-emerald-300 shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <History className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>{t('chat.load_older_10')}</span>
-                    </button>
-                  </div>
-                ) : visibleMessages.length > 0 ? (
-                  <div className="py-2 text-center text-xs text-slate-500 font-medium select-none border-b border-slate-800/60 mb-2 flex items-center justify-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t('chat.reached_beginning')}</span>
-                  </div>
-                ) : null}
-
-                {/* Shimmer Skeleton on Uncached Room Initial Fetch */}
-                {isInitialLoadingMessages && visibleMessages.length === 0 ? (
-                  <div className="py-4 space-y-4 animate-pulse">
-                    {[0, 1, 2, 3, 4].map((row) => (
-                      <div key={row} className={`flex flex-col ${row % 2 === 1 ? 'items-end' : 'items-start'} gap-1.5`}>
-                        <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-slate-800" />
-                          <div className="h-3 w-24 rounded bg-slate-800" />
-                        </div>
-                        <div className={`h-10 rounded-2xl bg-slate-800/70 ${row % 2 === 0 ? 'w-64' : 'w-48'}`} />
-                      </div>
-                    ))}
-                  </div>
-                ) : visibleMessages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-slate-800 text-emerald-400 flex items-center justify-center shadow-inner">
-                      <MessagesSquare className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <p className="text-sm sm:text-base font-semibold text-slate-200">
-                        {t('chat.empty')}
-                      </p>
-                      <p className="text-xs text-slate-500 max-w-sm mt-1">
-                        {pickLang(currentLang, 'Gửi tin nhắn hoặc đính kèm tệp tin bên dưới để bắt đầu cuộc trò chuyện!', 'Send a message or drop files below to start the conversation!', '在下方发送消息或拖放文件即可开始对话！')}
-                      </p>
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Messages Map with Group Date Timeline Dividers */}
-                {visibleMessages.map((msg, index) => {
-                  const isMe = msg.senderId === currentUser?.uid;
-                  const isDevMsg = !!(msg.isDevMessage || isDevUser(msg.senderEmail) || (msg.senderName && msg.senderName.includes('DEV')));
-                  const isWarned = !!(msg.hasProfanity || msg.hasWarning || msg.isReported);
-
-                  // Group Date Timeline Divider calculation
-                  const currentDateKey = getGroupDateKey(msg.createdAt);
-                  const prevDateKey = index > 0 ? getGroupDateKey(visibleMessages[index - 1].createdAt) : null;
-                  const showDateHeader = index === 0 || currentDateKey !== prevDateKey;
-
-                  // Collect all attachments from message (supports multiple attachments & legacy single file format)
-                  const msgAttachments: ChatAttachment[] = [];
-                  if (msg.attachments && msg.attachments.length > 0) {
-                    msgAttachments.push(...msg.attachments);
-                  } else if (msg.fileData || msg.fileUrl) {
-                    msgAttachments.push({
-                      name: msg.fileName || 'file',
-                      size: msg.fileSize || 0,
-                      type: msg.fileType || 'application/octet-stream',
-                      data: msg.fileData || '',
-                      url: msg.fileUrl
-                    });
-                  }
-
-                  const imageAttachments = msgAttachments.filter(a => isImageFile(a));
-                  const videoAttachments = msgAttachments.filter(a => isVideoFile(a));
-                  const otherAttachments = msgAttachments.filter(a => !isImageFile(a) && !isVideoFile(a));
-
-                  return (
-                    <React.Fragment key={msg.id || `msg_${index}`}>
-                      {/* Group Date Timeline Divider */}
-                      {showDateHeader && (
-                        <div className="flex items-center justify-center my-3 select-none">
-                          <div className="px-3.5 py-1 rounded-full bg-slate-800/90 border border-slate-700/80 text-[11px] font-semibold text-slate-300 shadow-sm flex items-center gap-1.5 backdrop-blur-sm">
-                            <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>{formatGroupDateHeader(msg.createdAt)}</span>
-                          </div>
-                        </div>
-                      )}
-
-                      <div
-                        className={`chat-bubble-item flex flex-col ${isMe ? 'items-end' : 'items-start'} group animate-message-enter`}
-                      >
-                  {/* Sender Header with Avatar on top of chat frame like Discord & Zalo */}
-                  {(() => {
-                    const senderMeta = memberMetaMap[msg.senderId] || memberMetaMap[msg.senderDevice];
-                    const effectiveAvatarUrl = msg.senderAvatar || (isMe ? (userProfile?.customAvatarUrl || settings?.customAvatarUrl || currentUser?.photoURL) : senderMeta?.avatarUrl);
-                    const effectiveAvatarColor = msg.senderAvatarColor || (isMe ? (userProfile?.avatarColor || settings?.avatarColor || '#10b981') : (senderMeta?.avatarColor || '#10b981'));
-                    const senderDisplayName = isMe 
-                      ? (memberNamesMap[currentUser?.uid || ''] || userProfile?.displayName || pick('Bạn', 'You', '你')) 
-                      : (memberNamesMap[msg.senderId] || senderMeta?.displayName || msg.senderName || pick('Người dùng', 'User', '用户'));
-                    const initialChar = (senderDisplayName.trim().charAt(0) || 'U').toUpperCase();
-
-                    return (
-                      <div className={`flex items-center gap-2 mb-1 px-1 text-[11px] text-slate-400 flex-wrap ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
-                        {/* Avatar on top of chat frame */}
-                        <div 
-                          className={`relative shrink-0 select-none group/avatar transition-transform ${isMe ? '' : 'cursor-pointer hover:scale-105'}`}
-                          onClick={(e) => {
-                            // UX Filter Logic: Chặn tài khoản chính (Current User), hoàn toàn im lặng, chỉ kích hoạt cho người khác
-                            if (isMe || (currentUser?.uid && msg.senderId === currentUser.uid)) return;
-
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setProfileAnchor({
-                              top: rect.top,
-                              bottom: rect.bottom,
-                              left: rect.left,
-                              right: rect.right,
-                              width: rect.width,
-                              height: rect.height,
-                              isRightHalf: false,
-                              isMe: false
-                            });
-                            setSelectedProfileUser({
-                              uid: msg.senderId || msg.senderDevice,
-                              displayName: senderDisplayName,
-                              email: senderMeta?.email || msg.senderEmail || '',
-                              avatarUrl: effectiveAvatarUrl,
-                              avatarColor: effectiveAvatarColor,
-                              isDev: isDevMsg,
-                              isOnline: isMe || Boolean(senderMeta?.isOnline),
-                              deviceName: senderMeta?.deviceName || msg.senderDevice,
-                              deviceType: senderMeta?.deviceType,
-                              createdAt: senderMeta?.createdAt,
-                              bannerUrl: senderMeta?.bannerUrl,
-                              customBio: senderMeta?.customBio || (senderMeta as any)?.bio,
-                              customBadgeText: senderMeta?.customBadgeText,
-                              isMe: false
-                            });
-                          }}
-                          title={isMe ? undefined : pick("Xem hồ sơ cá nhân", "View user profile", "查看个人资料")}
-                        >
-                          {effectiveAvatarUrl ? (
-                            <img
-                              src={effectiveAvatarUrl}
-                              alt={senderDisplayName}
-                              className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover ring-1 ring-slate-700/80 shadow-xs"
-                            />
-                          ) : (
-                            <div
-                              className="w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center font-bold text-white text-[10px] shadow-xs ring-1 ring-white/10"
-                              style={{ backgroundColor: effectiveAvatarColor }}
-                            >
-                              {initialChar}
-                            </div>
-                          )}
-                          {isDevMsg ? (
-                            <span
-                              className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-gradient-to-tr from-amber-500 to-amber-300 rounded-full flex items-center justify-center shadow-xs ring-1 ring-slate-900"
-                              title={pick("DEV Chính Chủ", "Official DEV", "官方 DEV")}
-                            >
-                              <Crown className="w-2 h-2 text-slate-950 fill-slate-950" />
-                            </span>
-                          ) : (isMe || senderMeta?.isOnline) ? (
-                            <span
-                              className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-500 rounded-full ring-2 ring-slate-900 shadow-xs"
-                              title={pick("Đang hoạt động (Online - Thời gian sống 3p)", "Online (3m active TTL)", "在线（3 分钟活跃）")}
-                            />
-                          ) : null}
-                        </div>
-
-                        {/* Sender Name / DEV Badge */}
-                        {isDevMsg ? (
-                          <div
-                            className={`flex items-center gap-1.5 flex-wrap ${isMe ? '' : 'cursor-pointer hover:underline'}`}
-                            onClick={(e) => {
-                              if (isMe || (currentUser?.uid && msg.senderId === currentUser.uid)) return;
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              setProfileAnchor({
-                                top: rect.top,
-                                bottom: rect.bottom,
-                                left: rect.left,
-                                right: rect.right,
-                                width: rect.width,
-                                height: rect.height,
-                                isRightHalf: false,
-                                isMe: false
-                              });
-                              setSelectedProfileUser({
-                                uid: msg.senderId || msg.senderDevice,
-                                displayName: senderDisplayName,
-                                email: senderMeta?.email || msg.senderEmail || '',
-                                avatarUrl: effectiveAvatarUrl,
-                                avatarColor: effectiveAvatarColor,
-                                isDev: isDevMsg,
-                                isOnline: isMe || Boolean(senderMeta?.isOnline),
-                                deviceName: senderMeta?.deviceName || msg.senderDevice,
-                                deviceType: senderMeta?.deviceType,
-                                createdAt: senderMeta?.createdAt,
-                                bannerUrl: senderMeta?.bannerUrl,
-                                customBio: senderMeta?.customBio || (senderMeta as any)?.bio,
-                                customBadgeText: senderMeta?.customBadgeText,
-                                isMe: false
-                              });
-                            }}
-                          >
-                            <span className="font-extrabold text-xs bg-gradient-to-r from-amber-300 via-emerald-300 to-teal-300 bg-clip-text text-transparent truncate max-w-[150px]">
-                              {senderDisplayName}
-                            </span>
-                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-xs inline-flex items-center gap-0.5 shrink-0">
-                              👑 DEV
-                            </span>
-                          </div>
-                        ) : (
-                          <span
-                            onClick={(e) => {
-                              if (isMe || (currentUser?.uid && msg.senderId === currentUser.uid)) return;
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              setProfileAnchor({
-                                top: rect.top,
-                                bottom: rect.bottom,
-                                left: rect.left,
-                                right: rect.right,
-                                width: rect.width,
-                                height: rect.height,
-                                isRightHalf: false,
-                                isMe: false
-                              });
-                              setSelectedProfileUser({
-                                uid: msg.senderId || msg.senderDevice,
-                                displayName: senderDisplayName,
-                                email: senderMeta?.email || msg.senderEmail || '',
-                                avatarUrl: effectiveAvatarUrl,
-                                avatarColor: effectiveAvatarColor,
-                                isDev: isDevMsg,
-                                isOnline: isMe || Boolean(senderMeta?.isOnline),
-                                deviceName: senderMeta?.deviceName || msg.senderDevice,
-                                deviceType: senderMeta?.deviceType,
-                                createdAt: senderMeta?.createdAt,
-                                bannerUrl: senderMeta?.bannerUrl,
-                                customBio: senderMeta?.customBio || (senderMeta as any)?.bio,
-                                customBadgeText: senderMeta?.customBadgeText,
-                                isMe: false
-                              });
-                            }}
-                            className={`font-semibold text-slate-200 truncate max-w-[150px] ${isMe ? '' : 'cursor-pointer hover:underline hover:text-emerald-300'}`}
-                          >
-                            {senderDisplayName}
-                          </span>
-                        )}
-
-                        <span>•</span>
-                        <span className="text-slate-500 truncate max-w-[120px]">
-                          {msg.senderDevice}
-                        </span>
-                        <span>•</span>
-                        <span className="text-slate-500 font-mono shrink-0">
-                          {(() => {
-                            const t = getMessageTime(msg);
-                            return t > 0
-                              ? new Date(t).toLocaleTimeString(getLocaleTag(currentLang), { hour: '2-digit', minute: '2-digit' })
-                              : '';
-                          })()}
-                        </span>
-
-                        {/* Delete button on hover for sender or owner */}
-                        {(isMe || activeRoom?.ownerId === currentUser?.uid) && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMessage(msg.id)}
-                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-all ml-1"
-                            title={pick("Xóa / tiêu hủy tin nhắn này", "Delete / destruct this message", "删除/销毁此消息")}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-
-                        {/* Copy message button */}
-                        {msg.text && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const textToCopy = unwrapSecureBase64Message(msg.text || '');
-                              if (textToCopy) {
-                                navigator.clipboard.writeText(textToCopy);
-                                setCopiedMsgId(msg.id);
-                                setTimeout(() => setCopiedMsgId(null), 2000);
-                              }
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-all ml-1 cursor-pointer"
-                            title={pick("Sao chép nội dung tin nhắn", "Copy message text", "复制消息内容")}
-                          >
-                            {copiedMsgId === msg.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        )}
-
-                        {/* Report button for other users */}
-                        {!isMe && (
-                          <button
-                            type="button"
-                            onClick={() => setReportingMessage(msg)}
-                            className="opacity-60 sm:opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition-all ml-1"
-                            title={pick("Tố cáo tin nhắn này đến DEV (lách luật, 18+, quấy rối)", "Report this message to DEV (spam, 18+, harassment)", "向 DEV 举报此消息（违规、18+、骚扰）")}
-                          >
-                            <Flag className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Message Bubble - Compact, neat & balanced */}
-                  <div
-                    className={`max-w-[85%] sm:max-w-md md:max-w-lg rounded-2xl px-3.5 py-2 space-y-1.5 shadow-sm text-xs sm:text-[13px] ${
-                      isWarned
-                        ? 'border-2 border-rose-500 shadow-md shadow-rose-950/40 ring-1 ring-rose-500/50'
-                        : isDevMsg
-                        ? 'bg-gradient-to-r from-emerald-950/90 via-slate-900 to-amber-950/50 border-2 border-amber-400/70 shadow-lg shadow-amber-500/10 ring-1 ring-emerald-500/40 text-white'
-                        : isMe
-                        ? 'bg-emerald-600 text-white rounded-tr-sm'
-                        : 'bg-slate-800 text-slate-100 rounded-tl-sm border border-slate-700/60'
-                    }`}
-                  >
-                    {/* DEV Banner inside bubble */}
-                    {isDevMsg && (
-                      <div className="flex items-center gap-1.5 pb-1 border-b border-amber-500/20 text-[10px] text-amber-300 font-semibold">
-                        <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
-                        <span>{pick('Thông điệp từ Nhà Phát Triển (DEV)', 'Message from Developer (DEV)', '来自开发者 (DEV) 的消息')}</span>
-                      </div>
-                    )}
-                    {/* Warning Notice if flagged */}
-                    {isWarned && (
-                      <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/25 border border-rose-500/40 text-rose-200 text-[10px] font-semibold w-fit">
-                        <AlertTriangle className="w-3 h-3 text-rose-300 animate-pulse" />
-                        <span>{pick('Nội dung bị cảnh cáo vi phạm', 'Flagged policy violation', '内容因违规被警告')}</span>
-                      </div>
-                    )}
-
-                    {/* Self-Destruct Notice Badge */}
-                    {msg.isSelfDestruct && (
-                      <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-orange-500/20 border border-orange-500/40 text-orange-200 text-[10px] font-semibold w-fit">
-                        <Flame className="w-3 h-3 text-orange-400 animate-pulse" />
-                        <span>
-                          {msg.selfDestructDuration
-                            ? pick('Ảnh tự hủy sau {sec}s', 'Self-destruct image in {sec}s', '{sec} 秒后自动销毁的图片').replace('{sec}', String(msg.selfDestructDuration))
-                            : pick('Ảnh bảo mật (Xem 1 lần)', 'Protected image (View once)', '加密图片（仅限查看一次）')}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Attached Images Grid OR Protected Self-Destruct Card */}
-                    {imageAttachments.length > 0 && (
-                      msg.isSelfDestruct ? (
-                        <div
-                          onClick={() => setActiveDestructMessage(msg)}
-                          className="cursor-pointer group/destruct rounded-xl overflow-hidden bg-slate-950/80 border border-orange-500/40 p-3.5 flex flex-col items-center justify-center text-center space-y-2 hover:border-orange-500 transition-all hover:shadow-lg hover:shadow-orange-500/10"
-                        >
-                          <div className="w-10 h-10 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400 group-hover/destruct:scale-110 transition-transform shadow-md shadow-orange-500/20">
-                            <Flame className="w-5 h-5 animate-bounce" />
-                          </div>
-                          <div>
-                            <p className="text-xs font-bold text-orange-200">
-                              {msg.selfDestructDuration
-                                ? pick('Ảnh tự hủy ({sec} giây)', 'Self-destruct image ({sec} seconds)', '自动销毁图片（{sec} 秒）').replace('{sec}', String(msg.selfDestructDuration))
-                                : pick('Ảnh tự hủy (Xem 1 lần)', 'Self-destruct image (View once)', '阅后即焚图片（查看 1 次）')}
-                            </p>
-                            <p className="text-[10px] text-slate-400 mt-0.5">
-                              {pick('Nhấn để mở xem ({count} ảnh) • Tự động tiêu hủy sau khi xem', 'Tap to open ({count} photos) • Auto-destructs after viewing', '点击打开查看（{count} 张图片）• 查看后自动销毁').replace('{count}', String(imageAttachments.length))}
-                            </p>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className={`grid gap-1.5 ${
-                          imageAttachments.length === 1 
-                            ? 'grid-cols-1' 
-                            : imageAttachments.length === 2 
-                              ? 'grid-cols-2' 
-                              : 'grid-cols-2 sm:grid-cols-3'
-                        }`}>
-                          {imageAttachments.map((img, idx) => {
-                            const viewUrl = img.url
-                              ? (img.url.includes('/api/telegram/download')
-                                  ? (img.url.includes('inline=true') ? img.url : `${img.url}${img.url.includes('?') ? '&' : '?'}inline=true`)
-                                  : img.url.replace('/api/files/download/', '/api/files/view/'))
-                              : '';
-                            const isGif = isGifFile(img.name || img.url || '', img.type);
-                            const imgSrc = isGif
-                              ? (viewUrl || img.url || (img.data?.startsWith('data:image/gif') ? img.data : '') || img.data || '')
-                              : (img.data || viewUrl || img.url || '');
-                            const backupSrc = img.data && img.data !== imgSrc ? img.data : (viewUrl && viewUrl !== imgSrc ? viewUrl : undefined);
-                            const zoomUrl = viewUrl || imgSrc;
-                            const imgDownload = img.url || img.data;
-                            const senderMeta = memberMetaMap[msg.senderId] || memberMetaMap[msg.senderDevice];
-                            const resolvedImgSenderName = isMe
-                              ? (memberNamesMap[currentUser?.uid || ''] || userProfile?.displayName || pick('Bạn', 'You', '你'))
-                              : (memberNamesMap[msg.senderId] || senderMeta?.displayName || msg.senderName || pick('Người dùng', 'User', '用户'));
-                            const resolvedImgSenderAvatar = msg.senderAvatar || (isMe ? (userProfile?.customAvatarUrl || settings?.customAvatarUrl || currentUser?.photoURL) : senderMeta?.avatarUrl);
-                            return (
-                            <div
-                              key={img.url || `${img.name}_${idx}`}
-                              onClick={() => {
-                                if (!zoomUrl) return;
-                                openMediaInLargeViewer({
-                                  source: 'chat',
-                                  roomId: activeRoomId,
-                                  roomMedia: roomMediaGallery.unifiedMedia,
-                                  activeItem: {
-                                    id: `${msg.id}_i_${idx}`,
-                                    name: img.name || pick('Ảnh', 'Image', '图片'),
-                                    title: img.name || pick('Ảnh', 'Image', '图片'),
-                                    src: zoomUrl,
-                                    downloadUrl: imgDownload,
-                                    thumbnail: (img.data && img.data.startsWith('data:image/') ? img.data : imgSrc) || null,
-                                    size: img.size,
-                                    type: 'image',
-                                    mimeType: isGif ? 'image/gif' : img.type || 'image/jpeg',
-                                    isGif,
-                                    senderName: resolvedImgSenderName,
-                                    senderAvatar: resolvedImgSenderAvatar || null,
-                                    createdAt: msg.createdAt,
-                                    roomId: activeRoomId,
-                                  },
-                                });
-                              }}
-                              className="relative group rounded-xl overflow-hidden bg-black/40 border border-white/10 shadow-sm cursor-pointer"
-                            >
-                              <ChatMediaImage
-                                src={imgSrc}
-                                backupSrc={backupSrc}
-                                alt={img.name}
-                                isGif={isGif}
-                                minHeightClass={imageAttachments.length === 1 ? 'min-h-[120px] min-w-[180px]' : 'h-32 sm:h-36'}
-                                className={`w-full ${imageAttachments.length === 1 ? 'max-h-56 sm:max-h-64' : 'h-32 sm:h-36'} object-cover hover:opacity-95 transition-opacity cursor-pointer`}
-                                onDownload={(e) => {
-                                  e.stopPropagation();
-                                  downloadFileSafely(imgDownload, img.name);
-                                }}
-                              />
-                              {isGif && (
-                                <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-bold text-emerald-300 border border-emerald-500/40 pointer-events-none z-10">
-                                  GIF
-                                </span>
-                              )}
-                              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent p-2 flex items-center justify-between opacity-90 group-hover:opacity-100 transition-opacity z-10">
-                                <span className="text-[11px] text-white truncate max-w-[130px] font-medium drop-shadow">
-                                  {img.name}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="p-1 rounded-md bg-black/40 hover:bg-emerald-600 text-white transition-colors cursor-pointer"
-                                  title={pick("Tải ảnh về máy", "Download image", "下载图片")}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    downloadFileSafely(imgDownload, img.name);
-                                  }}
-                                >
-                                  <Download className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                          })}
-                        </div>
-                      )
-                    )}
-
-                    {/* Attached Videos - Native high-performance inline video player */}
-                    {videoAttachments.length > 0 && (
-                      <div className="space-y-2 mt-1.5">
-                        {videoAttachments.map((vid, idx) => {
-                          const viewUrl = vid.url 
-                            ? (vid.url.includes('/api/telegram/download') 
-                                ? (vid.url.includes('inline=true') ? vid.url : `${vid.url}${vid.url.includes('?') ? '&' : '?'}inline=true`) 
-                                : vid.url.replace('/api/files/download/', '/api/files/view/')) 
-                            : '';
-                          const vidPoster = vid.data && vid.data.startsWith('data:image/') ? vid.data : undefined;
-                          const vidSrc =
-                            viewUrl ||
-                            (vid.url && !vid.url.startsWith('data:image/') ? vid.url : '') ||
-                            (vid.data && vid.data.startsWith('data:video/') ? vid.data : '');
-                          const vidDownload = vid.url 
-                            ? vid.url.replace('/api/files/view/', '/api/files/download/').replace(/[?&]inline=true/g, '') 
-                            : vidSrc;
-                          const senderMeta = memberMetaMap[msg.senderId] || memberMetaMap[msg.senderDevice];
-                          const resolvedSenderName = isMe
-                            ? (memberNamesMap[currentUser?.uid || ''] || userProfile?.displayName || pick('Bạn', 'You', '你'))
-                            : (memberNamesMap[msg.senderId] || senderMeta?.displayName || msg.senderName || pick('Người dùng', 'User', '用户'));
-                          const resolvedSenderAvatar = msg.senderAvatar || (isMe ? (userProfile?.customAvatarUrl || settings?.customAvatarUrl || currentUser?.photoURL) : senderMeta?.avatarUrl);
-                          const openVideoPlayer = () => {
-                            if (!vidSrc) return;
-                            openMediaInLargeViewer({
-                              source: 'chat',
-                              roomId: activeRoomId,
-                              roomMedia: roomMediaGallery.unifiedMedia,
-                              activeItem: {
-                                id: `${msg.id}_v_${idx}`,
-                                name: vid.name || 'Video',
-                                title: vid.name || 'Video',
-                                src: vidSrc,
-                                downloadUrl: vidDownload,
-                                thumbnail: vidPoster || null,
-                                size: vid.size,
-                                type: 'video',
-                                mimeType: vid.type || 'video/mp4',
-                                senderName: resolvedSenderName,
-                                senderAvatar: resolvedSenderAvatar || null,
-                                createdAt: msg.createdAt,
-                                roomId: activeRoomId,
-                              },
-                            });
-                          };
-                          return (
-                            <ChatInlineVideoPlayer
-                              key={vidSrc || `${vid.name}_${idx}`}
-                              src={vidSrc}
-                              downloadUrl={vidDownload}
-                              poster={vidPoster}
-                              fileName={vid.name || 'Video'}
-                              fileSize={vid.size}
-                              messageId={`${msg.id}_v_${idx}`}
-                              onOpenFullPlayer={openVideoPlayer}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Non-image File Attachments */}
-                    {otherAttachments.length > 0 && (
-                      <div className="space-y-1">
-                        {otherAttachments.map((file, idx) => {
-                          const fileHref = file.url || file.data;
-                          return (
-                          <div 
-                            key={idx} 
-                            className={`rounded-xl p-2.5 flex items-center justify-between gap-3 ${
-                              isMe ? 'bg-emerald-700/60 border border-emerald-500/30' : 'bg-slate-900/90 border border-slate-700/80'
-                            }`}
-                          >
-                            <div className="min-w-0 flex items-center gap-2.5">
-                              <FileDocIcon fileName={file.name} mimeType={file.type} size="sm" />
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold truncate text-white">{file.name}</p>
-                                <p className="text-[10px] opacity-80">
-                                  {formatFileSize(file.size)} • {getDocumentTypeInfo(file.name, file.type, currentLang).label}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => downloadFileSafely(fileHref, file.name)}
-                              className="p-1.5 rounded-lg bg-black/25 hover:bg-emerald-600 text-white transition-colors shrink-0 shadow-sm cursor-pointer"
-                              title={pick("Tải tệp", "Download file", "下载文件")}
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Text Message with full highlight & selection support */}
-                    {msg.text && (
-                      <div 
-                        className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full chat-message-text select-text cursor-text [user-select:text] selection:bg-emerald-500 selection:text-slate-950"
-                        data-chat-message="true"
-                      >
-                        {renderClickableText(
-                          getCachedCleanMessageText(msg.text, activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true)),
-                          isMe
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </React.Fragment>
-            );
-          })}
-        </>
-      );
-    })()}
-          <div ref={messagesEndRef} />
-
-          {/* Discord / Zalo / Messenger Quick Jump to Bottom / New Message Pill */}
+          {/* Discord / Zalo / Messenger Quick Jump to Bottom / New Message Pill (Outside scroll container to avoid sticky blur repaints) */}
           {(showScrollBottomBtn || isScrolledUpFar || unreadNewCount > 0) && (
             <button
               id="scroll-to-bottom-btn"
               type="button"
               onClick={() => scrollToBottom(true)}
-              className={`sticky bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3.5 py-2 rounded-full border shadow-xl shadow-black/40 text-xs font-semibold backdrop-blur-sm transition-all animate-in fade-in slide-in-from-bottom-2 duration-150 z-20 cursor-pointer ${
+              className={`absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3.5 py-2 rounded-full border shadow-xl text-xs font-semibold transition-colors z-20 cursor-pointer ${
                 unreadNewCount > 0 || showScrollBottomBtn
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/60'
-                  : 'bg-slate-800/95 hover:bg-slate-700 text-slate-200 hover:text-white border-slate-700'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border-slate-700'
               }`}
               title={pick("Cuộn xuống tin nhắn mới nhất", "Scroll to latest messages", "滚动到最新消息")}
             >
-              <ChevronDown className={`w-4 h-4 ${unreadNewCount > 0 || showScrollBottomBtn ? 'text-white animate-bounce' : 'text-emerald-400'}`} />
+              <ChevronDown className={`w-4 h-4 ${unreadNewCount > 0 || showScrollBottomBtn ? 'text-white' : 'text-emerald-400'}`} />
               <span>
                 {unreadNewCount > 0
                   ? pick('{count} tin nhắn mới', '{count} new message(s)', '{count} 条新消息').replace('{count}', String(unreadNewCount))
@@ -2713,159 +3355,278 @@ const ChatRoomViewComponent: React.FC = () => {
           </div>
         )}
 
-        {/* Input Bar */}
+        {/* Input Bar (or Read-Only Notice for non-DEV users inside ClSend <Announcements>) */}
         <div className="border-t border-slate-800 bg-slate-950/80 shrink-0">
-          {isDevUser(currentUser?.email) && (
-            <div className="flex items-center gap-1.5 px-3 py-1 text-[10px] sm:text-[11px] text-amber-300 bg-gradient-to-r from-amber-500/20 via-emerald-500/10 to-transparent border-b border-amber-500/30 font-medium flex-wrap">
-              <Crown className="w-3 h-3 text-amber-400 fill-amber-400 animate-pulse shrink-0" />
-              <span>{pick('Gửi tin với tư cách:', 'Sending as:', '发送身份：')}</span>
-              <span className="font-extrabold bg-gradient-to-r from-amber-300 via-emerald-300 to-teal-300 bg-clip-text text-transparent">
-                {(userProfile?.displayName || currentUser?.displayName || settings.deviceName || 'Admin').trim()} (DEV)
-              </span>
-              <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                {pick('👑 DEV CHÍNH CHỦ', '👑 OFFICIAL DEV', '👑 官方 DEV')}
-              </span>
-              <span className="text-[10px] text-emerald-400/90 ml-auto hidden md:inline font-mono">
-                {pick('✨ Trang trí vương miện & viền vàng như DEV Datastore', '✨ Crown badge & gold border styling', '✨ 专属皇冠徽章与金色边框样式')}
-              </span>
-            </div>
-          )}
-
-          <div className="p-2 sm:p-3 space-y-1.5">
-            {/* Typing Indicator & Character Count */}
-            {inputText.trim().length > 0 && (
-              <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-medium px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
-                  <span className="flex items-center gap-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce [animation-delay:-0.3s]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce [animation-delay:-0.15s]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce" />
-                  </span>
-                  <span className="italic">{t('chat.composing')}</span>
+          {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email) ? (
+            <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-950/90">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center shrink-0">
+                  <Megaphone className="w-4 h-4 text-emerald-400" />
                 </div>
-                <span className="text-[11px] text-slate-400 font-mono">
-                  {inputText.length} {currentLang === 'en' ? (inputText.length === 1 ? 'character' : 'characters') : t('chat.characters')}
-                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-100 truncate">
+                    {pick(
+                      'Kênh thông báo chính thức từ ClSend (Chỉ đọc)',
+                      'Official ClSend Announcement Channel (Read-Only)',
+                      'ClSend 官方更新公告频道（只读）'
+                    )}
+                  </p>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    {pick(
+                      'Chỉ Nhà phát triển (DEV) mới có quyền đăng thông báo cập nhật lớn/nhỏ trong kênh này.',
+                      'Only Developers (DEV) can post major/minor update announcements in this channel.',
+                      '仅开发者 (DEV) 可在此频道发布大/小版本更新公告。'
+                    )}
+                  </p>
+                </div>
               </div>
-            )}
-
-            <form onSubmit={handleSendMessage} className="flex items-end gap-1.5 sm:gap-2">
-              {/* Hidden general file input (multiple enabled) */}
-              <input
-                type="file"
-                multiple
-                ref={fileInputRef}
-                onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
-                className="hidden"
-              />
-              
-              {/* Hidden dedicated image input (supports phone photos, iPhone HEIC/HEIF, RAW) */}
-              <input
-                type="file"
-                multiple
-                accept="image/*,.heic,.heif,.dng,.raw"
-                ref={imageInputRef}
-                onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
-                className="hidden"
-              />
-
-              {/* Hidden dedicated video input (MP4, WebM, MOV, MKV, AVI, etc.) */}
-              <input
-                type="file"
-                multiple
-                accept="video/*,.mp4,.webm,.mov,.mkv,.avi,.m4v,.3gp,.flv,.wmv,.ts,.ogv"
-                ref={videoInputRef}
-                onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
-                className="hidden"
-              />
-
-              {/* Quick Image Picker Button */}
               <button
-                id="attach-image-btn"
                 type="button"
-                onClick={() => imageInputRef.current?.click()}
-                title={pick("Chọn một hoặc nhiều ảnh để gửi (hỗ trợ tới 250MB hoặc kéo thả / dán Ctrl+V)", "Select one or more images to send (up to 250MB, or drag & drop / paste)", "选择一张或多张图片发送（最高 250MB，支持拖放或粘贴）")}
-                className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-emerald-400 border border-slate-700 transition-colors shrink-0"
+                onClick={() => setShowCreateModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
               >
-                <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t('chat.new_room')}</span>
               </button>
+            </div>
+          ) : (
+            <>
+              {isDevUser(currentUser?.email) && (
+                <div className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] sm:text-[11px] text-amber-300 bg-gradient-to-r from-amber-500/20 via-emerald-500/10 to-transparent border-b border-amber-500/30 font-medium flex-wrap">
+                  <Crown className="w-3 h-3 text-amber-400 fill-amber-400 animate-pulse shrink-0" />
+                  <span>{pick('Gửi tin với tư cách:', 'Sending as:', '发送身份：')}</span>
+                  <span className="font-extrabold bg-gradient-to-r from-amber-300 via-emerald-300 to-teal-300 bg-clip-text text-transparent">
+                    {(userProfile?.displayName || currentUser?.displayName || settings.deviceName || 'Admin').trim()} (DEV)
+                  </span>
+                  {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                    <div className="flex items-center gap-1 ml-auto flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setAnnouncementUpdateLevel('major')}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                          announcementUpdateLevel === 'major'
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-sm'
+                            : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-amber-300'
+                        }`}
+                      >
+                        <Rocket className="w-3 h-3" />
+                        <span>{pick('Cập nhật lớn', 'Major Update', '重大更新')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAnnouncementUpdateLevel('minor')}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                          announcementUpdateLevel === 'minor'
+                            ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-sm'
+                            : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-sky-300'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>{pick('Cập nhật nhỏ', 'Minor Update', '小版本更新')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAnnouncementUpdateLevel('info')}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                          announcementUpdateLevel === 'info'
+                            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-sm'
+                            : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-emerald-300'
+                        }`}
+                      >
+                        <Megaphone className="w-3 h-3" />
+                        <span>{pick('Thông báo', 'Notice', '公告')}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        {pick('👑 DEV CHÍNH CHỦ', '👑 OFFICIAL DEV', '👑 官方 DEV')}
+                      </span>
+                      <span className="text-[10px] text-emerald-400/90 ml-auto hidden md:inline font-mono">
+                        {pick('✨ Trang trí vương miện & viền vàng như DEV Datastore', '✨ Crown badge & gold border styling', '✨ 专属皇冠徽章与金色边框样式')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
 
-              {/* Dedicated Video Picker Button */}
-              <button
-                id="attach-video-btn"
-                type="button"
-                onClick={() => videoInputRef.current?.click()}
-                title={pick("Chọn một hoặc nhiều video để gửi (hỗ trợ MP4, WebM, MOV, MKV... lên tới 2GB)", "Select one or more videos to send (MP4, WebM, MOV, MKV... up to 2GB)", "选择一个或多个视频发送（支持 MP4、WebM、MOV、MKV 等，最高 2GB）")}
-                className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-emerald-400 border border-slate-700 transition-colors shrink-0"
-              >
-                <Film className="w-4 h-4 sm:w-5 sm:h-5" />
-              </button>
+              <div className="p-2 sm:p-3 space-y-1.5 relative">
+                {/* Desktop GIF Shelf Popover */}
+                {isGifPickerOpen && currentUser?.uid && (
+                  <div className="absolute bottom-full left-2 sm:left-3 mb-2 z-50">
+                    <ChatGifPicker
+                      isOpen={isGifPickerOpen}
+                      onClose={() => setIsGifPickerOpen(false)}
+                      userId={currentUser.uid}
+                      isPublicRoom={activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID || (activeRoom && activeRoom.isPrivate !== true)}
+                      onSendGif={handleSendGif}
+                      variant="popover"
+                    />
+                  </div>
+                )}
 
-              {/* General File Attachment Button */}
-              <button
-                id="attach-file-btn"
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title={pickLang(currentLang, "Đính kèm tệp tin từ máy tính / điện thoại (tài liệu, ZIP, ứng dụng...)", "Attach files from computer / phone (up to 2GB)", "从电脑/手机添加附件（最高 2GB）")}
-                className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 transition-colors shrink-0 cursor-pointer"
-              >
-                <Paperclip className="w-4 h-4 sm:w-5 sm:h-5" />
-              </button>
+                {/* Typing Indicator & Character Count */}
+                {inputText.trim().length > 0 && (
+                  <div className="flex items-center justify-between px-1">
+                    <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-medium px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
+                      <span className="flex items-center gap-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce [animation-delay:-0.3s]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce [animation-delay:-0.15s]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-bounce" />
+                      </span>
+                      <span className="italic">{t('chat.composing')}</span>
+                    </div>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      {inputText.length} {currentLang === 'en' ? (inputText.length === 1 ? 'character' : 'characters') : t('chat.characters')}
+                    </span>
+                  </div>
+                )}
 
-              {/* Cloud Drive File Picker Button */}
-              <button
-                id="attach-cloud-btn"
-                type="button"
-                onClick={() => setIsCloudPickerOpen(true)}
-                title={pickLang(currentLang, "Chọn tệp từ Kho Cloud (gửi ngay không tốn dung lượng upload)", "Attach files from Cloud Drive (zero upload bandwidth)", "从云盘选择文件（免上传流量秒发）")}
-                className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-sky-400 border border-slate-700 hover:border-sky-500/40 transition-all shrink-0 cursor-pointer group"
-              >
-                <Cloud className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400 group-hover:scale-110 transition-transform" />
-              </button>
+                <form onSubmit={handleSendMessage} className="flex items-end gap-1.5 sm:gap-2">
+                  {/* Hidden general file input (multiple enabled) */}
+                  <input
+                    type="file"
+                    multiple
+                    ref={fileInputRef}
+                    onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
+                    className="hidden"
+                  />
+                  
+                  {/* Hidden dedicated image input (supports phone photos, iPhone HEIC/HEIF, RAW) */}
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*,.heic,.heif,.dng,.raw"
+                    ref={imageInputRef}
+                    onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
+                    className="hidden"
+                  />
 
-              {/* Smart Rich Input with WYSIWYG Bold / Italic / Code & Gliding Neon Caret */}
-              <div className="flex-1 relative min-w-0">
-                <RichChatInput
-                  id="chat-message-input"
-                  ref={richInputRef}
-                  value={inputText}
-                  onChange={(md, _plain) => {
-                    setInputText(md);
-                    try {
-                      if (md.trim()) {
-                        localStorage.setItem(`cloudsend_chat_draft_${activeRoomId}`, md);
-                      } else {
-                        localStorage.removeItem(`cloudsend_chat_draft_${activeRoomId}`);
+                  {/* Hidden dedicated video input (MP4, WebM, MOV, MKV, AVI, etc.) */}
+                  <input
+                    type="file"
+                    multiple
+                    accept="video/*,.mp4,.webm,.mov,.mkv,.avi,.m4v,.3gp,.flv,.wmv,.ts,.ogv"
+                    ref={videoInputRef}
+                    onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
+                    className="hidden"
+                  />
+
+                  {/* Quick Image Picker Button */}
+                  <button
+                    id="attach-image-btn"
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    title={pick("Chọn một hoặc nhiều ảnh để gửi (hỗ trợ tới 250MB hoặc kéo thả / dán Ctrl+V)", "Select one or more images to send (up to 250MB, or drag & drop / paste)", "选择一张或多张图片发送（最高 250MB，支持拖放或粘贴）")}
+                    className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-emerald-400 border border-slate-700 transition-colors shrink-0"
+                  >
+                    <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </button>
+
+                  {/* Dedicated Video Picker Button */}
+                  <button
+                    id="attach-video-btn"
+                    type="button"
+                    onClick={() => videoInputRef.current?.click()}
+                    title={pick("Chọn một hoặc nhiều video để gửi (hỗ trợ MP4, WebM, MOV, MKV... lên tới 2GB)", "Select one or more videos to send (MP4, WebM, MOV, MKV... up to 2GB)", "选择一个或多个视频发送（支持 MP4、WebM、MOV、MKV 等，最高 2GB）")}
+                    className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-emerald-400 border border-slate-700 transition-colors shrink-0"
+                  >
+                    <Film className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </button>
+
+                  {/* General File Attachment Button */}
+                  <button
+                    id="attach-file-btn"
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title={pickLang(currentLang, "Đính kèm tệp tin từ máy tính / điện thoại (tài liệu, ZIP, ứng dụng...)", "Attach files from computer / phone (up to 2GB)", "从电脑/手机添加附件（最高 2GB）")}
+                    className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Paperclip className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </button>
+
+                  {/* Cloud Drive File Picker Button */}
+                  <button
+                    id="attach-cloud-btn"
+                    type="button"
+                    onClick={() => setIsCloudPickerOpen(true)}
+                    title={pickLang(currentLang, "Chọn tệp từ Kho Cloud (gửi ngay không tốn dung lượng upload)", "Attach files from Cloud Drive (zero upload bandwidth)", "从云盘选择文件（免上传流量秒发）")}
+                    className="p-2 sm:p-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-sky-400 border border-slate-700 hover:border-sky-500/40 transition-all shrink-0 cursor-pointer group"
+                  >
+                    <Cloud className="w-4 h-4 sm:w-5 sm:h-5 text-sky-400 group-hover:scale-110 transition-transform" />
+                  </button>
+
+                  {/* User GIF Shelf Button */}
+                  <button
+                    id="attach-gif-btn"
+                    type="button"
+                    onClick={() => setIsGifPickerOpen((prev) => !prev)}
+                    title={pick("Mở kho ảnh GIF của bạn — Tải GIF lên và bấm để gửi ngay", "Open your GIF shelf — Upload GIFs and tap to send", "打开你的 GIF 库 — 上传 GIF 并点击发送")}
+                    className={`px-2.5 py-2 sm:py-2.5 rounded-xl border text-[11px] font-mono font-extrabold transition-all shrink-0 cursor-pointer whitespace-nowrap ${
+                      isGifPickerOpen
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                        : 'bg-slate-800 hover:bg-slate-750 border-slate-700 hover:border-emerald-500/40 text-emerald-400 hover:text-emerald-300'
+                    }`}
+                  >
+                    GIF
+                  </button>
+
+                  {/* Smart Rich Input with WYSIWYG Bold / Italic / Code & Gliding Neon Caret */}
+                  <div className="flex-1 relative min-w-0">
+                    <RichChatInput
+                      id="chat-message-input"
+                      ref={richInputRef}
+                      value={inputText}
+                      onChange={(md, _plain) => {
+                        setInputText(md);
+                        if (draftSaveTimerRef.current !== null) {
+                          window.clearTimeout(draftSaveTimerRef.current);
+                        }
+                        const targetRoom = activeRoomId;
+                        draftSaveTimerRef.current = window.setTimeout(() => {
+                          draftSaveTimerRef.current = null;
+                          try {
+                            if (md.trim()) {
+                              localStorage.setItem(`cloudsend_chat_draft_${targetRoom}`, md);
+                            } else {
+                              localStorage.removeItem(`cloudsend_chat_draft_${targetRoom}`);
+                            }
+                          } catch {}
+                        }, 350);
+                      }}
+                      onSend={(text) => handleSendMessage(undefined, text)}
+                      onPasteFiles={processAndAttachFiles}
+                      onSelectionChange={setHasSelection}
+                      onFormatNotice={(notice) => {
+                        setFormatNotice(notice);
+                        setTimeout(() => setFormatNotice(null), 2500);
+                      }}
+                      enterKeyMode={enterKeyMode}
+                      disabled={false}
+                      placeholder={
+                        activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                          ? pick('Đăng thông báo cập nhật mới...', 'Post a new update announcement...', '发布新版本更新公告...')
+                          : t('chat.placeholder')
                       }
-                    } catch {}
-                  }}
-                  onSend={(text) => handleSendMessage(undefined, text)}
-                  onPasteFiles={processAndAttachFiles}
-                  onSelectionChange={setHasSelection}
-                  onFormatNotice={(notice) => {
-                    setFormatNotice(notice);
-                    setTimeout(() => setFormatNotice(null), 2500);
-                  }}
-                  enterKeyMode={enterKeyMode}
-                  disabled={false}
-                  placeholder={t('chat.placeholder')}
-                  className="smooth-input"
-                />
-              </div>
+                      className="smooth-input"
+                    />
+                  </div>
 
-              {/* Send Button (INP Optimized < 16ms) */}
-              <button
-                id="send-message-btn"
-                type="submit"
-                disabled={(!inputText.trim() && attachments.length === 0) || isCompressing}
-                className="p-2 sm:p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-md shrink-0"
-                style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
-                title={t('chat.send_btn')}
-              >
-                <Send className="w-4 h-4 sm:w-5 sm:h-5" />
-              </button>
-            </form>
-          </div>
+                  {/* Send Button (INP Optimized < 16ms) */}
+                  <button
+                    id="send-message-btn"
+                    type="submit"
+                    disabled={(!inputText.trim() && attachments.length === 0) || isCompressing}
+                    className="p-2 sm:p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-md shrink-0"
+                    style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
+                    title={t('chat.send_btn')}
+                  >
+                    <Send className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </button>
+                </form>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -3128,7 +3889,7 @@ const ChatRoomViewComponent: React.FC = () => {
           isOpen={showResetServerModal}
           onClose={() => setShowResetServerModal(false)}
           roomId={activeRoom.id}
-          roomName={activeRoom.name}
+          roomName={activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : activeRoom.name}
           totalMessagesCount={messages.length}
           isAutoWeeklyEnabled={Boolean((activeRoom as any)?.autoWeeklyReset)}
         />

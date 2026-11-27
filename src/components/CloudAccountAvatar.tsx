@@ -115,7 +115,7 @@ interface CloudLimitsCardProps {
  */
 export const CloudLimitsCard: React.FC<CloudLimitsCardProps> = ({
   usedBytes = 0,
-  maxBytes = 5 * 1024 * 1024 * 1024, // 5 GB
+  maxBytes = 10 * 1024 * 1024 * 1024, // 10 GB
   className = '',
 }) => {
   const { currentLang } = useLanguage();
@@ -162,7 +162,7 @@ export const CloudLimitsCard: React.FC<CloudLimitsCardProps> = ({
             <span>{pick('Dung lượng đã dùng:', 'Used storage:', '已用空间：')}</span>
             <strong className="text-white font-bold">{formatSize(usedBytes)}</strong>
           </span>
-          <span className="text-slate-400">{pick('Hạn mức: 5 GB', 'Limit: 5 GB', '限额：5 GB')}</span>
+          <span className="text-slate-400">{pick('Hạn mức: 10 GB', 'Limit: 10 GB', '限额：10 GB')}</span>
         </div>
         <div className="w-full h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
           <div

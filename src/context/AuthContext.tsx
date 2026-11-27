@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useMemo } from 'react';
 import { 
   onAuthStateChanged, 
   signInWithPopup,
@@ -14,7 +14,11 @@ import {
   GithubAuthProvider,
   OAuthProvider,
   linkWithCredential,
-  fetchSignInMethodsForEmail
+  fetchSignInMethodsForEmail,
+  updateProfile,
+  getRedirectResult,
+  getAdditionalUserInfo,
+  User as FirebaseUser
 } from 'firebase/auth';
 import { 
   doc, 
@@ -38,9 +42,12 @@ import {
   getEmailKey, 
   generateSalt, 
   generateUid,
-  normalizePhoneNumber
+  normalizePhoneNumber,
+  sanitizeSocialAvatarUrl,
+  convertAvatarUrlToDataUrl
 } from '../utils/authHelper';
-import { checkUserBanStatus, isRealEmail } from '../utils/devModeration';
+import { checkUserBanStatus, isRealEmail, isDevUser } from '../utils/devModeration';
+import { canEquipBadge } from '../utils/badges';
 import { pickLang, getLocaleTag } from './LanguageContext';
 
 const getActiveAppLang = (): string => {
@@ -139,7 +146,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (parsed?.uid) return parsed;
+        if (parsed?.uid) {
+          return {
+            ...parsed,
+            photoURL: sanitizeSocialAvatarUrl(parsed.photoURL) || null,
+          };
+        }
       } catch {
         // fallback
       }
@@ -153,7 +165,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (savedProfile) {
       try {
         const parsed = JSON.parse(savedProfile);
-        if (parsed?.uid) return parsed;
+        if (parsed?.uid) {
+          return {
+            ...parsed,
+            customAvatarUrl: sanitizeSocialAvatarUrl(parsed.customAvatarUrl),
+            avatarUrl: sanitizeSocialAvatarUrl(parsed.avatarUrl),
+            photoURL: sanitizeSocialAvatarUrl(parsed.photoURL),
+          };
+        }
       } catch {
         // fallback
       }
@@ -188,7 +207,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [currentUser]);
 
   // Keep user profile persisted in localStorage
+  const userProfileRef = useRef<UserDevice | null>(userProfile);
   useEffect(() => {
+    userProfileRef.current = userProfile;
     if (userProfile) {
       try {
         localStorage.setItem('cloudsend_user_profile', JSON.stringify(userProfile));
@@ -197,6 +218,68 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
   }, [userProfile]);
+
+  // Keep role & achievement fields in userProfile synced live from Firestore (e.g. remote Web Admin promotion by Owner)
+  useEffect(() => {
+    const uid = currentUser?.uid;
+    if (!uid) return;
+    const unsub = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Record<string, any>;
+        setUserProfile((prev) => {
+          if (!prev || prev.uid !== uid) return prev;
+          const nextIsWebAdmin = Boolean(data.isWebAdmin);
+          const nextGrantedBy = data.webAdminGrantedBy ?? prev.webAdminGrantedBy ?? null;
+          const nextGrantedAt = data.webAdminGrantedAt ?? prev.webAdminGrantedAt ?? null;
+          const nextUnlockedBadgeIds = Array.isArray(data.unlockedBadgeIds) ? data.unlockedBadgeIds : prev.unlockedBadgeIds;
+          const nextAchievementStats = data.achievementStats ?? prev.achievementStats;
+          const nextAchievementUnlockedAt = data.achievementUnlockedAt ?? prev.achievementUnlockedAt;
+          const prevEquipped = prev.equippedBadgeId ?? null;
+          const nextEquipped = !nextIsWebAdmin && prevEquipped === 'web_admin' ? null : (data.equippedBadgeId !== undefined ? data.equippedBadgeId : prevEquipped);
+
+          const badgesUnchanged =
+            prev.unlockedBadgeIds === nextUnlockedBadgeIds ||
+            (Array.isArray(prev.unlockedBadgeIds) &&
+              Array.isArray(nextUnlockedBadgeIds) &&
+              prev.unlockedBadgeIds.length === nextUnlockedBadgeIds.length &&
+              prev.unlockedBadgeIds.every((id, idx) => id === nextUnlockedBadgeIds[idx]));
+          const statsUnchanged =
+            prev.achievementStats === nextAchievementStats ||
+            JSON.stringify(prev.achievementStats || null) === JSON.stringify(nextAchievementStats || null);
+          const unlockedAtUnchanged =
+            prev.achievementUnlockedAt === nextAchievementUnlockedAt ||
+            JSON.stringify(prev.achievementUnlockedAt || null) === JSON.stringify(nextAchievementUnlockedAt || null);
+
+          if (
+            Boolean(prev.isWebAdmin) === nextIsWebAdmin &&
+            (prev.webAdminGrantedBy ?? null) === nextGrantedBy &&
+            (prev.webAdminGrantedAt ?? null) === nextGrantedAt &&
+            prevEquipped === nextEquipped &&
+            badgesUnchanged &&
+            statsUnchanged &&
+            unlockedAtUnchanged
+          ) {
+            return prev;
+          }
+
+          return {
+            ...prev,
+            isWebAdmin: nextIsWebAdmin,
+            webAdminGrantedBy: nextGrantedBy,
+            webAdminGrantedAt: nextGrantedAt,
+            unlockedBadgeIds: nextUnlockedBadgeIds,
+            achievementStats: nextAchievementStats,
+            achievementUnlockedAt: nextAchievementUnlockedAt,
+            equippedBadgeId: nextEquipped,
+          };
+        });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [currentUser?.uid]);
 
   const defaultDeviceType = detectDeviceType();
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -215,6 +298,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const currentType: DeviceType = tvActive ? 'tv' : detected;
         return {
           ...parsed,
+          customAvatarUrl: sanitizeSocialAvatarUrl(parsed.customAvatarUrl),
           deviceType: currentType,
           tvModeEnabled: tvActive,
           tvDpiScale: parsed.tvDpiScale || (tvActive ? getRecommendedTvDpi() : 1.0),
@@ -270,11 +354,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const currentSettings = settingsRef.current;
       const currentHwType = currentSettings.deviceType || (isSmartTv() ? 'tv' : detectDeviceType());
       const currentUsr = currentUserRef.current;
-      const avatarImg = currentSettings.customAvatarUrl || profile?.customAvatarUrl || currentUsr?.photoURL;
+      const avatarImg = sanitizeSocialAvatarUrl(
+        currentSettings.customAvatarUrl || profile?.customAvatarUrl || currentUsr?.photoURL
+      );
       const deviceId = getClientDeviceId();
       const connectCode = deviceId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase();
       const presenceKey = `${targetUid}_${deviceId}`;
       const presenceRef = doc(db, 'presence', presenceKey);
+      const latestProfile = { ...(userProfileRef.current || {}), ...(profile || {}) };
+      const rawBadgeId =
+        profile && Object.prototype.hasOwnProperty.call(profile, 'equippedBadgeId')
+          ? profile.equippedBadgeId
+          : currentSettings.equippedBadgeId;
+      const isVerifiedUser = Boolean(
+        latestProfile.isEmailVerified ||
+          latestProfile.isPhoneVerified ||
+          latestProfile.linkedEmail ||
+          latestProfile.phone ||
+          latestProfile.linkedPhone ||
+          (currentUsr?.email && !currentUsr.email.includes('@cloudsend.local') && !currentUsr.email.startsWith('guest_'))
+      );
+      const safeBadgeId = canEquipBadge(rawBadgeId, {
+        isDev: isDevUser(currentUsr?.email),
+        isWebAdmin: Boolean(latestProfile.isWebAdmin),
+        isVerified: isVerifiedUser,
+        unlockedBadgeIds: latestProfile.unlockedBadgeIds,
+        stats: latestProfile.achievementStats,
+      })
+        ? (rawBadgeId || null)
+        : null;
       await setDoc(presenceRef, {
         uid: targetUid,
         deviceId,
@@ -284,6 +392,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         deviceType: currentHwType,
         avatarColor: currentSettings.avatarColor || profile?.avatarColor || '#10B981',
         customAvatarUrl: avatarImg || null,
+        equippedBadgeId: safeBadgeId,
+        isWebAdmin: Boolean(latestProfile.isWebAdmin),
+        isVerified: isVerifiedUser,
+        isGuest: targetUid.startsWith('guest_') || latestProfile.authProvider === 'guest',
+        customBadgeText:
+          profile && Object.prototype.hasOwnProperty.call(profile, 'customBadgeText')
+            ? (profile.customBadgeText || null)
+            : (currentSettings.customBadgeText || null),
         status: 'online',
         lastSeen: new Date().toISOString(),
         lastSeenMs: Date.now(),
@@ -322,6 +438,238 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const hydrateFirebaseUser = async (
+    user: FirebaseUser,
+    overrideResolvedAvatar?: string | null
+  ) => {
+    // Enforce Dev Ban Check on Firebase Auth (Email, UID, Phone)
+    const normFirebasePhone = normalizePhoneNumber(user.phoneNumber);
+    const banCheck = await checkUserBanStatus(user.email, user.uid, {
+      phone: normFirebasePhone || null,
+      linkedEmail: user.email || null,
+    });
+    if (banCheck.isBanned) {
+      console.warn('User is banned by Dev:', banCheck.message);
+      await signOut(auth);
+      localStorage.removeItem('cloudsend_custom_session');
+      localStorage.removeItem('cloudsend_user_profile');
+      setCurrentUser(null);
+      currentUserRef.current = null;
+      setUserProfile(null);
+      return;
+    }
+
+    // Detect Firebase Auth provider ('google' | 'facebook' | 'github' | 'phone')
+    const rawProviderId = user.providerData?.[0]?.providerId || '';
+    const detectedAuthProvider: AuthProviderType =
+      rawProviderId === 'facebook.com'
+        ? 'facebook'
+        : rawProviderId === 'github.com'
+        ? 'github'
+        : rawProviderId === 'phone' || (!!normFirebasePhone && !user.email)
+        ? 'phone'
+        : 'google';
+
+    // Discover any sibling ClSend account UIDs linked to this email or phone so cloud files & bans stay synced
+    const discoveredLinkedUids = new Set<string>();
+    const cleanAuthEmail = (user.email || '').trim().toLowerCase();
+    const emailQueries: Promise<void>[] = [];
+    if (cleanAuthEmail) {
+      emailQueries.push(
+        getDocs(query(collection(db, 'accounts'), where('linkedEmail', '==', cleanAuthEmail)))
+          .then((snap) => snap.forEach((d) => { const uid = d.data()?.uid; if (uid && uid !== user.uid) discoveredLinkedUids.add(uid); }))
+          .catch(() => {}),
+        getDocs(query(collection(db, 'accounts'), where('email', '==', cleanAuthEmail)))
+          .then((snap) => snap.forEach((d) => { const uid = d.data()?.uid; if (uid && uid !== user.uid) discoveredLinkedUids.add(uid); }))
+          .catch(() => {}),
+        getDocs(query(collection(db, 'users'), where('linkedEmail', '==', cleanAuthEmail)))
+          .then((snap) => snap.forEach((d) => { if (d.id !== user.uid) discoveredLinkedUids.add(d.id); }))
+          .catch(() => {})
+      );
+    }
+    if (normFirebasePhone) {
+      emailQueries.push(
+        getDocs(query(collection(db, 'accounts'), where('phone', '==', normFirebasePhone)))
+          .then((snap) => snap.forEach((d) => { const uid = d.data()?.uid; if (uid && uid !== user.uid) discoveredLinkedUids.add(uid); }))
+          .catch(() => {}),
+        getDocs(query(collection(db, 'users'), where('phone', '==', normFirebasePhone)))
+          .then((snap) => snap.forEach((d) => { if (d.id !== user.uid) discoveredLinkedUids.add(d.id); }))
+          .catch(() => {}),
+        getDocs(query(collection(db, 'users'), where('linkedPhone', '==', normFirebasePhone)))
+          .then((snap) => snap.forEach((d) => { if (d.id !== user.uid) discoveredLinkedUids.add(d.id); }))
+          .catch(() => {})
+      );
+    }
+    if (emailQueries.length > 0) {
+      await Promise.all(emailQueries);
+    }
+
+    const fallbackEmail =
+      cleanAuthEmail ||
+      (normFirebasePhone
+        ? `${normFirebasePhone.replace(/\+/g, '')}@phone.cloudsend.local`
+        : `${user.uid}@cloudsend.local`);
+    const fallbackDisplayName =
+      user.displayName ||
+      (cleanAuthEmail ? cleanAuthEmail.split('@')[0] : '') ||
+      (normFirebasePhone ? `${pickAuth('Người dùng', 'User', '用户')} ${normFirebasePhone.slice(-4)}` : '') ||
+      pickAuth('Người dùng', 'User', '用户');
+
+    const rawProviderAvatar = sanitizeSocialAvatarUrl(
+      overrideResolvedAvatar ??
+        (user.photoURL ||
+          user.providerData?.find((p) => Boolean(p?.photoURL))?.photoURL)
+    );
+
+    const appUser: AppUser = {
+      uid: user.uid,
+      email: user.email || fallbackEmail,
+      displayName: fallbackDisplayName,
+      photoURL: rawProviderAvatar || null,
+      authProvider: detectedAuthProvider,
+      linkedEmail: cleanAuthEmail || undefined,
+      phone: normFirebasePhone || user.phoneNumber || undefined,
+      linkedPhone: normFirebasePhone || user.phoneNumber || undefined,
+      linkedUids: Array.from(discoveredLinkedUids),
+    };
+    setCurrentUser(appUser);
+    currentUserRef.current = appUser;
+    localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
+
+    try {
+      const userDocRef = doc(db, 'users', user.uid);
+      let userDocSnap;
+      try {
+        userDocSnap = await getDoc(userDocRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+      }
+
+      let profileData: UserDevice;
+      const providerAvatar = rawProviderAvatar;
+      const nowIso = new Date().toISOString();
+      if (userDocSnap && userDocSnap.exists()) {
+        profileData = userDocSnap.data() as UserDevice;
+        const mergedUids = Array.from(new Set([
+          ...(profileData.linkedUids || []),
+          ...Array.from(discoveredLinkedUids),
+        ]));
+        profileData.linkedUids = mergedUids;
+        profileData.authProvider = detectedAuthProvider;
+        if (cleanAuthEmail) {
+          profileData.linkedEmail = profileData.linkedEmail || cleanAuthEmail;
+          profileData.isEmailVerified = profileData.isEmailVerified ?? Boolean(user.emailVerified);
+        }
+        if (normFirebasePhone) {
+          profileData.phone = profileData.phone || normFirebasePhone;
+          profileData.linkedPhone = profileData.linkedPhone || normFirebasePhone;
+          profileData.phoneNumber = profileData.phoneNumber || user.phoneNumber || normFirebasePhone;
+          profileData.isPhoneVerified = true;
+        }
+        const cleanExistingCustom = sanitizeSocialAvatarUrl(profileData.customAvatarUrl);
+        const cleanExistingAvatar = sanitizeSocialAvatarUrl(profileData.avatarUrl);
+        const cleanExistingPhoto = sanitizeSocialAvatarUrl(profileData.photoURL);
+        const isPermanentLocalAvatar = Boolean(cleanExistingCustom?.startsWith('data:image/'));
+        const effectiveAvatar =
+          overrideResolvedAvatar !== undefined
+            ? sanitizeSocialAvatarUrl(overrideResolvedAvatar) ||
+              (isPermanentLocalAvatar ? cleanExistingCustom : cleanExistingCustom || cleanExistingAvatar)
+            : isPermanentLocalAvatar
+            ? cleanExistingCustom
+            : (providerAvatar || cleanExistingCustom || cleanExistingAvatar || cleanExistingPhoto);
+
+        profileData.customAvatarUrl = effectiveAvatar || undefined;
+        profileData.avatarUrl = effectiveAvatar || undefined;
+        profileData.photoURL = effectiveAvatar || undefined;
+
+        if (effectiveAvatar && appUser.photoURL !== effectiveAvatar) {
+          appUser.photoURL = effectiveAvatar;
+          setCurrentUser({ ...appUser });
+          currentUserRef.current = { ...appUser };
+          localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
+        }
+
+        const updatePatch: Record<string, any> = {
+          authProvider: detectedAuthProvider,
+          lastBrowser: detectBrowserInfo(),
+          lastSeen: nowIso,
+          customAvatarUrl: effectiveAvatar || null,
+          avatarUrl: effectiveAvatar || null,
+          photoURL: effectiveAvatar || null,
+          linkedUids: mergedUids,
+        };
+        if (detectedAuthProvider === 'facebook') updatePatch.facebookUid = user.uid;
+        if (detectedAuthProvider === 'github') updatePatch.githubUid = user.uid;
+        if (detectedAuthProvider === 'google') updatePatch.googleUid = user.uid;
+        if (normFirebasePhone) {
+          updatePatch.phone = profileData.phone;
+          updatePatch.linkedPhone = profileData.linkedPhone;
+          updatePatch.phoneNumber = profileData.phoneNumber;
+          updatePatch.isPhoneVerified = true;
+        }
+        setDoc(userDocRef, updatePatch, { merge: true }).catch(() => {});
+        if (mergedUids.length > 0) {
+          appUser.linkedUids = mergedUids;
+          localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
+        }
+        setSettings((prev) => ({
+          ...prev,
+          deviceName: profileData.deviceName || prev.deviceName,
+          deviceType: detectDeviceType(),
+          avatarColor: profileData.avatarColor || prev.avatarColor,
+          customAvatarUrl: effectiveAvatar || undefined,
+          bannerUrl: profileData.bannerUrl ?? prev.bannerUrl,
+          customBio: profileData.customBio ?? prev.customBio,
+          customBadgeText: profileData.customBadgeText ?? prev.customBadgeText,
+          equippedBadgeId: profileData.equippedBadgeId !== undefined ? profileData.equippedBadgeId : prev.equippedBadgeId,
+        }));
+      } else {
+        profileData = {
+          uid: user.uid,
+          email: user.email || fallbackEmail,
+          ...(cleanAuthEmail ? { linkedEmail: cleanAuthEmail, isEmailVerified: Boolean(user.emailVerified) } : {}),
+          ...(normFirebasePhone
+            ? {
+                phone: normFirebasePhone,
+                linkedPhone: normFirebasePhone,
+                phoneNumber: user.phoneNumber || normFirebasePhone,
+                isPhoneVerified: true,
+              }
+            : {}),
+          ...(detectedAuthProvider === 'google' ? { googleUid: user.uid } : {}),
+          ...(detectedAuthProvider === 'facebook' ? { facebookUid: user.uid } : {}),
+          ...(detectedAuthProvider === 'github' ? { githubUid: user.uid } : {}),
+          authProvider: detectedAuthProvider,
+          lastBrowser: detectBrowserInfo(),
+          linkedUids: Array.from(discoveredLinkedUids),
+          displayName: fallbackDisplayName,
+          deviceName: settingsRef.current.deviceName,
+          deviceType: detectDeviceType(),
+          avatarColor: settingsRef.current.avatarColor,
+          ...(providerAvatar ? {
+            customAvatarUrl: providerAvatar,
+            avatarUrl: providerAvatar,
+            photoURL: providerAvatar,
+          } : {}),
+          createdAt: nowIso,
+          lastSeen: nowIso,
+        };
+        try {
+          await setDoc(userDocRef, profileData);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        }
+        setSettings((prev) => ({ ...prev, customAvatarUrl: providerAvatar || undefined }));
+      }
+
+      setUserProfile(profileData);
+      await updatePresence(user.uid, profileData);
+    } catch (error) {
+      console.error('Error fetching user profile:', error);
+      await updatePresence(user.uid);
+    }
+  };
+
   useEffect(() => {
     let isMounted = true;
 
@@ -329,6 +677,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (currentUser?.uid) {
       updatePresence(currentUser.uid, userProfile || undefined);
     }
+
+    // Handle redirect-based OAuth results (e.g. when popup was blocked on mobile/PWA)
+    getRedirectResult(auth)
+      .then(async (redirectRes) => {
+        if (redirectRes?.user) {
+          const fbCred =
+            FacebookAuthProvider.credentialFromResult(redirectRes) ||
+            OAuthProvider.credentialFromResult(redirectRes);
+          if (fbCred?.accessToken || redirectRes.user.providerData?.[0]?.providerId === 'facebook.com') {
+            isSuppressingAuthListenerRef.current = true;
+            try {
+              const additionalInfo = getAdditionalUserInfo(redirectRes);
+              const resolvedFb = await resolveFacebookAvatarFromAuth(
+                redirectRes.user,
+                (fbCred as any)?.accessToken,
+                additionalInfo?.profile as Record<string, any> | undefined
+              );
+              await hydrateFirebaseUser(redirectRes.user, resolvedFb);
+            } finally {
+              isSuppressingAuthListenerRef.current = false;
+            }
+          }
+        }
+      })
+      .catch(() => {});
 
     // Listen to Electron desktop Google login IPC bridge
     if (typeof window !== 'undefined' && (window as any).electronAPI?.onGoogleLogin) {
@@ -443,6 +816,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     deviceName: profileData.deviceName,
                     deviceType: detectDeviceType(),
                     avatarColor: profileData.avatarColor || prev.avatarColor,
+                    equippedBadgeId: profileData.equippedBadgeId !== undefined ? profileData.equippedBadgeId : prev.equippedBadgeId,
+                    customBadgeText: profileData.customBadgeText ?? prev.customBadgeText,
+                  }));
+                } else if (profileData.equippedBadgeId !== undefined) {
+                  setSettings((prev) => ({
+                    ...prev,
+                    equippedBadgeId: profileData.equippedBadgeId ?? null,
                   }));
                 }
                 await updatePresence(session.uid, profileData);
@@ -489,209 +869,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
 
-        // Enforce Dev Ban Check on Firebase Auth (Email, UID, Phone)
-        const normFirebasePhone = normalizePhoneNumber(user.phoneNumber);
-        const banCheck = await checkUserBanStatus(user.email, user.uid, {
-          phone: normFirebasePhone || null,
-          linkedEmail: user.email || null,
-        });
-        if (banCheck.isBanned) {
-          console.warn('User is banned by Dev:', banCheck.message);
-          await signOut(auth);
-          localStorage.removeItem('cloudsend_custom_session');
-          localStorage.removeItem('cloudsend_user_profile');
-          setCurrentUser(null);
-          currentUserRef.current = null;
-          setUserProfile(null);
-          if (isMounted) setLoading(false);
-          return;
-        }
-
-        // Detect Firebase Auth provider ('google' | 'facebook' | 'github' | 'phone')
-        const rawProviderId = user.providerData?.[0]?.providerId || '';
-        const detectedAuthProvider: AuthProviderType =
-          rawProviderId === 'facebook.com'
-            ? 'facebook'
-            : rawProviderId === 'github.com'
-            ? 'github'
-            : rawProviderId === 'phone' || (!!normFirebasePhone && !user.email)
-            ? 'phone'
-            : 'google';
-
-        // Discover any sibling ClSend account UIDs linked to this email or phone so cloud files & bans stay synced
-        const discoveredLinkedUids = new Set<string>();
-        const cleanAuthEmail = (user.email || '').trim().toLowerCase();
-        const emailQueries: Promise<void>[] = [];
-        if (cleanAuthEmail) {
-          emailQueries.push(
-            getDocs(query(collection(db, 'accounts'), where('linkedEmail', '==', cleanAuthEmail)))
-              .then((snap) => snap.forEach((d) => { const uid = d.data()?.uid; if (uid && uid !== user.uid) discoveredLinkedUids.add(uid); }))
-              .catch(() => {}),
-            getDocs(query(collection(db, 'accounts'), where('email', '==', cleanAuthEmail)))
-              .then((snap) => snap.forEach((d) => { const uid = d.data()?.uid; if (uid && uid !== user.uid) discoveredLinkedUids.add(uid); }))
-              .catch(() => {}),
-            getDocs(query(collection(db, 'users'), where('linkedEmail', '==', cleanAuthEmail)))
-              .then((snap) => snap.forEach((d) => { if (d.id !== user.uid) discoveredLinkedUids.add(d.id); }))
-              .catch(() => {})
-          );
-        }
-        if (normFirebasePhone) {
-          emailQueries.push(
-            getDocs(query(collection(db, 'accounts'), where('phone', '==', normFirebasePhone)))
-              .then((snap) => snap.forEach((d) => { const uid = d.data()?.uid; if (uid && uid !== user.uid) discoveredLinkedUids.add(uid); }))
-              .catch(() => {}),
-            getDocs(query(collection(db, 'users'), where('phone', '==', normFirebasePhone)))
-              .then((snap) => snap.forEach((d) => { if (d.id !== user.uid) discoveredLinkedUids.add(d.id); }))
-              .catch(() => {}),
-            getDocs(query(collection(db, 'users'), where('linkedPhone', '==', normFirebasePhone)))
-              .then((snap) => snap.forEach((d) => { if (d.id !== user.uid) discoveredLinkedUids.add(d.id); }))
-              .catch(() => {})
-          );
-        }
-        if (emailQueries.length > 0) {
-          await Promise.all(emailQueries);
-        }
-
-        const fallbackEmail =
-          cleanAuthEmail ||
-          (normFirebasePhone
-            ? `${normFirebasePhone.replace(/\+/g, '')}@phone.cloudsend.local`
-            : `${user.uid}@cloudsend.local`);
-        const fallbackDisplayName =
-          user.displayName ||
-          (cleanAuthEmail ? cleanAuthEmail.split('@')[0] : '') ||
-          (normFirebasePhone ? `${pickAuth('Người dùng', 'User', '用户')} ${normFirebasePhone.slice(-4)}` : '') ||
-          pickAuth('Người dùng', 'User', '用户');
-
-        const rawProviderAvatar =
-          user.photoURL ||
-          user.providerData?.find((p) => Boolean(p?.photoURL))?.photoURL ||
-          undefined;
-
-        const appUser: AppUser = {
-          uid: user.uid,
-          email: user.email || fallbackEmail,
-          displayName: fallbackDisplayName,
-          photoURL: rawProviderAvatar || null,
-          authProvider: detectedAuthProvider,
-          linkedEmail: cleanAuthEmail || undefined,
-          phone: normFirebasePhone || user.phoneNumber || undefined,
-          linkedPhone: normFirebasePhone || user.phoneNumber || undefined,
-          linkedUids: Array.from(discoveredLinkedUids),
-        };
-        setCurrentUser(appUser);
-        currentUserRef.current = appUser;
-        localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
-
-        try {
-          const userDocRef = doc(db, 'users', user.uid);
-          let userDocSnap;
-          try {
-            userDocSnap = await getDoc(userDocRef);
-          } catch (err) {
-            handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
-          }
-
-          let profileData: UserDevice;
-          const providerAvatar = rawProviderAvatar;
-          const nowIso = new Date().toISOString();
-          if (userDocSnap && userDocSnap.exists()) {
-            profileData = userDocSnap.data() as UserDevice;
-            const mergedUids = Array.from(new Set([
-              ...(profileData.linkedUids || []),
-              ...Array.from(discoveredLinkedUids),
-            ]));
-            profileData.linkedUids = mergedUids;
-            profileData.authProvider = detectedAuthProvider;
-            if (cleanAuthEmail) {
-              profileData.linkedEmail = profileData.linkedEmail || cleanAuthEmail;
-              profileData.isEmailVerified = profileData.isEmailVerified ?? Boolean(user.emailVerified);
-            }
-            if (normFirebasePhone) {
-              profileData.phone = profileData.phone || normFirebasePhone;
-              profileData.linkedPhone = profileData.linkedPhone || normFirebasePhone;
-              profileData.phoneNumber = profileData.phoneNumber || user.phoneNumber || normFirebasePhone;
-              profileData.isPhoneVerified = true;
-            }
-            const effectiveAvatar = providerAvatar || profileData.customAvatarUrl || profileData.avatarUrl;
-            profileData.customAvatarUrl = effectiveAvatar || undefined;
-            profileData.avatarUrl = effectiveAvatar || undefined;
-            profileData.photoURL = providerAvatar || profileData.photoURL || undefined;
-            const updatePatch: Record<string, any> = {
-              authProvider: detectedAuthProvider,
-              lastBrowser: detectBrowserInfo(),
-              lastSeen: nowIso,
-              customAvatarUrl: effectiveAvatar || null,
-              avatarUrl: effectiveAvatar || null,
-              photoURL: providerAvatar || null,
-              linkedUids: mergedUids,
-            };
-            if (detectedAuthProvider === 'facebook') updatePatch.facebookUid = user.uid;
-            if (detectedAuthProvider === 'github') updatePatch.githubUid = user.uid;
-            if (detectedAuthProvider === 'google') updatePatch.googleUid = user.uid;
-            if (normFirebasePhone) {
-              updatePatch.phone = profileData.phone;
-              updatePatch.linkedPhone = profileData.linkedPhone;
-              updatePatch.phoneNumber = profileData.phoneNumber;
-              updatePatch.isPhoneVerified = true;
-            }
-            setDoc(userDocRef, updatePatch, { merge: true }).catch(() => {});
-            if (mergedUids.length > 0) {
-              appUser.linkedUids = mergedUids;
-              localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
-            }
-            setSettings((prev) => ({
-              ...prev,
-              deviceName: profileData.deviceName || prev.deviceName,
-              deviceType: detectDeviceType(),
-              avatarColor: profileData.avatarColor || prev.avatarColor,
-              customAvatarUrl: effectiveAvatar || undefined,
-            }));
-          } else {
-            profileData = {
-              uid: user.uid,
-              email: user.email || fallbackEmail,
-              ...(cleanAuthEmail ? { linkedEmail: cleanAuthEmail, isEmailVerified: Boolean(user.emailVerified) } : {}),
-              ...(normFirebasePhone
-                ? {
-                    phone: normFirebasePhone,
-                    linkedPhone: normFirebasePhone,
-                    phoneNumber: user.phoneNumber || normFirebasePhone,
-                    isPhoneVerified: true,
-                  }
-                : {}),
-              ...(detectedAuthProvider === 'google' ? { googleUid: user.uid } : {}),
-              ...(detectedAuthProvider === 'facebook' ? { facebookUid: user.uid } : {}),
-              ...(detectedAuthProvider === 'github' ? { githubUid: user.uid } : {}),
-              authProvider: detectedAuthProvider,
-              lastBrowser: detectBrowserInfo(),
-              linkedUids: Array.from(discoveredLinkedUids),
-              displayName: fallbackDisplayName,
-              deviceName: settings.deviceName,
-              deviceType: detectDeviceType(),
-              avatarColor: settings.avatarColor,
-              customAvatarUrl: providerAvatar,
-              avatarUrl: providerAvatar,
-              photoURL: providerAvatar,
-              createdAt: nowIso,
-              lastSeen: nowIso,
-            };
-            try {
-              await setDoc(userDocRef, profileData);
-            } catch (err) {
-              handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
-            }
-            if (providerAvatar) {
-              setSettings((prev) => ({ ...prev, customAvatarUrl: providerAvatar }));
-            }
-          }
-
-          setUserProfile(profileData);
-          await updatePresence(user.uid, profileData);
-        } catch (error) {
-          console.error('Error fetching user profile:', error);
-          await updatePresence(user.uid);
-        }
+        await hydrateFirebaseUser(user);
       } else {
         // No Firebase Auth user, restore custom session from localStorage
         await restoreCustomSession();
@@ -736,11 +914,91 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  const resolveFacebookAvatarFromAuth = async (
+    fbUser: FirebaseUser,
+    accessToken?: string | null,
+    additionalProfile?: Record<string, any>
+  ): Promise<string | null> => {
+    let cdnUrl: string | null = null;
+    let isSilhouette = false;
+
+    // 1. Check Firebase-provided additionalUserInfo.profile.picture.data first
+    const infoPic = additionalProfile?.picture?.data;
+    if (infoPic?.is_silhouette === true) {
+      isSilhouette = true;
+    } else if (infoPic?.url && !String(infoPic.url).includes('static.xx.fbcdn.net/rsrc.php')) {
+      cdnUrl = String(infoPic.url);
+    }
+
+    if (accessToken) {
+      // 2. Primary Graph API /me?fields=picture query
+      if (!cdnUrl && !isSilhouette) {
+        try {
+          const meResp = await fetch(
+            `https://graph.facebook.com/v19.0/me?fields=id,name,picture.type(large).width(256).height(256)&access_token=${encodeURIComponent(accessToken)}`
+          );
+          if (meResp.ok) {
+            const meJson = await meResp.json();
+            const picData = meJson?.picture?.data;
+            if (picData?.is_silhouette === true) {
+              isSilhouette = true;
+            } else if (picData?.url) {
+              cdnUrl = String(picData.url);
+            }
+          }
+        } catch {}
+      }
+
+      // 3. Fallback /me/picture?redirect=false query if needed
+      if (!cdnUrl && !isSilhouette) {
+        try {
+          const picResp = await fetch(
+            `https://graph.facebook.com/me/picture?type=large&width=256&height=256&redirect=false&access_token=${encodeURIComponent(accessToken)}`
+          );
+          if (picResp.ok) {
+            const picJson = await picResp.json();
+            if (picJson?.data?.is_silhouette === true) {
+              isSilhouette = true;
+            } else if (picJson?.data?.url) {
+              cdnUrl = String(picJson.data.url);
+            }
+          }
+        } catch {}
+      }
+
+      // 4. Direct authenticated picture stream fallback (token-bearing URL)
+      if (!cdnUrl && !isSilhouette) {
+        const fbProviderUid = fbUser.providerData?.find((p) => p?.providerId === 'facebook.com')?.uid || 'me';
+        cdnUrl = `https://graph.facebook.com/${encodeURIComponent(fbProviderUid)}/picture?type=large&width=256&height=256&access_token=${encodeURIComponent(accessToken)}`;
+      }
+    }
+
+    // 5. Fallback to non-silhouette photoURL provided on Firebase user/providerData if available
+    if (!cdnUrl && !isSilhouette) {
+      cdnUrl =
+        sanitizeSocialAvatarUrl(
+          fbUser.photoURL ||
+            fbUser.providerData?.find((p) => p?.providerId === 'facebook.com')?.photoURL
+        ) || null;
+    }
+
+    if (isSilhouette || !cdnUrl) {
+      return null;
+    }
+
+    const permanentDataUrl = await convertAvatarUrlToDataUrl(cdnUrl);
+    if (/^https?:\/\//i.test(cdnUrl) && cdnUrl.length < 1800) {
+      await updateProfile(fbUser, { photoURL: cdnUrl }).catch(() => {});
+    }
+    return permanentDataUrl || sanitizeSocialAvatarUrl(cdnUrl) || null;
+  };
+
   const loginWithFirebaseProvider = async (
     provider: FirebaseAuthProvider,
     providerLabel: string
   ) => {
     isExplicitGoogleLoginRef.current = true;
+    isSuppressingAuthListenerRef.current = true;
     try {
       const res = await signInWithPopup(auth, provider);
       if (res.user) {
@@ -754,49 +1012,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           throw new Error(banCheck.message || pickAuth('Tài khoản của bạn đã bị DEV cấm tham gia hệ thống.', 'Your account has been banned by DEV from using the system.', '您的账号已被 DEV 禁止使用本系统。'));
         }
 
-        let photoUrl =
-          res.user.photoURL ||
-          res.user.providerData?.find((p) => Boolean(p?.photoURL))?.photoURL ||
-          '';
-
-        // For Facebook login, resolve a crisp public CDN avatar URL via Graph API using the OAuth token
+        let resolvedOverrideAvatar: string | null | undefined = undefined;
         if (providerLabel === 'Facebook') {
-          try {
-            const fbCred = FacebookAuthProvider.credentialFromResult(res);
-            if (fbCred?.accessToken) {
-              const picResp = await fetch(
-                `https://graph.facebook.com/me/picture?type=large&width=512&height=512&redirect=false&access_token=${encodeURIComponent(
-                  fbCred.accessToken
-                )}`
-              );
-              if (picResp.ok) {
-                const picJson = await picResp.json();
-                if (picJson?.data?.url) {
-                  photoUrl = String(picJson.data.url);
-                }
-              }
-            }
-          } catch {}
+          const fbCred =
+            FacebookAuthProvider.credentialFromResult(res) ||
+            OAuthProvider.credentialFromResult(res);
+          const additionalInfo = getAdditionalUserInfo(res);
+          resolvedOverrideAvatar = await resolveFacebookAvatarFromAuth(
+            res.user,
+            (fbCred as any)?.accessToken,
+            additionalInfo?.profile as Record<string, any> | undefined
+          );
         }
 
-        if (photoUrl) {
-          setSettings((prev) => ({ ...prev, customAvatarUrl: photoUrl }));
-          if (currentUserRef.current) {
-            currentUserRef.current.photoURL = photoUrl;
-          }
-          try {
-            await setDoc(
-              doc(db, 'users', res.user.uid),
-              {
-                customAvatarUrl: photoUrl,
-                avatarUrl: photoUrl,
-                photoURL: photoUrl,
-              },
-              { merge: true }
-            );
-          } catch {}
-          await updatePresence(res.user.uid, { customAvatarUrl: photoUrl }).catch(() => {});
-        }
+        await hydrateFirebaseUser(res.user, resolvedOverrideAvatar);
       }
     } catch (error: any) {
       if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
@@ -840,6 +1069,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.warn(`${providerLabel} Sign-In notice:`, error?.message || error);
       throw error;
     } finally {
+      isSuppressingAuthListenerRef.current = false;
       setTimeout(() => {
         isExplicitGoogleLoginRef.current = false;
       }, 1500);
@@ -1158,13 +1388,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(userSession);
     currentUserRef.current = userSession;
     setUserProfile(profileData);
-    if (profileData.deviceName) {
+    if (profileData.deviceName || profileData.equippedBadgeId !== undefined) {
       setSettings((prev) => ({
         ...prev,
-        deviceName: profileData.deviceName,
+        deviceName: profileData.deviceName || prev.deviceName,
         deviceType: detectDeviceType(),
         customAvatarUrl: profileData.customAvatarUrl || prev.customAvatarUrl,
         avatarColor: profileData.avatarColor || prev.avatarColor,
+        equippedBadgeId: profileData.equippedBadgeId !== undefined ? profileData.equippedBadgeId : prev.equippedBadgeId,
+        customBadgeText: profileData.customBadgeText ?? prev.customBadgeText,
       }));
     }
     try {
@@ -2174,23 +2406,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const isTv = isSmartTv() || isTvStored || newSettings.tvModeEnabled === true;
     const effectiveType: DeviceType = isTv ? 'tv' : detectDeviceType();
 
+    const currentSettingsSnapshot = settingsRef.current;
+    const currentUsr = currentUserRef.current;
+    const latestProfile = userProfileRef.current;
+    const isCurrentDev = isDevUser(currentUsr?.email);
+    const isVerifiedUser = Boolean(
+      latestProfile?.isEmailVerified ||
+        latestProfile?.isPhoneVerified ||
+        latestProfile?.linkedEmail ||
+        latestProfile?.phone ||
+        latestProfile?.linkedPhone ||
+        (currentUsr?.email && !currentUsr.email.includes('@cloudsend.local') && !currentUsr.email.startsWith('guest_'))
+    );
+    const hasBadgeUpdate = Object.prototype.hasOwnProperty.call(newSettings, 'equippedBadgeId');
+    const sanitizedNewBadge = hasBadgeUpdate
+      ? (canEquipBadge(newSettings.equippedBadgeId, {
+          isDev: isCurrentDev,
+          isWebAdmin: Boolean(latestProfile?.isWebAdmin),
+          isVerified: isVerifiedUser,
+          unlockedBadgeIds: latestProfile?.unlockedBadgeIds,
+          stats: latestProfile?.achievementStats,
+        })
+          ? (newSettings.equippedBadgeId || null)
+          : null)
+      : undefined;
+
     setSettings((prev) => {
       const updated = { 
         ...prev, 
         ...newSettings,
+        ...(hasBadgeUpdate ? { equippedBadgeId: sanitizedNewBadge } : {}),
         deviceType: effectiveType
       };
       return updated;
     });
 
-    const currentUsr = currentUserRef.current;
     if (currentUsr) {
-      const effectiveAvatar = newSettings.customAvatarUrl !== undefined 
-        ? newSettings.customAvatarUrl 
-        : (settings.customAvatarUrl || userProfile?.customAvatarUrl || currentUsr.photoURL || undefined);
+      const hasAvatarUpdate = Object.prototype.hasOwnProperty.call(newSettings, 'customAvatarUrl');
+      const effectiveAvatar = hasAvatarUpdate
+        ? newSettings.customAvatarUrl
+        : (currentSettingsSnapshot.customAvatarUrl || userProfile?.customAvatarUrl || currentUsr.photoURL || undefined);
 
-      if (newSettings.customAvatarUrl !== undefined) {
-        setCurrentUser((prev) => prev ? ({ ...prev, photoURL: newSettings.customAvatarUrl || null }) : null);
+      const hasBannerUpdate = Object.prototype.hasOwnProperty.call(newSettings, 'bannerUrl');
+      const effectiveBanner = hasBannerUpdate
+        ? newSettings.bannerUrl
+        : (userProfile?.bannerUrl || currentSettingsSnapshot.bannerUrl || undefined);
+
+      if (hasAvatarUpdate) {
+        const nextUserSession: AppUser = { ...currentUsr, photoURL: newSettings.customAvatarUrl || null };
+        setCurrentUser(nextUserSession);
+        currentUserRef.current = nextUserSession;
+        localStorage.setItem('cloudsend_custom_session', JSON.stringify(nextUserSession));
       }
 
       const cleanUndefined = (obj: any): any => {
@@ -2211,16 +2477,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         displayName: newSettings.deviceName || currentUsr.displayName || currentUsr.email?.split('@')[0] || pickAuth('Người dùng', 'User', '用户'),
         createdAt: userProfile?.createdAt || new Date().toISOString(),
         ...(userProfile || {}),
-        deviceName: newSettings.deviceName ?? settings.deviceName,
+        deviceName: newSettings.deviceName ?? currentSettingsSnapshot.deviceName,
         deviceType: effectiveType,
-        avatarColor: newSettings.avatarColor ?? settings.avatarColor,
+        avatarColor: newSettings.avatarColor ?? currentSettingsSnapshot.avatarColor,
         customAvatarUrl: effectiveAvatar || null,
         avatarUrl: effectiveAvatar || null,
         photoURL: effectiveAvatar || null,
-        bannerUrl: newSettings.bannerUrl !== undefined ? newSettings.bannerUrl : (userProfile?.bannerUrl || settings.bannerUrl || null),
-        customBio: newSettings.customBio !== undefined ? newSettings.customBio : (userProfile?.customBio || settings.customBio || null),
-        customBadgeText: newSettings.customBadgeText !== undefined ? newSettings.customBadgeText : (userProfile?.customBadgeText || settings.customBadgeText || null),
-        customHexColor: (newSettings.customHexColor ?? userProfile?.customHexColor ?? settings.customHexColor) || null,
+        bannerUrl: effectiveBanner || null,
+        customBio: newSettings.customBio !== undefined ? newSettings.customBio : (userProfile?.customBio || currentSettingsSnapshot.customBio || null),
+        customBadgeText: newSettings.customBadgeText !== undefined ? newSettings.customBadgeText : (userProfile?.customBadgeText || currentSettingsSnapshot.customBadgeText || null),
+        equippedBadgeId: hasBadgeUpdate
+          ? sanitizedNewBadge
+          : ((userProfile?.equippedBadgeId ?? currentSettingsSnapshot.equippedBadgeId) || null),
+        customHexColor: (newSettings.customHexColor ?? userProfile?.customHexColor ?? currentSettingsSnapshot.customHexColor) || null,
       };
 
       const updatedProfile: UserDevice = cleanUndefined(rawProfile);
@@ -2421,44 +2690,116 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const authMethodsRef = useRef({
+    loginWithGoogle,
+    loginWithFacebook,
+    loginWithGithub,
+    confirmPendingCredentialLink,
+    clearPendingCredentialLink,
+    sendPhoneLoginOtp,
+    confirmPhoneLoginOtp,
+    resetPhoneLoginState,
+    loginWithEmail,
+    loginWithAccount,
+    registerWithEmail,
+    registerWithAccount,
+    loginAsGuest,
+    logout,
+    updateSettings,
+    changePassword,
+    updateDisplayName,
+    linkEmail,
+    linkPhoneNumber,
+    sendEmailVerificationCode,
+    verifyEmailCodeAndLink,
+    getLoginSessions,
+    logoutSession,
+    logoutAllDevices,
+    syncGoogleProfilePhoto,
+    linkWithGoogleAccount,
+    updatePresence,
+    loginWithSyncPayload,
+  });
+
+  authMethodsRef.current = {
+    loginWithGoogle,
+    loginWithFacebook,
+    loginWithGithub,
+    confirmPendingCredentialLink,
+    clearPendingCredentialLink,
+    sendPhoneLoginOtp,
+    confirmPhoneLoginOtp,
+    resetPhoneLoginState,
+    loginWithEmail,
+    loginWithAccount,
+    registerWithEmail,
+    registerWithAccount,
+    loginAsGuest,
+    logout,
+    updateSettings,
+    changePassword,
+    updateDisplayName,
+    linkEmail,
+    linkPhoneNumber,
+    sendEmailVerificationCode,
+    verifyEmailCodeAndLink,
+    getLoginSessions,
+    logoutSession,
+    logoutAllDevices,
+    syncGoogleProfilePhoto,
+    linkWithGoogleAccount,
+    updatePresence,
+    loginWithSyncPayload,
+  };
+
+  const stableAuthMethods = useMemo(
+    () => ({
+      loginWithGoogle: (...args: Parameters<typeof loginWithGoogle>) => authMethodsRef.current.loginWithGoogle(...args),
+      loginWithFacebook: (...args: Parameters<typeof loginWithFacebook>) => authMethodsRef.current.loginWithFacebook(...args),
+      loginWithGithub: (...args: Parameters<typeof loginWithGithub>) => authMethodsRef.current.loginWithGithub(...args),
+      confirmPendingCredentialLink: (...args: Parameters<typeof confirmPendingCredentialLink>) => authMethodsRef.current.confirmPendingCredentialLink(...args),
+      clearPendingCredentialLink: (...args: Parameters<typeof clearPendingCredentialLink>) => authMethodsRef.current.clearPendingCredentialLink(...args),
+      sendPhoneLoginOtp: (...args: Parameters<typeof sendPhoneLoginOtp>) => authMethodsRef.current.sendPhoneLoginOtp(...args),
+      confirmPhoneLoginOtp: (...args: Parameters<typeof confirmPhoneLoginOtp>) => authMethodsRef.current.confirmPhoneLoginOtp(...args),
+      resetPhoneLoginState: (...args: Parameters<typeof resetPhoneLoginState>) => authMethodsRef.current.resetPhoneLoginState(...args),
+      loginWithEmail: (...args: Parameters<typeof loginWithEmail>) => authMethodsRef.current.loginWithEmail(...args),
+      loginWithAccount: (...args: Parameters<typeof loginWithAccount>) => authMethodsRef.current.loginWithAccount(...args),
+      registerWithEmail: (...args: Parameters<typeof registerWithEmail>) => authMethodsRef.current.registerWithEmail(...args),
+      registerWithAccount: (...args: Parameters<typeof registerWithAccount>) => authMethodsRef.current.registerWithAccount(...args),
+      loginAsGuest: (...args: Parameters<typeof loginAsGuest>) => authMethodsRef.current.loginAsGuest(...args),
+      logout: (...args: Parameters<typeof logout>) => authMethodsRef.current.logout(...args),
+      updateSettings: (...args: Parameters<typeof updateSettings>) => authMethodsRef.current.updateSettings(...args),
+      changePassword: (...args: Parameters<typeof changePassword>) => authMethodsRef.current.changePassword(...args),
+      updateDisplayName: (...args: Parameters<typeof updateDisplayName>) => authMethodsRef.current.updateDisplayName(...args),
+      linkEmail: (...args: Parameters<typeof linkEmail>) => authMethodsRef.current.linkEmail(...args),
+      linkPhoneNumber: (...args: Parameters<typeof linkPhoneNumber>) => authMethodsRef.current.linkPhoneNumber(...args),
+      sendEmailVerificationCode: (...args: Parameters<typeof sendEmailVerificationCode>) => authMethodsRef.current.sendEmailVerificationCode(...args),
+      verifyEmailCodeAndLink: (...args: Parameters<typeof verifyEmailCodeAndLink>) => authMethodsRef.current.verifyEmailCodeAndLink(...args),
+      getLoginSessions: (...args: Parameters<typeof getLoginSessions>) => authMethodsRef.current.getLoginSessions(...args),
+      logoutSession: (...args: Parameters<typeof logoutSession>) => authMethodsRef.current.logoutSession(...args),
+      logoutAllDevices: (...args: Parameters<typeof logoutAllDevices>) => authMethodsRef.current.logoutAllDevices(...args),
+      syncGoogleProfilePhoto: (...args: Parameters<typeof syncGoogleProfilePhoto>) => authMethodsRef.current.syncGoogleProfilePhoto(...args),
+      linkWithGoogleAccount: (...args: Parameters<typeof linkWithGoogleAccount>) => authMethodsRef.current.linkWithGoogleAccount(...args),
+      updatePresence: (...args: Parameters<typeof updatePresence>) => authMethodsRef.current.updatePresence(...args),
+      loginWithSyncPayload: (...args: Parameters<typeof loginWithSyncPayload>) => authMethodsRef.current.loginWithSyncPayload(...args),
+    }),
+    []
+  );
+
+  const authContextValue = useMemo(
+    () => ({
+      currentUser,
+      userProfile,
+      settings,
+      loading,
+      pendingCredentialLink,
+      ...stableAuthMethods,
+    }),
+    [currentUser, userProfile, settings, loading, pendingCredentialLink, stableAuthMethods]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        currentUser,
-        userProfile,
-        settings,
-        loading,
-        loginWithGoogle,
-        loginWithFacebook,
-        loginWithGithub,
-        pendingCredentialLink,
-        confirmPendingCredentialLink,
-        clearPendingCredentialLink,
-        sendPhoneLoginOtp,
-        confirmPhoneLoginOtp,
-        resetPhoneLoginState,
-        loginWithEmail,
-        loginWithAccount,
-        registerWithEmail,
-        registerWithAccount,
-        loginAsGuest,
-        logout,
-        updateSettings,
-        changePassword,
-        updateDisplayName,
-        linkEmail,
-        linkPhoneNumber,
-        sendEmailVerificationCode,
-        verifyEmailCodeAndLink,
-        getLoginSessions,
-        logoutSession,
-        logoutAllDevices,
-        syncGoogleProfilePhoto,
-        linkWithGoogleAccount,
-        updatePresence,
-        loginWithSyncPayload,
-      }}
-    >
+    <AuthContext.Provider value={authContextValue}>
       {children}
     </AuthContext.Provider>
   );

@@ -12,6 +12,7 @@ import {
   deleteDoc 
 } from 'firebase/firestore';
 import { DirectTransfer } from '../../types';
+import { P2PReceivedFile } from '../../utils/webrtcP2P';
 import { 
   Download, 
   FileText, 
@@ -26,7 +27,10 @@ import {
   Sparkles, 
   Inbox,
   AlertCircle,
-  FileCheck
+  FileCheck,
+  Ban,
+  ShieldCheck,
+  ShieldAlert
 } from 'lucide-react';
 import { downloadFileSafely } from '../../utils/fileDownload';
 import { formatFileSize } from '../../utils/device';
@@ -34,12 +38,16 @@ import { FileDocIcon } from '../FileDocIcon';
 import { renderClickableText } from '../../utils/textFormat';
 import { useLanguage, pickLang, getLocaleTag } from '../../context/LanguageContext';
 import { openMediaInLargeViewer } from '../../utils/mediaViewerSession';
+import { inspectFileSecurity } from '../../utils/fileSecurity';
+import { usePeerSafety } from '../../utils/peerSafety';
 
 export const MobileReceiveView: React.FC = () => {
   const { currentUser, settings, updateSettings } = useAuth();
   const { t, currentLang } = useLanguage();
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
+  const { blockedSet, guardMode, blockPeer } = usePeerSafety();
   const [transfers, setTransfers] = useState<DirectTransfer[]>([]);
+  const [p2pTransfers, setP2pTransfers] = useState<DirectTransfer[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -48,6 +56,16 @@ export const MobileReceiveView: React.FC = () => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
   };
+
+  const mergedTransfers = React.useMemo(() => {
+    const combined = [...p2pTransfers, ...transfers].filter((item) => {
+      if (item.senderId && blockedSet.has(item.senderId)) return false;
+      if (guardMode === 'verified_only' && item.senderId?.startsWith('guest_')) return false;
+      return true;
+    });
+    combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return combined;
+  }, [p2pTransfers, transfers, blockedSet, guardMode]);
 
   // Real-time listener for transfers directed to this user/device
   useEffect(() => {
@@ -73,15 +91,65 @@ export const MobileReceiveView: React.FC = () => {
     return () => unsubscribe();
   }, [currentUser?.uid]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser) return;
+    const onP2PReceived = (ev: Event) => {
+      const detail = (ev as CustomEvent<P2PReceivedFile>).detail;
+      if (!detail || !detail.blobUrl) return;
+      const item: DirectTransfer = {
+        id: detail.id,
+        senderId: detail.senderUid,
+        senderName: detail.senderName,
+        senderDevice: detail.senderDevice,
+        receiverId: currentUser.uid,
+        receiverName: settings.deviceName,
+        fileName: detail.fileName,
+        fileSize: detail.fileSize,
+        fileType: detail.fileType,
+        fileUrl: detail.blobUrl,
+        transferMode: 'p2p_webrtc',
+        status: 'completed',
+        createdAt: detail.receivedAt,
+      };
+      setP2pTransfers((prev) => [item, ...prev.filter((x) => x.id !== item.id)].slice(0, 30));
+    };
+    window.addEventListener('clsend:p2p-received', onP2PReceived as EventListener);
+    return () => window.removeEventListener('clsend:p2p-received', onP2PReceived as EventListener);
+  }, [currentUser?.uid, settings.deviceName]);
+
   const handleDownload = async (transfer: DirectTransfer) => {
+    if (transfer.fileName) {
+      const safety = inspectFileSecurity({ name: transfer.fileName, type: transfer.fileType });
+      if (!safety.isSafe) {
+        showToast(safety.error || pick('Tệp nguy hiểm đã bị chặn.', 'Dangerous file blocked.', '危险文件已被拦截。'));
+        return;
+      }
+    }
+
     const source = transfer.fileUrl || transfer.fileData;
     if (!source || !transfer.fileName) return;
 
-    try {
-      await updateDoc(doc(db, 'transfers', transfer.id), { status: 'completed' });
-    } catch {}
+    if (!transfer.id.startsWith('p2p_')) {
+      try {
+        await updateDoc(doc(db, 'transfers', transfer.id), { status: 'completed' });
+      } catch {}
+    }
 
     downloadFileSafely(source, transfer.fileName, undefined, [transfer.id]);
+  };
+
+  const handleBlockSender = (item: DirectTransfer) => {
+    if (!item.senderId || item.senderId === 'u_clsend_official') return;
+    blockPeer({
+      uid: item.senderId,
+      name: item.senderName,
+      deviceName: item.senderDevice,
+      reason: 'spam_or_unwanted',
+    });
+    showToast(
+      pick('Đã chặn "{name}".', 'Blocked "{name}".', '已屏蔽 “{name}”。')
+        .replace('{name}', item.senderDevice || item.senderName || 'Guest')
+    );
   };
 
   const handleCopyText = (text: string, id: string) => {
@@ -96,6 +164,11 @@ export const MobileReceiveView: React.FC = () => {
   };
 
   const handleDeleteTransfer = async (id: string) => {
+    if (id.startsWith('p2p_')) {
+      setP2pTransfers((prev) => prev.filter((item) => item.id !== id));
+      showToast(pick('Đã xóa mục khỏi danh sách', 'Removed item from list', '已从列表中删除'));
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'transfers', id));
       showToast(pick('Đã xóa mục khỏi danh sách', 'Removed item from list', '已从列表中删除'));
@@ -125,22 +198,22 @@ export const MobileReceiveView: React.FC = () => {
       )}
 
       {/* Top Header Card */}
-      <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2.5 shadow-md">
-        <div>
+      <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 shadow-md">
+        <div className="min-w-0">
           <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
             <span>{t('receive.history_title')}</span>
-            <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono">
-              {transfers.length}
+            <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono tabular-nums">
+              {mergedTransfers.length}
             </span>
           </h2>
-          <p className="text-[10.5px] text-slate-400">{t('receive.history_sub')}</p>
+          <p className="text-[10.5px] text-slate-400 truncate">{t('receive.history_sub')}</p>
         </div>
 
-        {transfers.length > 0 && (
+        {mergedTransfers.length > 0 && (
           <button
             type="button"
             onClick={handleClearAll}
-            className="px-2 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[10.5px] font-semibold flex items-center gap-1 active:scale-95 transition-all"
+            className="px-2 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[10.5px] font-semibold flex items-center gap-1 active:scale-95 transition-all shrink-0"
           >
             <Trash2 className="w-3 h-3" />
             <span>{t('receive.clear_all')}</span>
@@ -149,7 +222,7 @@ export const MobileReceiveView: React.FC = () => {
       </div>
 
       {/* Transfers List */}
-      {transfers.length === 0 ? (
+      {mergedTransfers.length === 0 ? (
         <div className="flex-1 min-h-[220px] rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 flex flex-col items-center justify-center p-6 text-center space-y-2">
           <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-slate-500">
             <Inbox className="w-5 h-5" />
@@ -161,15 +234,21 @@ export const MobileReceiveView: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {transfers.map((item) => {
+          {mergedTransfers.map((item) => {
             const isText = Boolean(item.textContent);
             const isCompleted = item.status === 'completed';
+            const isUnsafeFile = item.fileName
+              ? !inspectFileSecurity({ name: item.fileName, type: item.fileType }).isSafe
+              : false;
+            const isGuestSender = Boolean(item.senderId?.startsWith('guest_'));
 
             return (
               <div
                 key={item.id}
                 className={`p-2.5 rounded-xl border transition-all shadow-sm space-y-2 ${
-                  isCompleted
+                  isUnsafeFile
+                    ? 'bg-rose-950/30 border-rose-500/40'
+                    : isCompleted
                     ? 'bg-slate-900/70 border-slate-800/80'
                     : 'bg-gradient-to-b from-slate-850 to-slate-900 border-emerald-500/40 ring-1 ring-emerald-500/20'
                 }`}
@@ -181,21 +260,39 @@ export const MobileReceiveView: React.FC = () => {
                       {item.senderName ? item.senderName.charAt(0).toUpperCase() : 'G'}
                     </div>
                     <div className="min-w-0">
-                      <h4 className="text-[11px] font-bold text-white truncate">{item.senderName}</h4>
+                      <div className="flex items-center gap-1">
+                        <h4 className="text-[11px] font-bold text-white truncate">{item.senderName}</h4>
+                        {isGuestSender ? (
+                          <ShieldAlert className="w-3 h-3 text-amber-400 shrink-0" />
+                        ) : (
+                          <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                        )}
+                      </div>
                       <p className="text-[9px] text-slate-400 truncate">
-                        {pick('Từ:', 'From:', '来自：')} {item.senderDevice || pick('Thiết bị', 'Device', '设备')}
+                        {item.senderDevice || pick('Thiết bị', 'Device', '设备')}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[9px] text-slate-500">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[9px] text-slate-500 tabular-nums">
                       {new Date(item.createdAt).toLocaleTimeString(getLocaleTag(currentLang), { hour: '2-digit', minute: '2-digit' })}
                     </span>
+                    {item.senderId && item.senderId !== 'u_clsend_official' && (
+                      <button
+                        type="button"
+                        onClick={() => handleBlockSender(item)}
+                        className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md"
+                        title={pick('Chặn người gửi', 'Block sender', '屏蔽发送者')}
+                      >
+                        <Ban className="w-3 h-3" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleDeleteTransfer(item.id)}
-                      className="p-1 text-slate-500 hover:text-rose-400 rounded-md"
+                      className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md"
+                      title={pick('Xóa', 'Delete', '删除')}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -285,26 +382,35 @@ export const MobileReceiveView: React.FC = () => {
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                              {(isVid || isImg) && mediaSrc && (
-                                <button
-                                  type="button"
-                                  onClick={openReceivedMedia}
-                                  className="py-1 px-2.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition-all"
-                                  title={isVid ? pick('Xem video', 'Watch video', '观看视频') : pick('Xem ảnh', 'View image', '查看图片')}
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>{pick('Xem', 'View', '查看')}</span>
-                                </button>
-                              )}
+                              {isUnsafeFile ? (
+                                <span className="flex-1 py-1 px-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-semibold text-[10.5px] flex items-center gap-1">
+                                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{pick('Đã chặn tệp nguy hiểm', 'Dangerous file blocked', '危险文件已拦截')}</span>
+                                </span>
+                              ) : (
+                                <>
+                                  {(isVid || isImg) && mediaSrc && (
+                                    <button
+                                      type="button"
+                                      onClick={openReceivedMedia}
+                                      className="py-1 px-2.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition-all"
+                                      title={isVid ? pick('Xem video', 'Watch video', '观看视频') : pick('Xem ảnh', 'View image', '查看图片')}
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>{pick('Xem', 'View', '查看')}</span>
+                                    </button>
+                                  )}
 
-                              <button
-                                type="button"
-                                onClick={() => handleDownload(item)}
-                                className="flex-1 py-1 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1 shadow-sm active:scale-95 transition-all"
-                              >
-                                <Download className="w-3 h-3" />
-                                <span>{t('receive.download')}</span>
-                              </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownload(item)}
+                                    className="flex-1 py-1 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1 shadow-sm active:scale-95 transition-all"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>{t('receive.download')}</span>
+                                  </button>
+                                </>
+                              )}
 
                               {!isCompleted && (
                                 <button

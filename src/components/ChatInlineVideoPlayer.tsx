@@ -76,19 +76,16 @@ const ChatInlineVideoPlayerComponent: React.FC<ChatInlineVideoPlayerProps> = ({
     }
 
     const tryQuickIdb = async (): Promise<Blob | null> => {
-      for (const k of keys) {
-        try {
-          const blob = await getFileBlobLocally(k);
-          if (blob && blob.size > 0) return blob;
-        } catch {}
-      }
-      return null;
+      const results = await Promise.all(
+        keys.map((k) => getFileBlobLocally(k).catch(() => null))
+      );
+      return results.find((b): b is Blob => Boolean(b && b.size > 0)) || null;
     };
 
     (async () => {
       const foundBlob = await Promise.race([
         tryQuickIdb(),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 350)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 150)),
       ]);
       if (cancelled) return;
       if (foundBlob) {
@@ -123,7 +120,7 @@ const ChatInlineVideoPlayerComponent: React.FC<ChatInlineVideoPlayerProps> = ({
     setHasError(false);
     setIsBuffering(true);
     try {
-      if (el.readyState === 0) {
+      if (el.error || el.networkState === HTMLMediaElement.NETWORK_NO_SOURCE || el.readyState === 0) {
         el.load();
       }
       await el.play();
@@ -188,6 +185,11 @@ const ChatInlineVideoPlayerComponent: React.FC<ChatInlineVideoPlayerProps> = ({
               onLoadedMetadata={() => {
                 setIsReady(true);
                 setHasError(false);
+              }}
+              onDurationChange={() => {
+                if (videoRef.current && isFinite(videoRef.current.duration) && videoRef.current.duration > 0) {
+                  setIsReady(true);
+                }
               }}
               onTimeUpdate={() => {
                 const el = videoRef.current;

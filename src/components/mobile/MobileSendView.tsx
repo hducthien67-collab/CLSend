@@ -31,19 +31,34 @@ import {
   X, 
   ArrowRight,
   ShieldCheck,
+  ShieldAlert,
+  Ban,
+  Unlock,
   RefreshCw,
   Share2
 } from 'lucide-react';
 import { MobileBottomSheet } from './MobileBottomSheet';
 import { uploadFileToServer, isImageFile, isVideoFile, generateImageThumbnail, generateVideoThumbnail, createClientFallbackFileInfo } from '../../utils/fileUpload';
+import { inspectFileSecurity } from '../../utils/fileSecurity';
+import {
+  usePeerSafety,
+  isDeviceVerified,
+  isDeviceGuest,
+  checkOutgoingRateLimit,
+  recordOutgoingTransfer,
+} from '../../utils/peerSafety';
 import { CloudDrivePickerModal } from '../CloudDrivePickerModal';
 import { useLanguage, pickLang } from '../../context/LanguageContext';
+import { clsendWebRtcClient } from '../../utils/webrtcP2P';
 
 export const MobileSendView: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
   const { t, currentLang } = useLanguage();
+  const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
+  const { blockedPeers, blockedSet, blockPeer, unblockPeer } = usePeerSafety();
   const [onlineDevices, setOnlineDevices] = useState<PresenceDevice[]>([]);
   const [searchFilter, setSearchFilter] = useState('');
+  const [peerFilter, setPeerFilter] = useState<'all' | 'verified' | 'blocked'>('all');
   const [selectedTargetDevice, setSelectedTargetDevice] = useState<PresenceDevice | null>(null);
   const [isActionSheetOpen, setIsActionSheetOpen] = useState(false);
   const [isSelectDeviceSheetOpen, setIsSelectDeviceSheetOpen] = useState(false);
@@ -115,13 +130,88 @@ export const MobileSendView: React.FC = () => {
       return;
     }
 
+    if (blockedSet.has(target.uid)) {
+      showToast(pick('Thiết bị này đang bị chặn.', 'This device is blocked.', '此设备已被屏蔽。'), 'error');
+      return;
+    }
+
+    const incoming = Array.from(files);
+    const safeFiles: File[] = [];
+    const blockedNames: string[] = [];
+    for (const f of incoming) {
+      const sec = inspectFileSecurity(f);
+      if (!sec.isSafe) {
+        blockedNames.push(f.name);
+      } else {
+        safeFiles.push(f);
+      }
+    }
+
+    if (blockedNames.length > 0) {
+      showToast(
+        pick(
+          '🚫 Đã chặn tệp nguy hiểm: {names}',
+          '🚫 Blocked unsafe file(s): {names}',
+          '🚫 已拦截危险文件：{names}'
+        ).replace('{names}', blockedNames.slice(0, 2).join(', ')),
+        'error'
+      );
+      if (safeFiles.length === 0) return;
+    }
+
+    const rate = checkOutgoingRateLimit(target.uid);
+    if (!rate.allowed) {
+      showToast(
+        pick('Đợi {sec}s để tránh gửi trùng lặp/spam.', 'Wait {sec}s before sending again.', '请等待 {sec} 秒后重试。').replace('{sec}', String(rate.waitSeconds)),
+        'error'
+      );
+      return;
+    }
+    recordOutgoingTransfer(target.uid);
+
     setIsSending(true);
     setSendProgress(10);
     setIsActionSheetOpen(false);
 
     try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      for (let i = 0; i < safeFiles.length; i++) {
+        const file = safeFiles[i];
+
+        // Strategy 1: Direct WebRTC P2P DataChannel
+        const p2pAttempt = await clsendWebRtcClient
+          .sendFileToPeer({
+            file,
+            targetUid: target.uid,
+            targetDeviceId: target.deviceId,
+            senderUid: currentUser.uid,
+            senderName: userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile'),
+            senderDevice: settings?.deviceName || t('mobile_send.phone'),
+            onProgress: (pct) => {
+              setSendProgress(Math.min(95, Math.round((i * 100 + pct) / files.length)));
+            },
+          })
+          .catch(() => ({ ok: false, reason: 'p2p_error' }));
+
+        if (p2pAttempt.ok) {
+          const thumbP2P = isImageFile(file) ? await generateImageThumbnail(file, 360, 0.72).catch(() => null) : null;
+          await addDoc(collection(db, 'transfers'), {
+            senderId: currentUser.uid,
+            senderName: userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile'),
+            senderDevice: settings?.deviceName || t('mobile_send.phone'),
+            receiverId: target.uid,
+            receiverName: target.displayName || target.deviceName || t('mobile_send.receiver'),
+            fileName: file.name,
+            fileSize: file.size,
+            fileType: file.type || 'application/octet-stream',
+            fileUrl: '',
+            fileData: thumbP2P && thumbP2P.length < 400000 ? thumbP2P : null,
+            status: 'completed',
+            transferMode: 'p2p_webrtc',
+            createdAt: new Date().toISOString()
+          });
+          continue;
+        }
+
         let fileUrl = '';
         let thumbnail: string | null = null;
         const thumbPromise: Promise<string | null> = isImageFile(file)
@@ -131,15 +221,22 @@ export const MobileSendView: React.FC = () => {
           : Promise.resolve(null);
 
         try {
-          const uploaded = await uploadFileToServer(file, (pct) => {
-            setSendProgress(Math.min(95, Math.round((i * 100 + pct) / files.length)));
-          });
+          const uploaded = await uploadFileToServer(
+            file,
+            (pct) => {
+              setSendProgress(Math.min(95, Math.round((i * 100 + pct) / files.length)));
+            },
+            { userId: currentUser.uid, isTemporary: true }
+          );
           fileUrl = uploaded.url;
           thumbnail = uploaded.thumbnail || await Promise.race([
             thumbPromise,
             new Promise<null>((res) => setTimeout(() => res(null), 800))
           ]);
-        } catch {
+        } catch (err: any) {
+          if (err?.isPolicyError) {
+            throw err;
+          }
           const fallback = await createClientFallbackFileInfo(file);
           fileUrl = fallback.url;
           thumbnail = fallback.thumbnail || await thumbPromise;
@@ -148,6 +245,7 @@ export const MobileSendView: React.FC = () => {
         const safeUrl = (fileUrl && fileUrl.length < 700000) ? fileUrl : '';
         const safeThumb = (thumbnail && thumbnail.length < 700000) ? thumbnail : null;
 
+        const shouldSetB2Ttl = !safeUrl.includes('/api/telegram/');
         await addDoc(collection(db, 'transfers'), {
           senderId: currentUser.uid,
           senderName: userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile'),
@@ -160,6 +258,8 @@ export const MobileSendView: React.FC = () => {
           fileUrl: safeUrl,
           fileData: safeThumb,
           status: 'pending',
+          transferMode: 'cloud_relay',
+          ...(shouldSetB2Ttl ? { expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString() } : {}),
           createdAt: new Date().toISOString()
         });
       }
@@ -180,6 +280,19 @@ export const MobileSendView: React.FC = () => {
   // Handle Send Text to target device
   const handleSendText = async () => {
     if (!textMessage.trim() || !selectedTargetDevice || !currentUser) return;
+    if (blockedSet.has(selectedTargetDevice.uid)) {
+      showToast(pick('Thiết bị này đang bị chặn.', 'This device is blocked.', '此设备已被屏蔽。'), 'error');
+      return;
+    }
+    const rate = checkOutgoingRateLimit(selectedTargetDevice.uid);
+    if (!rate.allowed) {
+      showToast(
+        pick('Đợi {sec}s để tránh spam.', 'Wait {sec}s before sending again.', '请等待 {sec} 秒后重试。').replace('{sec}', String(rate.waitSeconds)),
+        'error'
+      );
+      return;
+    }
+    recordOutgoingTransfer(selectedTargetDevice.uid);
 
     setIsSending(true);
     setIsTextSheetOpen(false);
@@ -260,14 +373,20 @@ export const MobileSendView: React.FC = () => {
     lastSeenMs: Date.now(),
   };
 
+  const visibleOnlineDevices = onlineDevices.filter((d) => !blockedSet.has(d.uid));
+
   const filteredDevices = (() => {
     const q = searchFilter.toLowerCase().trim();
-    const base = onlineDevices.filter((d) => {
+    const source = peerFilter === 'verified'
+      ? visibleOnlineDevices.filter((d) => isDeviceVerified(d))
+      : visibleOnlineDevices;
+
+    const base = source.filter((d) => {
       const name = (d.displayName || d.deviceName || '').toLowerCase();
       return !q || name.includes(q) || d.connectCode?.toLowerCase().includes(q);
     });
     const wantsClsend = q.includes('clsend') || q.includes('cl') || q.includes('cloudsend');
-    if (wantsClsend && !base.some(d => d.connectCode === 'CLSEND')) {
+    if (peerFilter !== 'blocked' && wantsClsend && !base.some(d => d.connectCode === 'CLSEND')) {
       return [CLSEND_DEMO_DEVICE, ...base];
     }
     return base;
@@ -317,7 +436,7 @@ export const MobileSendView: React.FC = () => {
             <Loader2 className="w-5 h-5 text-sky-400 animate-spin shrink-0" />
           )}
           <span className="text-xs font-semibold flex-1 truncate">{statusToast.text}</span>
-          <button type="button" onClick={() => setStatusToast(null)} className="p-1 text-slate-400">
+          <button type="button" onClick={() => setStatusToast(null)} className="p-2 text-slate-400 min-w-[36px] min-h-[36px] flex items-center justify-center">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -325,163 +444,180 @@ export const MobileSendView: React.FC = () => {
 
       {/* Progress Bar when Sending */}
       {isSending && (
-        <div className="bg-slate-900/90 border border-emerald-500/40 rounded-2xl p-3 shadow-lg space-y-2">
+        <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-3 space-y-2">
           <div className="flex items-center justify-between text-xs">
             <span className="text-emerald-400 font-bold flex items-center gap-1.5">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              {pickLang(currentLang, 'Đang truyền tệp tin siêu tốc...', 'Transferring files at high speed...', '正在高速传输文件...')}
+              {pick('Đang gửi...', 'Sending...', '正在发送...')}
             </span>
-            <span className="text-white font-mono font-bold">{sendProgress || 10}%</span>
+            <span className="text-white font-mono tabular-nums font-bold">{sendProgress || 10}%</span>
           </div>
-          <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-200 rounded-full"
+              className="h-full bg-emerald-500 transition-all duration-200 rounded-full"
               style={{ width: `${sendProgress || 10}%` }}
             />
           </div>
         </div>
       )}
 
-      {/* Quick Action Matrix (6 Compact Cards) */}
-      <div className="space-y-1">
-        <h2 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-1">
-          {t('mobile_send.quick_actions')}
-        </h2>
+      {/* Compact Quick Action Grid */}
+      <div className="grid grid-cols-3 gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (onlineDevices.length === 0) {
+              showToast(t('mobile_send.no_device_online'), 'info');
+            }
+            cameraInputRef.current?.click();
+          }}
+          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-emerald-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+        >
+          <Camera className="w-4 h-4 text-emerald-400" />
+          <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.camera')}</span>
+        </button>
 
-        <div className="grid grid-cols-3 gap-1.5">
-          {/* 1. Camera */}
-          <button
-            type="button"
-            onClick={() => {
-              if (onlineDevices.length === 0) {
-                showToast(t('mobile_send.no_device_online'), 'info');
-              }
-              cameraInputRef.current?.click();
-            }}
-            className="p-2 rounded-xl bg-gradient-to-b from-emerald-500/15 to-emerald-500/5 border border-emerald-500/30 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-sm group"
-          >
-            <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <Camera className="w-4 h-4" />
-            </div>
-            <span className="text-[10px] font-bold text-slate-200 tracking-tight text-center">
-              {t('send.camera')}
-            </span>
-          </button>
+        <button
+          type="button"
+          onClick={() => galleryInputRef.current?.click()}
+          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-sky-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+        >
+          <ImageIcon className="w-4 h-4 text-sky-400" />
+          <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.gallery')}</span>
+        </button>
 
-          {/* 2. Photo Library */}
-          <button
-            type="button"
-            onClick={() => galleryInputRef.current?.click()}
-            className="p-2 rounded-xl bg-gradient-to-b from-sky-500/15 to-sky-500/5 border border-sky-500/30 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-sm group"
-          >
-            <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <ImageIcon className="w-4 h-4" />
-            </div>
-            <span className="text-[10px] font-bold text-slate-200 tracking-tight text-center">
-              {t('send.gallery')}
-            </span>
-          </button>
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-amber-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+        >
+          <FileText className="w-4 h-4 text-amber-400" />
+          <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.file')}</span>
+        </button>
 
-          {/* 3. Files & Documents */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="p-2 rounded-xl bg-gradient-to-b from-amber-500/15 to-amber-500/5 border border-amber-500/30 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-sm group"
-          >
-            <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <FileText className="w-4 h-4" />
-            </div>
-            <span className="text-[10px] font-bold text-slate-200 tracking-tight text-center">
-              {t('send.file')}
-            </span>
-          </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (onlineDevices.length === 1 && !selectedTargetDevice) {
+              setSelectedTargetDevice(onlineDevices[0]);
+            }
+            setIsTextSheetOpen(true);
+          }}
+          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-sky-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+        >
+          <AlignLeft className="w-4 h-4 text-sky-400" />
+          <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.text')}</span>
+        </button>
 
-          {/* 4. Text Message */}
-          <button
-            type="button"
-            onClick={() => {
-              if (onlineDevices.length === 1 && !selectedTargetDevice) {
-                setSelectedTargetDevice(onlineDevices[0]);
-              }
-              setIsTextSheetOpen(true);
-            }}
-            className="p-2 rounded-xl bg-slate-800/80 border border-slate-700/80 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-sm group"
-          >
-            <div className="w-7 h-7 rounded-lg bg-slate-700/60 text-sky-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <AlignLeft className="w-4 h-4" />
-            </div>
-            <span className="text-[10px] font-bold text-slate-200 tracking-tight text-center">
-              {t('send.text')}
-            </span>
-          </button>
+        <button
+          type="button"
+          onClick={() => handlePasteAndSend()}
+          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-teal-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+        >
+          <Clipboard className="w-4 h-4 text-teal-400" />
+          <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.paste')}</span>
+        </button>
 
-          {/* 5. Paste Clipboard */}
-          <button
-            type="button"
-            onClick={() => handlePasteAndSend()}
-            className="p-2 rounded-xl bg-slate-800/80 border border-slate-700/80 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-sm group"
-          >
-            <div className="w-7 h-7 rounded-lg bg-slate-700/60 text-teal-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <Clipboard className="w-4 h-4" />
-            </div>
-            <span className="text-[10px] font-bold text-slate-200 tracking-tight text-center">
-              {t('send.paste')}
-            </span>
-          </button>
-
-          {/* 6. Cloud Drive Picker */}
-          <button
-            type="button"
-            onClick={() => setIsCloudPickerOpen(true)}
-            className="p-2 rounded-xl bg-slate-800/80 border border-slate-700/80 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-sm group"
-          >
-            <div className="w-7 h-7 rounded-lg bg-slate-700/60 text-indigo-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <Cloud className="w-4 h-4" />
-            </div>
-            <span className="text-[10px] font-bold text-slate-200 tracking-tight text-center">
-              {t('send.cloud_pick')}
-            </span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setIsCloudPickerOpen(true)}
+          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-indigo-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+        >
+          <Cloud className="w-4 h-4 text-indigo-400" />
+          <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.cloud_pick')}</span>
+        </button>
       </div>
 
-      {/* Online Devices Section */}
+      {/* Shield + Peer Filter & Search */}
       <div className="space-y-2 flex-1 flex flex-col">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              {t('send.nearby_title')} ({onlineDevices.length})
-            </h2>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          </div>
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder={t('mobile_send.find_device')}
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              className="w-28 bg-slate-900 border border-slate-800 rounded-lg pl-6 pr-2 py-0.5 text-[11px] text-slate-300 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
-            />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setPeerFilter('all')}
+              className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg whitespace-nowrap ${
+                peerFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400'
+              }`}
+            >
+              {pick('Tất cả', 'All', '全部')} ({visibleOnlineDevices.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeerFilter('verified')}
+              className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg whitespace-nowrap flex items-center gap-1 ${
+                peerFilter === 'verified' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'
+              }`}
+            >
+              <ShieldCheck className="w-3 h-3" />
+              <span>{pick('Xác minh', 'Verified', '已验证')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeerFilter('blocked')}
+              className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg whitespace-nowrap flex items-center gap-1 ${
+                peerFilter === 'blocked' ? 'bg-rose-500/20 text-rose-300' : 'text-slate-400'
+              }`}
+            >
+              <Ban className="w-3 h-3" />
+              <span>{blockedPeers.length}</span>
+            </button>
           </div>
         </div>
 
-        {filteredDevices.length === 0 ? (
-          <div className="flex-1 min-h-[160px] rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center text-slate-500">
-              <RefreshCw className="w-6 h-6 animate-spin duration-3000" />
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder={pick('Tìm tên thiết bị hoặc mã #...', 'Search device or #code...', '搜索设备名称或配对码...')}
+            value={searchFilter}
+            onChange={(e) => setSearchFilter(e.target.value)}
+            className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+          />
+        </div>
+
+        {peerFilter === 'blocked' ? (
+          blockedPeers.length === 0 ? (
+            <div className="flex-1 min-h-[140px] rounded-2xl border border-slate-800 bg-slate-900/40 flex flex-col items-center justify-center p-6 text-center space-y-1.5">
+              <ShieldCheck className="w-7 h-7 text-emerald-400" />
+              <p className="text-xs font-semibold text-slate-300">{pick('Chưa chặn thiết bị nào', 'No blocked devices', '暂无已屏蔽设备')}</p>
             </div>
-            <p className="text-xs font-bold text-slate-300">{t('mobile_send.scanning')}</p>
-            <p className="text-[11px] text-slate-500 max-w-[240px]">
-              {t('mobile_send.instructions')}
-            </p>
+          ) : (
+            <div className="space-y-2">
+              {blockedPeers.map((bp) => (
+                <div
+                  key={bp.uid}
+                  className="p-3 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">{bp.deviceName || bp.name}</p>
+                    <p className="text-[11px] text-slate-400 truncate">{bp.name}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unblockPeer(bp.uid);
+                      showToast(pick('Đã bỏ chặn', 'Unblocked', '已取消屏蔽'), 'success');
+                    }}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-800 text-emerald-300 text-xs font-semibold flex items-center gap-1 shrink-0"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>{pick('Bỏ chặn', 'Unblock', '取消屏蔽')}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )
+        ) : filteredDevices.length === 0 ? (
+          <div className="flex-1 min-h-[150px] rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 flex flex-col items-center justify-center p-6 text-center space-y-2">
+            <RefreshCw className="w-6 h-6 text-slate-500 animate-spin duration-3000" />
+            <p className="text-xs font-semibold text-slate-300">{pick('Đang dò thiết bị...', 'Scanning devices...', '正在搜索设备...')}</p>
           </div>
         ) : (
           <div className="space-y-2">
             {filteredDevices.map((device) => {
-              const devName = device.displayName || device.deviceName || pickLang(currentLang, 'Thiết bị', 'Device', '设备');
-              const devTypeLabel = device.deviceType === 'mobile' ? t('mobile_send.device_type_mobile') : device.deviceType === 'laptop' ? t('mobile_send.device_type_laptop') : device.deviceType === 'tv' ? t('mobile_send.device_type_tv') : t('mobile_send.device_type_pc');
+              const devName = device.deviceName || device.displayName || pick('Thiết bị', 'Device', '设备');
+              const verified = isDeviceVerified(device);
+              const guest = isDeviceGuest(device);
 
               return (
                 <div
@@ -490,30 +626,52 @@ export const MobileSendView: React.FC = () => {
                     setSelectedTargetDevice(device);
                     setIsActionSheetOpen(true);
                   }}
-                  className="p-3.5 rounded-2xl bg-slate-900/90 hover:bg-slate-850 border border-slate-800 hover:border-emerald-500/50 flex items-center justify-between gap-3 shadow-md active:scale-[0.98] transition-all cursor-pointer"
+                  className="min-h-[64px] p-3 rounded-2xl bg-slate-900 border border-slate-800 active:border-emerald-500/50 flex items-center justify-between gap-2.5 active:scale-[0.99] transition-transform cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">
                       {getDeviceIcon(device.deviceType)}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <h3 className="text-sm font-bold text-white truncate">{devName}</h3>
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        {verified ? (
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-400/80 shrink-0" />
+                        )}
                       </div>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {devTypeLabel} {device.connectCode ? `• ${pickLang(currentLang, 'Mã:', 'Code:', '代码：')} ${device.connectCode}` : ''}
+                      <p className="text-[11px] text-slate-400 truncate tabular-nums">
+                        {device.displayName}
+                        {device.connectCode ? ` · #${device.connectCode}` : ''}
+                        {guest ? ` · ${pick('Khách', 'Guest', '访客')}` : ''}
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    className="px-3.5 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500 text-emerald-400 hover:text-slate-950 font-bold text-xs flex items-center gap-1 transition-colors shrink-0 shadow-sm"
-                  >
-                    <span>{t('mobile_send.send')}</span>
-                    <Send className="w-3 h-3" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {device.uid !== 'u_clsend_official' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          blockPeer({ uid: device.uid, name: device.displayName, deviceName: device.deviceName });
+                          showToast(pick('Đã chặn thiết bị này', 'Blocked device', '已屏蔽此设备'), 'info');
+                        }}
+                        title={pick('Chặn', 'Block', '屏蔽')}
+                        className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:text-rose-400 flex items-center justify-center"
+                      >
+                        <Ban className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs flex items-center gap-1 shrink-0 whitespace-nowrap"
+                    >
+                      <span>{t('mobile_send.send')}</span>
+                      <Send className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               );
             })}

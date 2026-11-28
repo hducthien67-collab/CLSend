@@ -40,7 +40,8 @@ import {
   ShieldAlert,
   Ban,
   Unlock,
-  Languages
+  Languages,
+  Bell
 } from 'lucide-react';
 import { LoginSession } from '../types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../../utils/device';
@@ -56,6 +57,15 @@ import { UserBadgeTag, getBadgeLabel, resolveEffectiveBadge, ProfileBadgeDef, PR
 import { useAchievements } from '../../context/AchievementContext';
 import { usePeerSafety } from '../../utils/peerSafety';
 import { MessageTranslationPreview } from '../MessageTranslationPreview';
+import {
+  requestNotificationPermission,
+  getDesktopNotificationPermission,
+  isDesktopNotificationsEnabled,
+  setDesktopNotificationsEnabled,
+  sendDesktopMessageNotification,
+  DESKTOP_NOTIFY_CHANGE_EVENT,
+  DesktopNotificationPermissionState,
+} from '../../utils/desktopNotification';
 
 import { pushPageRoute } from '../../utils/urlRoute';
 
@@ -154,6 +164,25 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const [deviceName, setDeviceName] = useState(settings.deviceName);
   const [autoAccept, setAutoAccept] = useState(settings.autoAccept);
   const [soundEnabled, setSoundEnabled] = useState(settings.soundEnabled);
+  const [desktopNotifPermission, setDesktopNotifPermission] = useState<DesktopNotificationPermissionState>(() =>
+    getDesktopNotificationPermission()
+  );
+  const [desktopNotifEnabled, setDesktopNotifEnabled] = useState<boolean>(() =>
+    isDesktopNotificationsEnabled()
+  );
+
+  useEffect(() => {
+    const syncDesktopNotif = () => {
+      setDesktopNotifPermission(getDesktopNotificationPermission());
+      setDesktopNotifEnabled(isDesktopNotificationsEnabled());
+    };
+    window.addEventListener(DESKTOP_NOTIFY_CHANGE_EVENT, syncDesktopNotif);
+    window.addEventListener('focus', syncDesktopNotif);
+    return () => {
+      window.removeEventListener(DESKTOP_NOTIFY_CHANGE_EVENT, syncDesktopNotif);
+      window.removeEventListener('focus', syncDesktopNotif);
+    };
+  }, [isOpen]);
   const [avatarColor, setAvatarColor] = useState(settings.avatarColor);
   const [customBadgeText, setCustomBadgeText] = useState<string>(settings.customBadgeText || pick('Thành viên ClSend', 'ClSend Member', 'ClSend 成员'));
   const [customBio, setCustomBio] = useState<string>(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed data transfer.', '随时准备高速收发数据。'));
@@ -1668,6 +1697,106 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
           {/* ======================= SECURITY SUB-PAGE ======================= */}
           {screen === 'security' && (
             <div className="space-y-4">
+              {/* Screen Corner / OS Notifications */}
+              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-sm font-bold text-white flex items-center gap-1.5 flex-wrap">
+                      <Bell className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{pick('Thông báo góc màn hình', 'Corner Notifications', '桌面弹窗通知')}</span>
+                      {desktopNotifPermission === 'granted' || desktopNotifPermission === 'electron' ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+                          {desktopNotifEnabled ? pick('Đã bật', 'On', '已开启') : pick('Đang tắt', 'Paused', '已暂停')}
+                        </span>
+                      ) : desktopNotifPermission === 'denied' ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-medium">
+                          {pick('Đang bị chặn', 'Blocked', '已拦截')}
+                        </span>
+                      ) : desktopNotifPermission === 'default' ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+                          {pick('Chưa cấp quyền', 'Needed', '需授权')}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      {desktopNotifPermission === 'denied'
+                        ? pick(
+                            'Mở cài đặt trình duyệt (biểu tượng ổ khóa trên thanh địa chỉ) và chuyển Thông báo sang Cho phép.',
+                            'Open browser site settings (lock icon in address bar) and set Notifications to Allow.',
+                            '请点击地址栏锁图标并在网站设置中将“通知”改为“允许”。'
+                          )
+                        : pick(
+                            'Nhận thông báo nổi khi có tin nhắn mới lúc bạn đang xem tab khác.',
+                            'Get pop-up alerts for new messages while browsing other tabs.',
+                            '切换至其他标签页时也能弹出新消息通知。'
+                          )}
+                    </p>
+                  </div>
+
+                  {(desktopNotifPermission === 'granted' || desktopNotifPermission === 'electron') && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={desktopNotifEnabled}
+                      onClick={() => {
+                        const next = !desktopNotifEnabled;
+                        setDesktopNotificationsEnabled(next);
+                        setDesktopNotifEnabled(next);
+                      }}
+                      className="min-w-[52px] min-h-[44px] flex items-center justify-end cursor-pointer shrink-0"
+                    >
+                      <span className={`w-12 h-7 rounded-full p-1 transition-colors flex items-center ${desktopNotifEnabled ? 'bg-emerald-500' : 'bg-slate-700'}`}>
+                        <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${desktopNotifEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {desktopNotifPermission === 'default' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const perm = await requestNotificationPermission();
+                      setDesktopNotifPermission(perm);
+                      if (perm === 'granted') {
+                        setDesktopNotificationsEnabled(true);
+                        setDesktopNotifEnabled(true);
+                        sendDesktopMessageNotification({
+                          senderName: 'ClSend',
+                          text: pick(
+                            'Đã bật thông báo nổi khi xem tab khác.',
+                            'Background corner alerts enabled.',
+                            '后台弹窗通知已开启。'
+                          ),
+                        });
+                      }
+                    }}
+                    className="w-full h-11 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    {pick('Cấp quyền thông báo ngay', 'Allow notifications', '立即开启通知权限')}
+                  </button>
+                )}
+
+                {(desktopNotifPermission === 'granted' || desktopNotifPermission === 'electron') && desktopNotifEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sendDesktopMessageNotification({
+                        senderName: 'ClSend',
+                        text: pick(
+                          'Thông báo hoạt động tốt! Tin nhắn mới sẽ hiện tại đây.',
+                          'Notifications work! New messages will appear here.',
+                          '通知正常！新消息将显示在这里。'
+                        ),
+                      });
+                    }}
+                    className="w-full h-10 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    {pick('Thử gửi thông báo', 'Test notification', '测试通知')}
+                  </button>
+                )}
+              </div>
+
               {/* Receive Shield Toggle & Blocked Devices */}
               <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3">

@@ -581,6 +581,202 @@ function MainApp() {
     };
   }, [currentUser, settings?.soundEnabled, currentLang]);
 
+  // Global Background Listener for Direct Messages & Joined Rooms (triggers OS corner notifications even when on another tab or non-Chat tab)
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    const sessionStartTime = Date.now();
+    const roomUnsubMap = new Map<string, () => void>();
+    const initialRoomMsgIds = new Map<string, string | null>();
+    let cancelled = false;
+
+    const clearAllRoomWatchers = () => {
+      roomUnsubMap.forEach((unsub) => {
+        try {
+          unsub();
+        } catch {}
+      });
+      roomUnsubMap.clear();
+    };
+
+    const roomsQuery = query(collection(db, 'rooms'), limit(50));
+    const unsubscribeRooms = onSnapshot(
+      roomsQuery,
+      (roomsSnap) => {
+        if (cancelled) return;
+        const prefs = readChatUserPreferences(currentUser.uid);
+        const mutedSet = new Set(prefs.mutedRoomIds || []);
+
+        const accessibleRooms: Array<{
+          id: string;
+          name?: string;
+          isDirect?: boolean;
+          blockExternalShare?: boolean;
+          members?: any[];
+          updatedAt?: any;
+          lastMessageAt?: any;
+        }> = [];
+
+        roomsSnap.forEach((docSnap) => {
+          const id = docSnap.id;
+          if (id === PUBLIC_ANNOUNCEMENT_ROOM_ID) return;
+          if (mutedSet.has(id)) return;
+          const data = docSnap.data() as any;
+
+          const isDmParticipant =
+            Boolean(data.isDirect) &&
+            (Array.isArray(data.dmParticipantIds)
+              ? data.dmParticipantIds.includes(currentUser.uid)
+              : Array.isArray(data.members) && data.members.some((m: any) => m.uid === currentUser.uid));
+
+          const isJoinedGroup =
+            !data.isDirect &&
+            (id === 'public-relay-lounge' ||
+              data.ownerId === currentUser.uid ||
+              data.createdBy === currentUser.uid ||
+              (Array.isArray(data.members) && data.members.some((m: any) => m.uid === currentUser.uid)));
+
+          if (isDmParticipant || isJoinedGroup) {
+            accessibleRooms.push({ id, ...data });
+          }
+        });
+
+        // Prioritize DMs & recently active rooms, cap at 12 listeners for optimal quota/perf
+        accessibleRooms.sort((a, b) => {
+          if (Boolean(a.isDirect) !== Boolean(b.isDirect)) return a.isDirect ? -1 : 1;
+          const tA = new Date(a.lastMessageAt || a.updatedAt || 0).getTime() || 0;
+          const tB = new Date(b.lastMessageAt || b.updatedAt || 0).getTime() || 0;
+          return tB - tA;
+        });
+
+        const watchedRooms = accessibleRooms.slice(0, 12);
+        const targetIds = new Set(watchedRooms.map((r) => r.id));
+
+        // Remove stale listeners
+        for (const [rid, unsub] of roomUnsubMap.entries()) {
+          if (!targetIds.has(rid)) {
+            try {
+              unsub();
+            } catch {}
+            roomUnsubMap.delete(rid);
+            initialRoomMsgIds.delete(rid);
+          }
+        }
+
+        // Attach listeners to newly discovered rooms
+        watchedRooms.forEach((room) => {
+          if (roomUnsubMap.has(room.id)) return;
+          const msgQ = query(
+            collection(db, 'rooms', room.id, 'messages'),
+            orderBy('createdAt', 'desc'),
+            limit(1)
+          );
+
+          let firstSnap = true;
+          const unsubMsg = onSnapshot(
+            msgQ,
+            (msgSnap) => {
+              if (cancelled) return;
+              if (firstSnap) {
+                firstSnap = false;
+                initialRoomMsgIds.set(room.id, msgSnap.empty ? null : msgSnap.docs[0].id);
+                return;
+              }
+
+              msgSnap.docChanges().forEach((change) => {
+                if (change.type !== 'added') return;
+                const prevInitialId = initialRoomMsgIds.get(room.id);
+                if (prevInitialId && change.doc.id === prevInitialId) return;
+
+                const msg = change.doc.data() as any;
+                const msgTime =
+                  msg.serverTimestamp?.toMillis?.() ||
+                  (msg.serverTimestamp?.seconds ? msg.serverTimestamp.seconds * 1000 : 0) ||
+                  msg.timestamp ||
+                  (msg.createdAt ? new Date(msg.createdAt).getTime() : 0);
+
+                if (msgTime <= sessionStartTime + 1500) return;
+                if (msg.senderId === currentUser.uid) return;
+                if (msg.senderDevice && settings?.deviceName && msg.senderDevice === settings.deviceName) return;
+
+                const currentPrefs = readChatUserPreferences(currentUser.uid);
+                if (currentPrefs.mutedRoomIds?.includes(room.id)) return;
+
+                const isWindowFocused =
+                  typeof document !== 'undefined' &&
+                  !document.hidden &&
+                  (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
+                const isViewingChat = activeTabRef.current === 'chat' && isWindowFocused;
+
+                // Always update unread badge & in-app toast if user is on another main tab (Send/Receive/Drive)
+                if (!isViewingChat) {
+                  setUnreadMessagesCount((prev) => prev + 1);
+                  if (activeTabRef.current !== 'chat' && settings?.soundEnabled) {
+                    playReceiveSound();
+                  }
+
+                  const rawText = msg.text ? unwrapSecureBase64Message(msg.text) : '';
+                  const previewText = room.blockExternalShare
+                    ? pick('Đã gửi một tin nhắn mới', 'Sent a new message', '发送了一条新消息')
+                    : rawText ||
+                      (msg.attachments?.length
+                        ? pick('Đã gửi {count} tệp đính kèm', 'Sent {count} attachment(s)', '发送了 {count} 个附件').replace('{count}', String(msg.attachments.length))
+                        : pick('Đã gửi một tin nhắn mới', 'Sent a new message', '发送了一条新消息'));
+
+                  const senderName =
+                    msg.senderName ||
+                    (Array.isArray(room.members)
+                      ? room.members.find((m: any) => m.uid === msg.senderId)?.displayName
+                      : undefined) ||
+                    pick('Người dùng', 'User', '用户');
+
+                  const headerLabel =
+                    !room.isDirect && room.name ? `${senderName} • ${room.name}` : senderName;
+
+                  if (activeTabRef.current !== 'chat') {
+                    setChatNotification({
+                      id: change.doc.id,
+                      senderName: headerLabel,
+                      text: previewText,
+                    });
+                  }
+
+                  if (!isWindowFocused) {
+                    sendDesktopMessageNotification({
+                      senderName,
+                      text: previewText,
+                      roomName: room.isDirect ? undefined : room.name,
+                      roomId: room.id,
+                      messageId: change.doc.id,
+                      isDirect: Boolean(room.isDirect),
+                      onClick: () => {
+                        handleTabChange('chat');
+                        setChatNotification(null);
+                      },
+                    });
+                  }
+                }
+              });
+            },
+            () => {
+              // ignore per-room background listener transient notices
+            }
+          );
+
+          roomUnsubMap.set(room.id, unsubMsg);
+        });
+      },
+      (err) => {
+        console.warn('Background rooms notification listener notice:', err);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribeRooms();
+      clearAllRoomWatchers();
+    };
+  }, [currentUser?.uid, settings?.soundEnabled, settings?.deviceName, currentLang]);
+
   // When user switches to chat, clear unread count and notification banner
   useEffect(() => {
     if (activeTab === 'chat') {

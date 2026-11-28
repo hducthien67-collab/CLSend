@@ -66,6 +66,73 @@ export function isDesktopOrStandaloneApp(): boolean {
   return isElectronApp() || isTauriApp() || isPwaStandalone() || params.get('desktop') === '1';
 }
 
+const DESKTOP_NOTIFY_ENABLED_KEY = 'clsend_desktop_notify_enabled';
+const NOTIFY_BANNER_DISMISSED_KEY = 'clsend_notify_banner_dismissed';
+export const DESKTOP_NOTIFY_CHANGE_EVENT = 'clsend-desktop-notify-changed';
+
+const notifiedDesktopMessageIds = new Set<string>();
+
+export function hasNotifiedDesktopMessage(messageId?: string): boolean {
+  if (!messageId) return false;
+  return notifiedDesktopMessageIds.has(messageId);
+}
+
+export function markNotifiedDesktopMessage(messageId?: string): void {
+  if (!messageId) return;
+  notifiedDesktopMessageIds.add(messageId);
+  if (notifiedDesktopMessageIds.size > 400) {
+    const first = notifiedDesktopMessageIds.values().next().value;
+    if (first) notifiedDesktopMessageIds.delete(first);
+  }
+}
+
+export function isDesktopNotificationsEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return localStorage.getItem(DESKTOP_NOTIFY_ENABLED_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setDesktopNotificationsEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(DESKTOP_NOTIFY_ENABLED_KEY, enabled ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent(DESKTOP_NOTIFY_CHANGE_EVENT, { detail: { enabled } }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isNotificationBannerDismissed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(NOTIFY_BANNER_DISMISSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissNotificationBanner(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(NOTIFY_BANNER_DISMISSED_KEY, 'true');
+    window.dispatchEvent(new CustomEvent(DESKTOP_NOTIFY_CHANGE_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export type DesktopNotificationPermissionState = NotificationPermission | 'unsupported' | 'electron';
+
+export function getDesktopNotificationPermission(): DesktopNotificationPermissionState {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (isElectronApp() && hasElectronBridge()) return 'electron';
+  if (!('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
 /**
  * Requests desktop notification permission from user
  */
@@ -74,6 +141,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 
   // If in custom Electron IPC wrapper, permission is granted natively
   if (hasElectronBridge()) {
+    setDesktopNotificationsEnabled(true);
     return 'granted';
   }
 
@@ -82,12 +150,19 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 
   if (Notification.permission === 'granted') {
+    setDesktopNotificationsEnabled(true);
+    window.dispatchEvent(new CustomEvent(DESKTOP_NOTIFY_CHANGE_EVENT));
     return 'granted';
   }
 
   if (Notification.permission !== 'denied') {
     try {
-      return await Notification.requestPermission();
+      const result = await Notification.requestPermission();
+      if (result === 'granted') {
+        setDesktopNotificationsEnabled(true);
+      }
+      window.dispatchEvent(new CustomEvent(DESKTOP_NOTIFY_CHANGE_EVENT));
+      return result;
     } catch {
       return 'denied';
     }
@@ -96,27 +171,88 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.permission;
 }
 
+function showWebOrSwNotification(
+  title: string,
+  body: string,
+  tag: string,
+  onClick?: () => void
+) {
+  const icon = '/pwa-192x192.png';
+  const options: NotificationOptions & { renotify?: boolean } = {
+    body,
+    icon,
+    badge: '/pwa-192x192.png',
+    tag,
+    renotify: true,
+    silent: false,
+  };
+
+  try {
+    const notification = new Notification(title, options);
+    notification.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // ignore focus error
+      }
+      if (onClick) {
+        onClick();
+      }
+      notification.close();
+    };
+  } catch {
+    // Some mobile/PWA environments disallow `new Notification(...)` and require ServiceWorkerRegistration.showNotification
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.showNotification(title, options))
+        .catch((swErr) => console.warn('ServiceWorker notification fallback error:', swErr));
+    }
+  }
+}
+
 /**
  * Dispatches a native desktop notification for incoming chat messages
  */
 export function sendDesktopMessageNotification({
   senderName,
   text,
+  roomName,
+  roomId,
+  messageId,
+  isDirect,
   onClick,
 }: {
   senderName: string;
   text: string;
+  roomName?: string;
+  roomId?: string;
+  messageId?: string;
+  isDirect?: boolean;
   onClick?: () => void;
 }) {
   if (typeof window === 'undefined') return;
+  if (!isDesktopNotificationsEnabled()) return;
 
-  const title = pickActiveLang(
-    'Tin nhắn mới từ {sender}',
-    'New message from {sender}',
-    '来自 {sender} 的新消息'
-  ).replace('{sender}', senderName);
-  const body = text || pickActiveLang('Đã gửi một tin nhắn mới cho bạn', 'Sent you a new message', '给你发送了一条新消息');
-  const icon = '/pwa-192x192.png';
+  if (messageId) {
+    if (hasNotifiedDesktopMessage(messageId)) return;
+    markNotifiedDesktopMessage(messageId);
+  }
+
+  const cleanSender = (senderName || pickActiveLang('Người dùng', 'User', '用户')).trim();
+  const title =
+    roomName && !isDirect
+      ? `${cleanSender} • ${roomName}`
+      : pickActiveLang(
+          'Tin nhắn mới từ {sender}',
+          'New message from {sender}',
+          '来自 {sender} 的新消息'
+        ).replace('{sender}', cleanSender);
+
+  const trimmedText = (text || '').trim();
+  const body =
+    trimmedText.length > 180
+      ? `${trimmedText.slice(0, 177)}...`
+      : trimmedText || pickActiveLang('Đã gửi một tin nhắn mới cho bạn', 'Sent you a new message', '给你发送了一条新消息');
 
   // 1. Electron Native Notification
   if (isElectronApp() && window.electronAPI?.sendNotification) {
@@ -130,24 +266,8 @@ export function sendDesktopMessageNotification({
 
   // 2. Browser / PWA OS Notification
   if ('Notification' in window && Notification.permission === 'granted') {
-    try {
-      const notification = new Notification(title, {
-        body,
-        icon,
-        badge: '/pwa-192x192.png',
-        tag: 'clsend-chat-message',
-      });
-
-      notification.onclick = () => {
-        window.focus();
-        if (onClick) {
-          onClick();
-        }
-        notification.close();
-      };
-    } catch (err) {
-      console.warn('Web notification error:', err);
-    }
+    const tag = `clsend-msg-${roomId || 'chat'}-${messageId || Date.now()}`;
+    showWebOrSwNotification(title, body, tag, onClick);
   }
 }
 
@@ -166,6 +286,7 @@ export function sendDesktopFileNotification({
   onClick?: () => void;
 }) {
   if (typeof window === 'undefined') return;
+  if (!isDesktopNotificationsEnabled()) return;
 
   const sender = senderName
     ? pickActiveLang('từ {sender}', 'from {sender}', '来自 {sender}').replace('{sender}', senderName)
@@ -189,7 +310,6 @@ export function sendDesktopFileNotification({
         .replace('{name}', fileName)
         .replace('{size}', size)
   ).trim();
-  const icon = '/pwa-192x192.png';
 
   if (isElectronApp() && window.electronAPI?.sendNotification) {
     try {
@@ -201,23 +321,6 @@ export function sendDesktopFileNotification({
   }
 
   if ('Notification' in window && Notification.permission === 'granted') {
-    try {
-      const notification = new Notification(title, {
-        body,
-        icon,
-        badge: '/pwa-192x192.png',
-        tag: 'clsend-file-transfer',
-      });
-
-      notification.onclick = () => {
-        window.focus();
-        if (onClick) {
-          onClick();
-        }
-        notification.close();
-      };
-    } catch (err) {
-      console.warn('Web notification error:', err);
-    }
+    showWebOrSwNotification(title, body, `clsend-file-${Date.now()}`, onClick);
   }
 }

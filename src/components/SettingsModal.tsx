@@ -49,6 +49,15 @@ import { LoginSession } from './types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../utils/device';
 import { playReceiveSound } from '../utils/sound';
 import { triggerIncomingChatMessageNotification } from '../utils/tabNotification';
+import {
+  requestNotificationPermission,
+  getDesktopNotificationPermission,
+  isDesktopNotificationsEnabled,
+  setDesktopNotificationsEnabled,
+  sendDesktopMessageNotification,
+  DESKTOP_NOTIFY_CHANGE_EVENT,
+  DesktopNotificationPermissionState,
+} from '../utils/desktopNotification';
 import { getPwaStorageEstimate, cleanAllPwaCachesAndBloat, StorageEstimateInfo } from '../utils/pwaStorageCleaner';
 import { processProfileImageFile, ProfileMediaTarget } from '../utils/profileMedia';
 
@@ -179,6 +188,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [deviceName, setDeviceName] = useState(settings.deviceName);
   const [autoAccept, setAutoAccept] = useState(settings.autoAccept);
   const [soundEnabled, setSoundEnabled] = useState(settings.soundEnabled);
+  const [desktopNotifPermission, setDesktopNotifPermission] = useState<DesktopNotificationPermissionState>(() =>
+    getDesktopNotificationPermission()
+  );
+  const [desktopNotifEnabled, setDesktopNotifEnabled] = useState<boolean>(() =>
+    isDesktopNotificationsEnabled()
+  );
+
+  useEffect(() => {
+    const syncDesktopNotif = () => {
+      setDesktopNotifPermission(getDesktopNotificationPermission());
+      setDesktopNotifEnabled(isDesktopNotificationsEnabled());
+    };
+    window.addEventListener(DESKTOP_NOTIFY_CHANGE_EVENT, syncDesktopNotif);
+    window.addEventListener('focus', syncDesktopNotif);
+    return () => {
+      window.removeEventListener(DESKTOP_NOTIFY_CHANGE_EVENT, syncDesktopNotif);
+      window.removeEventListener('focus', syncDesktopNotif);
+    };
+  }, [isOpen]);
   
   // Profile & Appearance Form States
   const [avatarColor, setAvatarColor] = useState(settings.avatarColor);
@@ -1664,7 +1692,120 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Bell className="w-4 h-4 text-emerald-400" />
                   <span>{pick('Cài đặt Thông báo & Bảo mật tài khoản', 'Notifications & Account Security', '通知与账号安全设置')}</span>
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5">{pick('Quản lý mật khẩu, liên kết Email / Số điện thoại và phiên đăng nhập.', 'Manage password, linked Email / Phone number and login sessions.', '管理密码、绑定的邮箱/手机号及登录会话。')}</p>
+                <p className="text-xs text-slate-400 mt-0.5">{pick('Quản lý thông báo góc màn hình, mật khẩu, Email / SĐT liên kết và phiên đăng nhập.', 'Manage OS corner notifications, password, linked Email / Phone and login sessions.', '管理桌面通知、密码、绑定邮箱/手机号及登录会话。')}</p>
+              </div>
+
+              {/* Thông báo nổi góc màn hình khi xem tab khác */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Bell className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>{pick('Thông báo nổi góc màn hình (khi xem tab khác)', 'Screen Corner Notifications (background tabs)', '桌面右下角弹窗通知（后台标签页）')}</span>
+                      </h3>
+                      {desktopNotifPermission === 'granted' || desktopNotifPermission === 'electron' ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+                          {desktopNotifEnabled
+                            ? pick('Đã bật & Sẵn sàng', 'Enabled & Ready', '已开启就绪')
+                            : pick('Đang tạm tắt', 'Paused', '已暂停')}
+                        </span>
+                      ) : desktopNotifPermission === 'denied' ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-medium">
+                          {pick('Trình duyệt đang chặn', 'Blocked by browser', '已被浏览器拦截')}
+                        </span>
+                      ) : desktopNotifPermission === 'unsupported' ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 font-medium">
+                          {pick('Không hỗ trợ', 'Unsupported', '不支持')}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+                          {pick('Chưa cấp quyền', 'Permission needed', '需要授权')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      {desktopNotifPermission === 'denied'
+                        ? pick(
+                            'Bạn đã chặn thông báo trong trình duyệt. Hãy bấm biểu tượng ổ khóa / cài đặt cạnh thanh địa chỉ web để chuyển mục Thông báo sang Cho phép.',
+                            'Notifications are blocked in browser settings. Click the lock/tune icon beside the address bar and set Notifications to Allow.',
+                            '您已在浏览器中屏蔽通知。请点击地址栏左侧的锁/设置图标，将“通知”设为“允许”。'
+                          )
+                        : pick(
+                            'Hiển thị khung thông báo của Windows / macOS ở góc dưới màn hình khi có tin nhắn mới lúc bạn đang mở tab khác (giữ tab ClSend mở nền hoặc cài ứng dụng).',
+                            'Shows native Windows / macOS corner alerts for new messages while you browse other tabs (keep ClSend open in background or install the app).',
+                            '当您在其他标签页浏览时，通过系统右下角弹出新消息提醒（请保持 ClSend 后台开启或安装桌面应用）。'
+                          )}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(desktopNotifPermission === 'granted' || desktopNotifPermission === 'electron') && desktopNotifEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sendDesktopMessageNotification({
+                            senderName: 'ClSend',
+                            text: pick(
+                              'Thông báo góc màn hình hoạt động bình thường! Tin nhắn mới sẽ hiện tại đây.',
+                              'Corner notification works! Incoming messages will pop up right here.',
+                              '桌面角标通知运行正常！新消息将会在这里弹出。'
+                            ),
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        {pick('Thử thông báo', 'Test alert', '测试通知')}
+                      </button>
+                    )}
+
+                    {desktopNotifPermission === 'default' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const perm = await requestNotificationPermission();
+                          setDesktopNotifPermission(perm);
+                          if (perm === 'granted') {
+                            setDesktopNotificationsEnabled(true);
+                            setDesktopNotifEnabled(true);
+                            sendDesktopMessageNotification({
+                              senderName: 'ClSend',
+                              text: pick(
+                                'Đã bật thông báo nổi ở góc màn hình khi xem tab khác.',
+                                'Screen corner notifications are now enabled.',
+                                '桌面右下角通知已开启。'
+                              ),
+                            });
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        {pick('Cấp quyền ngay', 'Allow notifications', '立即授权')}
+                      </button>
+                    )}
+
+                    {(desktopNotifPermission === 'granted' || desktopNotifPermission === 'electron') && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={desktopNotifEnabled}
+                        onClick={() => {
+                          const next = !desktopNotifEnabled;
+                          setDesktopNotificationsEnabled(next);
+                          setDesktopNotifEnabled(next);
+                        }}
+                        className="w-11 h-6 rounded-full p-0.5 transition-colors flex items-center cursor-pointer shrink-0 bg-slate-800 border border-slate-700"
+                        style={{ backgroundColor: desktopNotifEnabled ? '#10b981' : undefined }}
+                      >
+                        <span
+                          className={`w-[18px] h-[18px] rounded-full bg-white shadow transition-transform ${
+                            desktopNotifEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Liên kết Số điện thoại & Email đồng bộ bảo mật */}

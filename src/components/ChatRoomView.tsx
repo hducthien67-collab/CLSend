@@ -85,7 +85,8 @@ import {
   Search,
   EyeOff,
   UserPlus,
-  Shield
+  Shield,
+  Bell
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
 import { playSendSound, playReceiveSound, playDestructSound, playShieldAlertSound } from '../utils/sound';
@@ -147,6 +148,16 @@ import { CloudDrivePickerModal } from './CloudDrivePickerModal';
 import { CloudDriveFile } from './types';
 import { cleanFirestoreObject } from '../utils/firestoreClean';
 import { triggerIncomingChatMessageNotification } from '../utils/tabNotification';
+import {
+  sendDesktopMessageNotification,
+  requestNotificationPermission,
+  getDesktopNotificationPermission,
+  isElectronApp,
+  isNotificationBannerDismissed,
+  dismissNotificationBanner,
+  DESKTOP_NOTIFY_CHANGE_EVENT,
+  DesktopNotificationPermissionState,
+} from '../utils/desktopNotification';
 import { extractRoomMediaFromMessages, openMediaInLargeViewer } from '../utils/mediaViewerSession';
 import { ChatGifPicker } from './ChatGifPicker';
 import { UserGifItem } from '../utils/gifLibrary';
@@ -1240,6 +1251,30 @@ const ChatRoomViewComponent: React.FC = () => {
   isInitialLoadingMessagesRef.current = isInitialLoadingMessages;
   const soundEnabledRef = useRef(Boolean(settings.soundEnabled));
   soundEnabledRef.current = Boolean(settings.soundEnabled);
+  const roomsRef = useRef<ChatRoom[]>(rooms);
+  roomsRef.current = rooms;
+  const memberNamesMapRef = useRef<Record<string, string>>(memberNamesMap);
+  memberNamesMapRef.current = memberNamesMap;
+
+  const [notifPermission, setNotifPermission] = useState<DesktopNotificationPermissionState>(() =>
+    getDesktopNotificationPermission()
+  );
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState<boolean>(() =>
+    isNotificationBannerDismissed()
+  );
+
+  useEffect(() => {
+    const syncNotifyState = () => {
+      setNotifPermission(getDesktopNotificationPermission());
+      setNotifBannerDismissed(isNotificationBannerDismissed());
+    };
+    window.addEventListener(DESKTOP_NOTIFY_CHANGE_EVENT, syncNotifyState);
+    window.addEventListener('focus', syncNotifyState);
+    return () => {
+      window.removeEventListener(DESKTOP_NOTIFY_CHANGE_EVENT, syncNotifyState);
+      window.removeEventListener('focus', syncNotifyState);
+    };
+  }, []);
 
   const [mobileTab, setMobileTab] = useState<'rooms' | 'chat'>('chat');
   const [isRoomsSidebarCollapsed, setIsRoomsSidebarCollapsed] = useState(false);
@@ -1984,6 +2019,7 @@ const ChatRoomViewComponent: React.FC = () => {
         });
 
         let addedExternalCount = 0;
+        let latestExternalMsg: ChatMessage | null = null;
         if (initialLoadRef.current) {
           snapshot.forEach((docSnap) => {
             initialMessageIdsRef.current.add(docSnap.id);
@@ -2000,6 +2036,7 @@ const ChatRoomViewComponent: React.FC = () => {
                   msgTime > roomMountTimeRef.current + 1500
                 ) {
                   addedExternalCount += 1;
+                  latestExternalMsg = { id: change.doc.id, ...data } as ChatMessage;
                 }
               }
             }
@@ -2061,6 +2098,37 @@ const ChatRoomViewComponent: React.FC = () => {
           }
           if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
             triggerIncomingChatMessageNotification(addedExternalCount);
+            if (latestExternalMsg) {
+              const extMsg = latestExternalMsg as ChatMessage;
+              const targetRoom = roomsRef.current.find((r) => r.id === targetRoomId);
+              const isProtectedRoom = Boolean(targetRoom?.blockExternalShare);
+              const senderLabel =
+                (extMsg.senderId && memberNamesMapRef.current[extMsg.senderId]) ||
+                extMsg.senderName ||
+                pick('Người dùng', 'User', '用户');
+              const roomTitle =
+                targetRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                  ? getAnnouncementRoomTitle(currentLang)
+                  : targetRoom?.isDirect
+                  ? undefined
+                  : targetRoom?.name;
+              let previewBody = '';
+              if (isProtectedRoom) {
+                previewBody = pick('Đã gửi một tin nhắn mới', 'Sent a new message', '发送了一条新消息');
+              } else if (extMsg.text) {
+                previewBody = unwrapSecureBase64Message(extMsg.text);
+              } else if (extMsg.attachments && extMsg.attachments.length > 0) {
+                previewBody = pick('Đã gửi {count} tệp đính kèm', 'Sent {count} attachment(s)', '发送了 {count} 个附件').replace('{count}', String(extMsg.attachments.length));
+              }
+              sendDesktopMessageNotification({
+                senderName: senderLabel,
+                text: previewBody,
+                roomName: roomTitle,
+                roomId: targetRoomId,
+                messageId: extMsg.id,
+                isDirect: Boolean(targetRoom?.isDirect),
+              });
+            }
           }
         }
 
@@ -3714,6 +3782,53 @@ const ChatRoomViewComponent: React.FC = () => {
 
         {/* Message Feed */}
         <div className="flex-1 min-h-0 relative flex flex-col">
+          {!isElectronApp() && notifPermission === 'default' && !notifBannerDismissed && (
+            <div className="px-3 sm:px-5 py-2 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-xs text-slate-200 truncate">
+                  {pick(
+                    'Bật thông báo góc màn hình để nhận tin nhắn mới ngay cả khi bạn đang xem tab khác.',
+                    'Enable desktop notifications to get alerts even when viewing another browser tab.',
+                    '开启桌面通知，即使切换至其他标签页也能实时收到消息提醒。'
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const perm = await requestNotificationPermission();
+                    setNotifPermission(perm);
+                    if (perm === 'granted') {
+                      sendDesktopMessageNotification({
+                        senderName: 'ClSend',
+                        text: pick(
+                          'Đã bật thông báo nổi ở góc màn hình khi xem tab khác.',
+                          'Desktop corner notifications are now enabled.',
+                          '桌面右下角通知已成功开启。'
+                        ),
+                      });
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {pick('Bật thông báo', 'Enable alerts', '开启通知')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissNotificationBanner();
+                    setNotifBannerDismissed(true);
+                  }}
+                  title={pick('Ẩn', 'Dismiss', '关闭')}
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/70 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           <div 
             ref={chatContainerRef}
             onScroll={handleScrollChat}

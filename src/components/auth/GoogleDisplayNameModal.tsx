@@ -22,7 +22,7 @@ export const GoogleDisplayNameModal: React.FC<GoogleDisplayNameModalProps> = ({ 
   const { currentLang } = useLanguage();
   const pick = <T,>(vi: T, en: T, zh?: T) => pickLang(currentLang, vi, en, zh);
   
-  const initialName = currentUser?.displayName || userProfile?.displayName || (currentUser?.email ? currentUser.email.split('@')[0] : pick('Người dùng CloudSend', 'CloudSend User', 'CloudSend 用户'));
+  const initialName = userProfile?.displayName || currentUser?.displayName || (currentUser?.email ? currentUser.email.split('@')[0] : pick('Người dùng CloudSend', 'CloudSend User', 'CloudSend 用户'));
   const [displayNameInput, setDisplayNameInput] = useState(initialName);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

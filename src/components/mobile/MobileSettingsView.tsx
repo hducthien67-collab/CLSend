@@ -39,7 +39,8 @@ import {
   Trophy,
   ShieldAlert,
   Ban,
-  Unlock
+  Unlock,
+  Languages
 } from 'lucide-react';
 import { LoginSession } from '../types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../../utils/device';
@@ -54,6 +55,7 @@ import { AchievementsShowcase } from '../AchievementsShowcase';
 import { UserBadgeTag, getBadgeLabel, resolveEffectiveBadge, ProfileBadgeDef, PROFILE_BADGES } from '../../utils/badges';
 import { useAchievements } from '../../context/AchievementContext';
 import { usePeerSafety } from '../../utils/peerSafety';
+import { MessageTranslationPreview } from '../MessageTranslationPreview';
 
 import { pushPageRoute } from '../../utils/urlRoute';
 
@@ -74,6 +76,7 @@ type MobileSettingsScreen =
   | 'device'
   | 'profile'
   | 'language'
+  | 'message_language'
   | 'security'
   | 'sessions'
   | 'achievements'
@@ -83,6 +86,7 @@ function normalizeMobileSettingsScreen(raw?: string): MobileSettingsScreen {
   if (raw === 'device' || raw === 'account') return 'device';
   if (raw === 'profile' || raw === 'appearance') return 'profile';
   if (raw === 'language') return 'language';
+  if (raw === 'message_language') return 'message_language';
   if (raw === 'security' || raw === 'notifications') return 'security';
   if (raw === 'sessions') return 'sessions';
   if (raw === 'developer') return 'developer';
@@ -115,8 +119,12 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     logoutSession,
     logoutAllDevices
   } = useAuth();
-  const { t, currentLang, setLanguage, languages } = useLanguage();
+  const { t, currentLang, setLanguage, messageLang, hasCustomMessageLang, setMessageLang, languages } = useLanguage();
   const pick = (vi: string, en: string, zh: string) => pickLang(currentLang, vi, en, zh);
+  const activeMessageLangObj = useMemo(
+    () => languages.find((l) => l.code === messageLang) || languages[0],
+    [languages, messageLang]
+  );
   const isDev = isDevUser(currentUser?.email);
   const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
@@ -168,7 +176,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     (currentUser?.email?.includes('@cloudsend.local')
       ? currentUser.email.split('@')[0]
       : currentUser?.displayName || '');
-  const [editDisplayName, setEditDisplayName] = useState(currentUser?.displayName || userProfile?.displayName || '');
+  const [editDisplayName, setEditDisplayName] = useState(userProfile?.displayName || currentUser?.displayName || '');
 
   // Password
   const [currentPassword, setCurrentPassword] = useState('');
@@ -241,7 +249,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       setCustomAvatarUrl(settings.customAvatarUrl);
       setCustomBannerUrl(settings.bannerUrl);
       setEquippedBadgeId(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
-      setEditDisplayName(currentUser?.displayName || userProfile?.displayName || '');
+      setEditDisplayName(userProfile?.displayName || currentUser?.displayName || '');
       setLinkEmailInput(isLinkedEmail ? currentUser?.email || userProfile?.linkedEmail || '' : '');
       setPhoneInput(currentLinkedPhone);
       setLinkEmailError(null);
@@ -327,9 +335,11 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
 
   const handleSaveChanges = async () => {
     setIsSaving(true);
-    const syncedName = (deviceName || editDisplayName || settings.deviceName).trim();
+    const nextDeviceName = (deviceName || settings.deviceName).trim();
+    const nextDisplayName = (editDisplayName || userProfile?.displayName || currentUser?.displayName || nextDeviceName).trim();
+    const currentCanonicalName = (userProfile?.displayName || currentUser?.displayName || '').trim();
     await updateSettings({
-      deviceName: syncedName,
+      deviceName: nextDeviceName,
       avatarColor,
       autoAccept,
       soundEnabled,
@@ -339,9 +349,9 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       bannerUrl: customBannerUrl,
       equippedBadgeId: equippedBadgeId || null,
     });
-    if (syncedName && (!currentUser?.displayName || currentUser.displayName !== syncedName)) {
+    if (nextDisplayName && nextDisplayName !== currentCanonicalName) {
       try {
-        await updateDisplayName(syncedName);
+        await updateDisplayName(nextDisplayName);
       } catch {}
     }
     setIsSaving(false);
@@ -488,7 +498,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   if (!isOpen) return null;
 
   const deviceInfo = getDeviceTypeInfo(settings.deviceType, currentLang);
-  const displayName = editDisplayName || currentUser?.displayName || userProfile?.displayName || settings.deviceName || 'ClSend';
+  const displayName = editDisplayName || userProfile?.displayName || currentUser?.displayName || settings.deviceName || 'ClSend';
   const displayUsername = rawUsername || 'user';
   const displayAvatar =
     customAvatarUrl ||
@@ -531,6 +541,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     device: t('settings.tab_device', 'Thiết Bị & Mạng'),
     profile: t('settings.tab_design', 'Hồ Sơ & Giao Diện'),
     language: t('settings.language', 'Ngôn ngữ giao diện'),
+    message_language: pick('Ngôn ngữ tin nhắn', 'Message language', '消息翻译语言'),
     security: t('settings.tab_account', 'Tài Khoản & Bảo Mật'),
     sessions: t('settings.sessions_title', 'Thiết bị đang đăng nhập').replace(/^\d+\.\s*/, ''),
     achievements: pick('Thành tựu', 'Achievements', '成就'),
@@ -882,9 +893,30 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                         <Globe className="w-4 h-4 text-teal-400" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white">{t('settings.language', 'Ngôn ngữ')}</div>
+                        <div className="text-sm font-semibold text-white">{t('settings.language', 'Ngôn ngữ giao diện')}</div>
                         <div className="text-xs text-slate-400 truncate">
                           {activeLanguageObj.flag} {activeLanguageObj.name}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateScreen('message_language')}
+                    className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-sky-500/15 border border-sky-500/25 flex items-center justify-center shrink-0">
+                        <Languages className="w-4 h-4 text-sky-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white">
+                          {pick('Ngôn ngữ tin nhắn', 'Message language', '消息翻译语言')}
+                        </div>
+                        <div className="text-xs text-slate-400 truncate">
+                          {activeMessageLangObj.flag} {activeMessageLangObj.name}
                         </div>
                       </div>
                     </div>
@@ -1526,34 +1558,110 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
 
           {/* ======================= LANGUAGE SUB-PAGE ======================= */}
           {screen === 'language' && (
-            <div translate="no" className="notranslate rounded-2xl bg-slate-900/90 border border-slate-800 divide-y divide-slate-800/80 overflow-hidden">
-              {languages.map((lang) => {
-                const isSelected = currentLang === lang.code;
-                return (
-                  <button
-                    key={lang.code}
-                    type="button"
-                    onClick={() => {
-                      setLanguage(lang.code);
-                      showQuickToast(`${lang.flag} ${lang.name}`);
-                    }}
-                    className={`w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                      isSelected ? 'bg-emerald-500/15' : 'active:bg-slate-800/70'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="text-xl shrink-0">{lang.flag}</span>
-                      <div className="min-w-0">
-                        <div className={`text-sm font-bold truncate ${isSelected ? 'text-emerald-300' : 'text-white'}`}>
-                          {lang.name}
-                        </div>
-                        <div className="text-xs text-slate-400 truncate">{lang.label}</div>
-                      </div>
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={() => navigateScreen('message_language')}
+                className="w-full rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-sky-500/15 border border-sky-500/25 flex items-center justify-center shrink-0">
+                    <Languages className="w-4 h-4 text-sky-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white">
+                      {pick('Ngôn ngữ tin nhắn', 'Message language', '消息翻译语言')}
                     </div>
-                    {isSelected && <Check className="w-5 h-5 text-emerald-400 shrink-0" />}
-                  </button>
-                );
-              })}
+                    <div className="text-xs text-slate-400 truncate">
+                      {activeMessageLangObj.flag} {activeMessageLangObj.name} · {pick('Xem trước & tùy chỉnh', 'Preview & customize', '预览与自定义')}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+              </button>
+
+              <div translate="no" className="notranslate rounded-2xl bg-slate-900/90 border border-slate-800 divide-y divide-slate-800/80 overflow-hidden">
+                {languages.map((lang) => {
+                  const isSelected = currentLang === lang.code;
+                  return (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      onClick={() => {
+                        setLanguage(lang.code);
+                        showQuickToast(`${lang.flag} ${lang.name}`);
+                      }}
+                      className={`w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                        isSelected ? 'bg-emerald-500/15' : 'active:bg-slate-800/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-xl shrink-0">{lang.flag}</span>
+                        <div className="min-w-0">
+                          <div className={`text-sm font-bold truncate ${isSelected ? 'text-emerald-300' : 'text-white'}`}>
+                            {lang.name}
+                          </div>
+                          <div className="text-xs text-slate-400 truncate">{lang.label}</div>
+                        </div>
+                      </div>
+                      {isSelected && <Check className="w-5 h-5 text-emerald-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ======================= MESSAGE LANGUAGE SUB-PAGE ======================= */}
+          {screen === 'message_language' && (
+            <div className="space-y-4">
+              <MessageTranslationPreview targetLang={messageLang} uiLang={currentLang} compact />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMessageLang(null);
+                  showQuickToast(pick('Đã đồng bộ theo ngôn ngữ giao diện', 'Synced with UI language', '已跟随界面语言'));
+                }}
+                className={`w-full min-h-[48px] px-4 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                  !hasCustomMessageLang
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-900/90 border-slate-800 text-slate-200 active:bg-slate-800/70'
+                }`}
+              >
+                <span>{pick('Theo ngôn ngữ giao diện', 'Match UI language', '跟随界面语言')}</span>
+                {!hasCustomMessageLang && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+              </button>
+
+              <div translate="no" className="notranslate rounded-2xl bg-slate-900/90 border border-slate-800 divide-y divide-slate-800/80 overflow-hidden">
+                {languages.map((lang) => {
+                  const isSelected = messageLang === lang.code;
+                  return (
+                    <button
+                      key={`mob_msg_lang_${lang.code}`}
+                      type="button"
+                      onClick={() => {
+                        setMessageLang(lang.code);
+                        showQuickToast(`${lang.flag} ${lang.name}`);
+                      }}
+                      className={`w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                        isSelected ? 'bg-sky-500/15' : 'active:bg-slate-800/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-xl shrink-0">{lang.flag}</span>
+                        <div className="min-w-0">
+                          <div className={`text-sm font-bold truncate ${isSelected ? 'text-sky-300' : 'text-white'}`}>
+                            {lang.name}
+                          </div>
+                          <div className="text-xs text-slate-400 truncate">{lang.label}</div>
+                        </div>
+                      </div>
+                      {isSelected && <Check className="w-5 h-5 text-sky-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 

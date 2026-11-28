@@ -25,6 +25,7 @@ import { getFileBlobLocally, storeFileBlobLocally } from '../utils/idbStorage';
 import { useOptionalAuth } from '../context/AuthContext';
 import { useLanguage, pickLang, pickActiveLang } from '../context/LanguageContext';
 import { subscribeUserCloudFiles, syncVideoFileToCloud } from '../utils/cloudSync';
+import { ViewportModalPortal } from './ViewportModalPortal';
 
 /* 1. TYPES NỘI BỘ (Không cần file types riêng) */
 export interface VideoItem {
@@ -1406,18 +1407,20 @@ export default function AllInOneVideoPlayer({
   if (isEmbedded) return videoCardContent;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && onClose) onClose();
-      }}
-    >
-      <div className="my-auto w-full max-w-5xl flex items-center justify-center">
-        {videoCardContent}
+    <ViewportModalPortal onClose={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto overscroll-none"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && onClose) onClose();
+        }}
+      >
+        <div className="my-auto w-full max-w-5xl flex items-center justify-center">
+          {videoCardContent}
+        </div>
       </div>
-    </div>
+    </ViewportModalPortal>
   );
 }
 

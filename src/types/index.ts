@@ -118,6 +118,8 @@ export interface ChatRoom {
   name: string;
   code: string;
   isPrivate?: boolean;
+  isDirect?: boolean;
+  dmParticipantIds?: string[];
   avatar?: string;
   avatarColor?: string;
   createdBy: string;
@@ -129,6 +131,8 @@ export interface ChatRoom {
   members?: RoomMember[];
   membersCount?: number;
   autoWeeklyReset?: boolean;
+  autoDeleteSeconds?: number | null;
+  blockExternalShare?: boolean;
 }
 
 export interface ChatAttachment {

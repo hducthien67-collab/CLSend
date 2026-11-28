@@ -18,8 +18,12 @@ interface AutoTranslatedAnnouncementTextProps {
   sourceLang?: string;
   translations?: Record<string, string>;
   currentLang: LanguageCode;
+  uiLang?: LanguageCode;
   isMe?: boolean;
+  isDevMessage?: boolean;
   compact?: boolean;
+  allowFirestorePersist?: boolean;
+  blockExternalShare?: boolean;
 }
 
 export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncementTextProps> = ({
@@ -29,13 +33,18 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
   sourceLang,
   translations,
   currentLang,
+  uiLang,
   isMe = false,
+  isDevMessage = false,
   compact = false,
+  allowFirestorePersist = true,
+  blockExternalShare = false,
 }) => {
   const normalizedLang = normalizeLanguageCode(currentLang);
+  const labelLang = normalizeLanguageCode(uiLang || currentLang);
   const originalText = unwrapSecureBase64Message(rawText || '').trim();
 
-  const directFirestoreTranslation = translations?.[normalizedLang];
+  const directFirestoreTranslation = allowFirestorePersist ? translations?.[normalizedLang] : undefined;
   const cachedTranslation = !directFirestoreTranslation
     ? getCachedAnnouncementTranslation(originalText, normalizedLang)
     : null;
@@ -66,11 +75,14 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
   // Automatically fetch translation for ANY of the 33 languages with zero commands
   useEffect(() => {
     if (!originalText) return;
+    // Skip translation for strings without letters (pure numbers, emojis, symbols)
+    if (!/\p{L}/u.test(originalText)) return;
     if (directFirestoreTranslation) return;
 
     const cached = getCachedAnnouncementTranslation(originalText, normalizedLang);
     if (cached) {
       setFetchedTranslation(cached);
+      setIsTranslating(false);
       return;
     }
 
@@ -82,10 +94,11 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
         setIsTranslating(false);
         if (translated) {
           setFetchedTranslation(translated);
-          // Persist back to Firestore so subsequent viewers get instant 0ms load
+          // Persist back to Firestore ONLY for public announcements / dev updates
           if (
+            allowFirestorePersist &&
             messageId &&
-            roomId === PUBLIC_ANNOUNCEMENT_ROOM_ID &&
+            (roomId === PUBLIC_ANNOUNCEMENT_ROOM_ID || isDevMessage) &&
             !messageId.startsWith('temp-')
           ) {
             updateDoc(doc(db, 'rooms', roomId, 'messages', messageId), {
@@ -101,7 +114,7 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
     return () => {
       cancelled = true;
     };
-  }, [originalText, normalizedLang, directFirestoreTranslation, sourceLang, messageId, roomId]);
+  }, [originalText, normalizedLang, directFirestoreTranslation, sourceLang, messageId, roomId, isDevMessage, allowFirestorePersist]);
 
   const activeTranslated = directFirestoreTranslation || fetchedTranslation;
   const hasDistinctTranslation = Boolean(
@@ -115,11 +128,15 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
     : activeTranslated || originalText;
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       <div
         className={`${
           compact ? 'text-xs' : 'text-xs sm:text-[13px]'
-        } leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full chat-message-text select-text cursor-text [user-select:text] selection:bg-emerald-500 selection:text-slate-950`}
+        } leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full chat-message-text ${
+          blockExternalShare
+            ? 'select-none'
+            : 'select-text cursor-text [user-select:text] selection:bg-emerald-500 selection:text-slate-950'
+        }`}
         data-chat-message="true"
       >
         {renderClickableText(displayedText, isMe)}
@@ -133,8 +150,8 @@ export const AutoTranslatedAnnouncementText: React.FC<AutoTranslatedAnnouncement
             className="text-emerald-300/90 hover:text-emerald-200 underline underline-offset-2 cursor-pointer"
           >
             {showOriginal
-              ? pickLang(currentLang, 'Xem bản dịch', 'Show translation', '查看译文')
-              : pickLang(currentLang, 'Xem bản gốc', 'View original', '查看原文')}
+              ? pickLang(labelLang, 'Xem bản dịch', 'Show translation', '查看译文')
+              : pickLang(labelLang, 'Xem bản gốc', 'View original', '查看原文')}
           </button>
         </div>
       )}

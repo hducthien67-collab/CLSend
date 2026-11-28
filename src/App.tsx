@@ -66,6 +66,7 @@ import {
   getAnnouncementRoomTitle,
   requestSingleAnnouncementTranslation,
 } from './utils/announcements';
+import { readChatUserPreferences } from './utils/chatPreferences';
 import { getPageSegments, pushPageRoute, replacePageRoute } from './utils/urlRoute';
 import { AchievementCategory, CATEGORY_ORDER_100 } from './data/achievements100';
 
@@ -78,7 +79,7 @@ function parseAchievementCategorySegment(seg?: string): 'all' | AchievementCateg
 
 function MainApp() {
   const { currentUser, loading, settings, verifyEmailCodeAndLink, userProfile } = useAuth();
-  const { currentLang } = useLanguage();
+  const { currentLang, messageLang } = useLanguage();
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(() => {
     const segs = getPageSegments();
@@ -528,11 +529,13 @@ function MainApp() {
                 playReceiveSound();
               }
 
-              const targetLang = normalizeLanguageCode(currentLang);
+              const annTransPref = readChatUserPreferences(currentUser.uid).roomTranslationByRoom?.[PUBLIC_ANNOUNCEMENT_ROOM_ID];
+              const isAnnTranslateOn = Boolean(annTransPref?.enabled);
+              const targetLang = normalizeLanguageCode(annTransPref?.targetLang || messageLang || currentLang);
               const rawText = msg.text ? unwrapSecureBase64Message(msg.text) : '';
-              let translatedPreview = msg.translations?.[targetLang] || rawText;
+              let translatedPreview = isAnnTranslateOn ? (msg.translations?.[targetLang] || rawText) : rawText;
 
-              if (rawText && !msg.translations?.[targetLang]) {
+              if (isAnnTranslateOn && rawText && !msg.translations?.[targetLang]) {
                 try {
                   const fastTranslated = await Promise.race<string | null>([
                     requestSingleAnnouncementTranslation(rawText, targetLang),

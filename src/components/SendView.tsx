@@ -77,6 +77,7 @@ import {
 } from '../utils/fileUpload';
 import { downloadFileSafely } from '../utils/fileDownload';
 import { inspectFileSecurity } from '../utils/fileSecurity';
+import { ViewportModalPortal } from './ViewportModalPortal';
 import {
   usePeerSafety,
   isDeviceVerified,
@@ -1358,7 +1359,7 @@ const SendViewComponent: React.FC = () => {
             {activeAvatarUrl && (
               <img 
                 src={activeAvatarUrl} 
-                alt={currentUser?.displayName || 'Avatar'} 
+                alt={userProfile?.displayName || currentUser?.displayName || 'Avatar'} 
                 className="absolute inset-0 w-full h-full object-cover z-10" 
                 referrerPolicy="no-referrer"
                 onError={(e) => {
@@ -1383,7 +1384,7 @@ const SendViewComponent: React.FC = () => {
               </button>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-400 truncate">
-              <span className="truncate">{currentUser?.displayName || currentUser?.email?.split('@')[0]}</span>
+              <span className="truncate">{userProfile?.displayName || currentUser?.displayName || currentUser?.email?.split('@')[0]}</span>
               <span aria-hidden="true">·</span>
               <span className={currentUser?.uid.startsWith('guest_') ? 'text-slate-400' : 'text-emerald-400'}>
                 {currentUser?.uid.startsWith('guest_')
@@ -2194,77 +2195,85 @@ const SendViewComponent: React.FC = () => {
 
       {/* Image Preview Modal */}
       {viewingImage && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm"
-          onClick={() => setViewingImage(null)}
-        >
-          <div className="relative max-w-2xl max-h-[85vh] bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden p-2">
-            <button
-              onClick={() => setViewingImage(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-950/80 text-white hover:bg-slate-800 z-10"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <img src={viewingImage} alt={pick('Xem trước', 'Preview', '预览')} className="max-w-full max-h-[80vh] rounded-xl object-contain mx-auto shadow-2xl" />
+        <ViewportModalPortal onClose={() => setViewingImage(null)}>
+          <div 
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm overscroll-none"
+            onClick={() => setViewingImage(null)}
+          >
+            <div className="relative max-w-2xl max-h-[85dvh] bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden p-2" onClick={(e) => e.stopPropagation()}>
+              <button
+                onClick={() => setViewingImage(null)}
+                className="absolute top-4 right-4 p-2 rounded-full bg-slate-950/80 text-white hover:bg-slate-800 z-10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <img src={viewingImage} alt={pick('Xem trước', 'Preview', '预览')} className="max-w-full max-h-[80dvh] rounded-xl object-contain mx-auto shadow-2xl" />
+            </div>
           </div>
-        </div>
+        </ViewportModalPortal>
       )}
 
       {/* Video Preview Modal */}
       {viewingVideo && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200"
-          onClick={() => setViewingVideo(null)}
-        >
+        <ViewportModalPortal onClose={() => setViewingVideo(null)}>
           <div 
-            className="relative max-w-3xl w-full bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200 overscroll-none"
+            onClick={() => setViewingVideo(null)}
           >
-            {/* Header */}
-            <div className="p-3 sm:p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                  <Film className="w-4 h-4" />
+            <div 
+              className="relative max-w-3xl w-full bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="p-3 sm:p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Film className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="text-xs sm:text-sm font-bold text-white truncate max-w-[200px] sm:max-w-md" title={viewingVideo.name}>
+                      {viewingVideo.name}
+                    </h4>
+                    <p className="text-[10px] text-slate-400 font-mono">
+                      {formatFileSize(viewingVideo.size)} • {pick('Xem thử video trước khi gửi', 'Previewing before send', '发送前预览视频')}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h4 className="text-xs sm:text-sm font-bold text-white truncate max-w-[200px] sm:max-w-md" title={viewingVideo.name}>
-                    {viewingVideo.name}
-                  </h4>
-                  <p className="text-[10px] text-slate-400 font-mono">
-                    {formatFileSize(viewingVideo.size)} • {pick('Xem thử video trước khi gửi', 'Previewing before send', '发送前预览视频')}
-                  </p>
-                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setViewingVideo(null)}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  title={pick('Đóng', 'Close', '关闭')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setViewingVideo(null)}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
-                title={pick('Đóng', 'Close', '关闭')}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Video Player */}
-            <div className="p-2 sm:p-4 bg-black flex items-center justify-center">
-              <VideoPreviewPlayer
-                file={viewingVideo.file}
-                src={viewingVideo.viewUrl || viewingVideo.cloudUrl}
-                fallbackUrl={viewingVideo.cloudUrl}
-                fileName={viewingVideo.name}
-                fileSize={viewingVideo.size}
-                autoPlay={true}
-              />
+              {/* Video Player */}
+              <div className="p-2 sm:p-4 bg-black flex items-center justify-center">
+                <VideoPreviewPlayer
+                  file={viewingVideo.file}
+                  src={viewingVideo.viewUrl || viewingVideo.cloudUrl}
+                  fallbackUrl={viewingVideo.cloudUrl}
+                  fileName={viewingVideo.name}
+                  fileSize={viewingVideo.size}
+                  autoPlay={true}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        </ViewportModalPortal>
       )}
 
       {/* Quick Choice Modal when clicking an online device without pre-selected content */}
       {showQuickChoiceModal && targetDeviceForQuickChoice && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none overscroll-none"
+        <ViewportModalPortal onClose={() => {
+          setShowQuickChoiceModal(false);
+          setTargetDeviceForQuickChoice(null);
+        }}>
+          <div 
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 overscroll-none"
           onClick={() => {
             setShowQuickChoiceModal(false);
             setTargetDeviceForQuickChoice(null);
@@ -2387,12 +2396,14 @@ const SendViewComponent: React.FC = () => {
             </div>
           </div>
         </div>
+        </ViewportModalPortal>
       )}
 
       {/* TeraBox & Cloud Link Input Modal */}
       {isUrlModalOpen && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none overscroll-none"
+        <ViewportModalPortal onClose={() => setIsUrlModalOpen(false)}>
+          <div 
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 overscroll-none"
           onClick={() => setIsUrlModalOpen(false)}
         >
           <div 
@@ -2507,12 +2518,17 @@ const SendViewComponent: React.FC = () => {
             </div>
           </div>
         </div>
+        </ViewportModalPortal>
       )}
 
       {/* Text Message Input Modal (Compact floating box, background dimmed without lag, body scroll locked) */}
       {isTextModalOpen && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none overscroll-none"
+        <ViewportModalPortal onClose={() => {
+          setIsTextModalOpen(false);
+          setTargetDeviceForQuickChoice(null);
+        }}>
+          <div 
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 overscroll-none"
           onClick={() => {
             setIsTextModalOpen(false);
             setTargetDeviceForQuickChoice(null);
@@ -2574,6 +2590,7 @@ const SendViewComponent: React.FC = () => {
             </div>
           </div>
         </div>
+        </ViewportModalPortal>
       )}
     </div>
   );

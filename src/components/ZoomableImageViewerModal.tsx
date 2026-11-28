@@ -12,6 +12,7 @@ import {
 import { downloadFileSafely } from '../utils/fileDownload';
 import { useLanguage } from '../context/LanguageContext';
 import { openMediaInLargeViewer } from '../utils/mediaViewerSession';
+import { ViewportModalPortal } from './ViewportModalPortal';
 
 interface ZoomableImageViewerModalProps {
   isOpen: boolean;
@@ -50,12 +51,6 @@ export const ZoomableImageViewerModal: React.FC<ZoomableImageViewerModalProps> =
       setImgError(false);
       setRenderAsVideo(false);
       setRetrySeed(0);
-
-      const originalOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = originalOverflow;
-      };
     }
   }, [isOpen, imageUrl]);
 
@@ -133,10 +128,11 @@ export const ZoomableImageViewerModal: React.FC<ZoomableImageViewerModalProps> =
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[120] bg-slate-950/92 backdrop-blur-md flex flex-col justify-between animate-in fade-in duration-200 select-none touch-none overscroll-none"
-      onClick={onClose}
-    >
+    <ViewportModalPortal onClose={onClose}>
+      <div
+        className="fixed inset-0 z-[120] bg-slate-950/92 backdrop-blur-md flex flex-col justify-between animate-in fade-in duration-200 select-none touch-none overscroll-none"
+        onClick={onClose}
+      >
       {/* Top Controls Bar */}
       <div
         className="w-full bg-slate-900/80 border-b border-slate-800/80 px-4 py-3 flex items-center justify-between z-20"
@@ -327,5 +323,6 @@ export const ZoomableImageViewerModal: React.FC<ZoomableImageViewerModalProps> =
         {t('viewer.hint')}
       </div>
     </div>
+    </ViewportModalPortal>
   );
 };

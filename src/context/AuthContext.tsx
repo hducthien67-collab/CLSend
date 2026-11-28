@@ -230,6 +230,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const data = snap.data() as Record<string, any>;
         setUserProfile((prev) => {
           if (!prev || prev.uid !== uid) return prev;
+          const nextDisplayName = typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : prev.displayName;
+          const nextDeviceName = typeof data.deviceName === 'string' && data.deviceName.trim() ? data.deviceName.trim() : prev.deviceName;
+          const nextHasSetName = data.hasSetName !== undefined ? Boolean(data.hasSetName) : prev.hasSetName;
           const nextIsWebAdmin = Boolean(data.isWebAdmin);
           const nextGrantedBy = data.webAdminGrantedBy ?? prev.webAdminGrantedBy ?? null;
           const nextGrantedAt = data.webAdminGrantedAt ?? prev.webAdminGrantedAt ?? null;
@@ -238,6 +241,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const nextAchievementUnlockedAt = data.achievementUnlockedAt ?? prev.achievementUnlockedAt;
           const prevEquipped = prev.equippedBadgeId ?? null;
           const nextEquipped = !nextIsWebAdmin && prevEquipped === 'web_admin' ? null : (data.equippedBadgeId !== undefined ? data.equippedBadgeId : prevEquipped);
+
+          if (nextDisplayName && currentUserRef.current?.uid === uid && currentUserRef.current.displayName !== nextDisplayName) {
+            const syncedSession: AppUser = { ...currentUserRef.current, displayName: nextDisplayName };
+            currentUserRef.current = syncedSession;
+            setCurrentUser(syncedSession);
+            try {
+              localStorage.setItem('cloudsend_custom_session', JSON.stringify(syncedSession));
+            } catch {}
+          }
 
           const badgesUnchanged =
             prev.unlockedBadgeIds === nextUnlockedBadgeIds ||
@@ -253,6 +265,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             JSON.stringify(prev.achievementUnlockedAt || null) === JSON.stringify(nextAchievementUnlockedAt || null);
 
           if (
+            prev.displayName === nextDisplayName &&
+            prev.deviceName === nextDeviceName &&
+            Boolean(prev.hasSetName) === Boolean(nextHasSetName) &&
             Boolean(prev.isWebAdmin) === nextIsWebAdmin &&
             (prev.webAdminGrantedBy ?? null) === nextGrantedBy &&
             (prev.webAdminGrantedAt ?? null) === nextGrantedAt &&
@@ -266,6 +281,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           return {
             ...prev,
+            displayName: nextDisplayName,
+            deviceName: nextDeviceName,
+            hasSetName: nextHasSetName,
             isWebAdmin: nextIsWebAdmin,
             webAdminGrantedBy: nextGrantedBy,
             webAdminGrantedAt: nextGrantedAt,
@@ -383,12 +401,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
         ? (rawBadgeId || null)
         : null;
+      const resolvedDisplayName = (
+        profile?.displayName ||
+        latestProfile.displayName ||
+        currentUsr?.displayName ||
+        currentUsr?.email?.split('@')[0] ||
+        pickAuth('Người dùng', 'User', '用户')
+      ).trim();
+      const resolvedDeviceName = (
+        currentSettings.deviceName ||
+        profile?.deviceName ||
+        latestProfile.deviceName ||
+        pickAuth('Thiết bị', 'Device', '设备')
+      ).trim();
       await setDoc(presenceRef, {
         uid: targetUid,
         deviceId,
         connectCode,
-        displayName: profile?.displayName || currentUsr?.displayName || currentUsr?.email?.split('@')[0] || pickAuth('Người dùng', 'User', '用户'),
-        deviceName: currentSettings.deviceName || profile?.deviceName || pickAuth('Thiết bị', 'Device', '设备'),
+        displayName: resolvedDisplayName,
+        deviceName: resolvedDeviceName,
         deviceType: currentHwType,
         avatarColor: currentSettings.avatarColor || profile?.avatarColor || '#10B981',
         customAvatarUrl: avatarImg || null,
@@ -515,6 +546,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (normFirebasePhone ? `${pickAuth('Người dùng', 'User', '用户')} ${normFirebasePhone.slice(-4)}` : '') ||
       pickAuth('Người dùng', 'User', '用户');
 
+    // Prefer any previously saved custom displayName for this uid so Google Auth never flashes the Google name
+    let cachedCustomDisplayName = '';
+    if (userProfileRef.current?.uid === user.uid && userProfileRef.current.displayName?.trim()) {
+      cachedCustomDisplayName = userProfileRef.current.displayName.trim();
+    } else if (typeof window !== 'undefined') {
+      try {
+        const savedProf = JSON.parse(localStorage.getItem('cloudsend_user_profile') || 'null');
+        if (savedProf?.uid === user.uid && typeof savedProf.displayName === 'string' && savedProf.displayName.trim()) {
+          cachedCustomDisplayName = savedProf.displayName.trim();
+        } else {
+          const savedSess = JSON.parse(localStorage.getItem('cloudsend_custom_session') || 'null');
+          if (savedSess?.uid === user.uid && typeof savedSess.displayName === 'string' && savedSess.displayName.trim()) {
+            cachedCustomDisplayName = savedSess.displayName.trim();
+          }
+        }
+      } catch {}
+    }
+
     const rawProviderAvatar = sanitizeSocialAvatarUrl(
       overrideResolvedAvatar ??
         (user.photoURL ||
@@ -524,7 +573,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const appUser: AppUser = {
       uid: user.uid,
       email: user.email || fallbackEmail,
-      displayName: fallbackDisplayName,
+      displayName: cachedCustomDisplayName || fallbackDisplayName,
       photoURL: rawProviderAvatar || null,
       authProvider: detectedAuthProvider,
       linkedEmail: cleanAuthEmail || undefined,
@@ -550,6 +599,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const nowIso = new Date().toISOString();
       if (userDocSnap && userDocSnap.exists()) {
         profileData = userDocSnap.data() as UserDevice;
+        const canonicalDisplayName =
+          (typeof profileData.displayName === 'string' && profileData.displayName.trim()) ||
+          cachedCustomDisplayName ||
+          fallbackDisplayName;
+        profileData.displayName = canonicalDisplayName;
         const mergedUids = Array.from(new Set([
           ...(profileData.linkedUids || []),
           ...Array.from(discoveredLinkedUids),
@@ -582,8 +636,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profileData.avatarUrl = effectiveAvatar || undefined;
         profileData.photoURL = effectiveAvatar || undefined;
 
+        let shouldSyncAppUser = false;
+        if (canonicalDisplayName && appUser.displayName !== canonicalDisplayName) {
+          appUser.displayName = canonicalDisplayName;
+          shouldSyncAppUser = true;
+        }
         if (effectiveAvatar && appUser.photoURL !== effectiveAvatar) {
           appUser.photoURL = effectiveAvatar;
+          shouldSyncAppUser = true;
+        }
+        if (shouldSyncAppUser) {
           setCurrentUser({ ...appUser });
           currentUserRef.current = { ...appUser };
           localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
@@ -662,7 +724,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSettings((prev) => ({ ...prev, customAvatarUrl: providerAvatar || undefined }));
       }
 
+      userProfileRef.current = profileData;
       setUserProfile(profileData);
+      localStorage.setItem('cloudsend_user_profile', JSON.stringify(profileData));
       await updatePresence(user.uid, profileData);
     } catch (error) {
       console.error('Error fetching user profile:', error);
@@ -707,30 +771,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (typeof window !== 'undefined' && (window as any).electronAPI?.onGoogleLogin) {
       (window as any).electronAPI.onGoogleLogin(async (data: { uid: string; email: string; displayName: string; photoURL: string }) => {
         if (data && data.uid) {
+          let existingProfile: UserDevice | null = null;
+          try {
+            const snap = await getDoc(doc(db, 'users', data.uid));
+            if (snap.exists()) {
+              existingProfile = snap.data() as UserDevice;
+            }
+          } catch {}
+
+          const resolvedName =
+            existingProfile?.displayName?.trim() ||
+            data.displayName ||
+            data.email?.split('@')[0] ||
+            pickAuth('Người dùng Google', 'Google User', 'Google 用户');
+          const resolvedAvatar =
+            existingProfile?.customAvatarUrl ||
+            data.photoURL ||
+            undefined;
+
           const appUser: AppUser = {
             uid: data.uid,
             email: data.email || `${data.uid}@cloudsend.local`,
-            displayName: data.displayName || data.email?.split('@')[0] || pickAuth('Người dùng Google', 'Google User', 'Google 用户'),
-            photoURL: data.photoURL || null,
+            displayName: resolvedName,
+            photoURL: resolvedAvatar || null,
           };
           setCurrentUser(appUser);
           currentUserRef.current = appUser;
           localStorage.setItem('cloudsend_custom_session', JSON.stringify(appUser));
 
           const profileData: UserDevice = {
-            uid: data.uid,
-            email: data.email || '',
-            displayName: data.displayName || pickAuth('Người dùng Google', 'Google User', 'Google 用户'),
-            deviceName: settingsRef.current.deviceName,
-            deviceType: detectDeviceType(),
-            avatarColor: settingsRef.current.avatarColor,
-            customAvatarUrl: data.photoURL || undefined,
-            createdAt: new Date().toISOString(),
+            ...(existingProfile || {
+              uid: data.uid,
+              email: data.email || '',
+              deviceType: detectDeviceType(),
+              avatarColor: settingsRef.current.avatarColor,
+              createdAt: new Date().toISOString(),
+            }),
+            displayName: resolvedName,
+            deviceName: existingProfile?.deviceName || settingsRef.current.deviceName,
+            customAvatarUrl: resolvedAvatar,
           };
+          userProfileRef.current = profileData;
           setUserProfile(profileData);
           localStorage.setItem('cloudsend_user_profile', JSON.stringify(profileData));
-          if (data.photoURL) {
-            setSettings(prev => ({ ...prev, customAvatarUrl: data.photoURL }));
+          if (resolvedAvatar) {
+            setSettings(prev => ({ ...prev, customAvatarUrl: resolvedAvatar }));
           }
 
           try {
@@ -789,9 +874,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   return;
                 }
 
+                userProfileRef.current = profileData;
                 setUserProfile(profileData);
                 localStorage.setItem('cloudsend_user_profile', JSON.stringify(profileData));
-                // Merge latest linkedEmail / phone / linkedUids from Firestore into active session
+                // Merge latest linkedEmail / phone / linkedUids / displayName from Firestore into active session
                 const mergedLinkedUids = Array.from(new Set([
                   ...(session.linkedUids || []),
                   ...(profileData.linkedUids || []),
@@ -799,6 +885,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 ].filter(Boolean)));
                 const enrichedSession: AppUser = {
                   ...session,
+                  displayName: profileData.displayName || session.displayName,
                   email: profileData.linkedEmail || profileData.email || session.email,
                   linkedEmail: profileData.linkedEmail || session.linkedEmail,
                   phone: profileData.phone || profileData.linkedPhone || session.phone,
@@ -1898,7 +1985,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }));
 
     const updatedProfile: UserDevice = {
-      ...(userProfile || {
+      ...(userProfileRef.current || userProfile || {
         uid: currentUsr.uid,
         email: currentUsr.email || '',
         displayName: cleanName,
@@ -1909,19 +1996,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }),
       displayName: cleanName,
       deviceName: cleanName,
+      hasSetName: true,
     };
+    userProfileRef.current = updatedProfile;
     setUserProfile(updatedProfile);
     localStorage.setItem('cloudsend_user_profile', JSON.stringify(updatedProfile));
 
     try {
+      if (auth.currentUser && auth.currentUser.uid === currentUsr.uid) {
+        updateProfile(auth.currentUser, { displayName: cleanName }).catch(() => {});
+      }
       await setDoc(doc(db, 'users', currentUsr.uid), { 
         displayName: cleanName,
-        deviceName: cleanName
+        deviceName: cleanName,
+        hasSetName: true,
       }, { merge: true });
       await updatePresence(currentUsr.uid, updatedProfile);
 
       // Also update account doc if custom account
-      const identifier = userProfile?.username || currentUsr.displayName || currentUsr.email || '';
+      const identifier = userProfileRef.current?.username || currentUsr.displayName || currentUsr.email || '';
       if (identifier) {
         const accountKey = await getAccountKey(identifier.trim().toLowerCase());
         await setDoc(doc(db, 'accounts', accountKey), { displayName: cleanName }, { merge: true }).catch(() => {});
@@ -2474,7 +2567,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const rawProfile = {
         uid: currentUsr.uid,
         email: currentUsr.email || '',
-        displayName: newSettings.deviceName || currentUsr.displayName || currentUsr.email?.split('@')[0] || pickAuth('Người dùng', 'User', '用户'),
+        displayName: userProfile?.displayName || currentUsr.displayName || newSettings.deviceName || currentUsr.email?.split('@')[0] || pickAuth('Người dùng', 'User', '用户'),
         createdAt: userProfile?.createdAt || new Date().toISOString(),
         ...(userProfile || {}),
         deviceName: newSettings.deviceName ?? currentSettingsSnapshot.deviceName,
@@ -2493,7 +2586,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       const updatedProfile: UserDevice = cleanUndefined(rawProfile);
+      userProfileRef.current = updatedProfile;
       setUserProfile(updatedProfile);
+      localStorage.setItem('cloudsend_user_profile', JSON.stringify(updatedProfile));
       try {
         await setDoc(doc(db, 'users', currentUsr.uid), updatedProfile, { merge: true });
         await updatePresence(currentUsr.uid, updatedProfile);

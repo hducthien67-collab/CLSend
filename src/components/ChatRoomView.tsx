@@ -2,7 +2,7 @@ import { UserProfileModal } from './UserProfileModal';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, startTransition } from 'react';
 import { yieldToMain } from '../utils/scheduler';
 import { useAuth } from '../context/AuthContext';
-import { useLanguage, pickLang, getLocaleTag } from '../context/LanguageContext';
+import { useLanguage, pickLang, getLocaleTag, normalizeLanguageCode } from '../context/LanguageContext';
 import { ChatInlineVideoPlayer } from './ChatInlineVideoPlayer';
 import { ChatMediaImage } from './ChatMediaImage';
 import { db } from '../firebase/config';
@@ -76,7 +76,16 @@ import {
   Cloud,
   ExternalLink,
   Megaphone,
-  Rocket
+  Rocket,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  BellOff,
+  MessageCircle,
+  Search,
+  EyeOff,
+  UserPlus,
+  Shield
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
 import { playSendSound, playReceiveSound, playDestructSound, playShieldAlertSound } from '../utils/sound';
@@ -127,7 +136,7 @@ import {
 } from '../utils/fileUpload';
 import { RoomDetailsModal } from './RoomDetailsModal';
 import { ResetServerModal } from './ResetServerModal';
-import { FileDocIcon, getDocumentTypeInfo } from './FileDocIcon';
+import { FileDocIcon } from './FileDocIcon';
 import { SelfDestructViewerModal } from './SelfDestructViewerModal';
 import { RulesModal } from './RulesModal';
 import { ReportMessageModal } from './ReportMessageModal';
@@ -141,7 +150,7 @@ import { triggerIncomingChatMessageNotification } from '../utils/tabNotification
 import { extractRoomMediaFromMessages, openMediaInLargeViewer } from '../utils/mediaViewerSession';
 import { ChatGifPicker } from './ChatGifPicker';
 import { UserGifItem } from '../utils/gifLibrary';
-import { UserBadgeTag, resolveEffectiveBadge } from '../utils/badges';
+import { resolveEffectiveBadge } from '../utils/badges';
 import { trackAchievementActivity } from '../utils/achievements';
 import {
   PUBLIC_ANNOUNCEMENT_ROOM_ID,
@@ -149,16 +158,23 @@ import {
   getAnnouncementRoomTitle,
   getAnnouncementRoomDesc,
   getUpdateLevelLabel,
-  translateAnnouncementAllLanguages,
 } from '../utils/announcements';
 import { AutoTranslatedAnnouncementText } from './AutoTranslatedAnnouncementText';
-import {
-  MESSAGE_LOAD_BYTE_BUDGET,
-  estimateMessagePayloadBytes,
-  sliceMessagesByByteBudget,
-  computeExpandedLiveByteAllowance,
-} from '../utils/messageSizeLoader';
+import { ViewportModalPortal } from './ViewportModalPortal';
 import { notifyScrolling, formatCachedMessageTime } from '../utils/scrollPerformance';
+import {
+  useChatUserPreferences,
+  openOrCreateDirectRoom,
+  resolveDirectPeer,
+  DirectPeerInput,
+} from '../utils/chatPreferences';
+import {
+  getRoomScrollMemory,
+  setRoomScrollMemory,
+  captureContainerScrollSnapshot,
+  applyContainerScrollSnapshot,
+  RoomScrollSnapshot,
+} from '../utils/chatScrollMemory';
 
 const ROOM_PRESET_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#6366f1'];
 
@@ -264,6 +280,8 @@ interface ChatMessageFeedProps {
   memberNamesMap: Record<string, string>;
   roomMediaGalleryRef: React.RefObject<ReturnType<typeof extractRoomMediaFromMessages>>;
   currentLang: ReturnType<typeof useLanguage>['currentLang'];
+  roomTranslationEnabled?: boolean;
+  roomTranslationLang?: ReturnType<typeof useLanguage>['currentLang'];
   t: (key: string) => string;
   onLoadOlder: () => void;
   onDeleteMessage: (messageId: string) => void;
@@ -292,8 +310,11 @@ interface ChatMessageItemProps {
   isCurrentUserDev: boolean;
   isCurrentWebAdmin: boolean;
   isPublicRoomFeed: boolean;
+  blockExternalShare?: boolean;
   roomMediaGalleryRef: React.RefObject<ReturnType<typeof extractRoomMediaFromMessages>>;
   currentLang: ReturnType<typeof useLanguage>['currentLang'];
+  roomTranslationEnabled?: boolean;
+  roomTranslationLang?: ReturnType<typeof useLanguage>['currentLang'];
   onDeleteMessage: (messageId: string) => void;
   onReportMessage: (msg: ChatMessage) => void;
   onOpenSelfDestruct: (msg: ChatMessage) => void;
@@ -320,8 +341,11 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
   isCurrentUserDev,
   isCurrentWebAdmin,
   isPublicRoomFeed,
+  blockExternalShare,
   roomMediaGalleryRef,
   currentLang,
+  roomTranslationEnabled,
+  roomTranslationLang,
   onDeleteMessage,
   onReportMessage,
   onOpenSelfDestruct,
@@ -428,9 +452,9 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
         </div>
       )}
 
-      <div className={`chat-bubble-item flex flex-col ${isMe ? 'items-end' : 'items-start'} group`}>
-        {/* Sender Header with Avatar on top of chat frame */}
-        <div className={`flex items-center gap-2 mb-1 px-1 text-[11px] text-slate-400 flex-wrap ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
+      <div data-msg-id={msg.id} className={`chat-bubble-item flex flex-col ${isMe ? 'items-end' : 'items-start'} group`}>
+        {/* Minimalist Sender Header */}
+        <div className={`flex items-center gap-1.5 mb-1 px-0.5 text-[11px] text-slate-400 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
           <div
             className={`relative shrink-0 select-none ${isMe ? '' : 'cursor-pointer'}`}
             onClick={openSenderProfile}
@@ -442,11 +466,11 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                 alt={senderDisplayName}
                 loading="lazy"
                 decoding="async"
-                className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover ring-1 ring-slate-700/80"
+                className="w-6 h-6 rounded-full object-cover ring-1 ring-slate-700/80"
               />
             ) : (
               <div
-                className="w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center font-bold text-white text-[10px] ring-1 ring-white/10"
+                className="w-6 h-6 rounded-full flex items-center justify-center font-bold text-white text-[10px] ring-1 ring-white/10"
                 style={{ backgroundColor: effectiveAvatarColor }}
               >
                 {initialChar}
@@ -454,129 +478,104 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
             )}
             {isDevMsg ? (
               <span
-                className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-gradient-to-tr from-amber-500 to-amber-300 rounded-full flex items-center justify-center ring-1 ring-slate-900"
+                className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-gradient-to-tr from-amber-500 to-amber-300 rounded-full flex items-center justify-center ring-1 ring-slate-900"
                 title={pick("DEV Chính Chủ", "Official DEV", "官方 DEV")}
               >
                 <Crown className="w-2 h-2 text-slate-950 fill-slate-950" />
               </span>
             ) : (isMe || senderMeta?.isOnline) ? (
               <span
-                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-500 rounded-full ring-2 ring-slate-900"
-                title={pick("Đang hoạt động (Online - Thời gian sống 3p)", "Online (3m active TTL)", "在线（3 分钟活跃）")}
+                className="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-slate-900"
+                title={pick("Đang hoạt động", "Online", "在线")}
               />
             ) : null}
           </div>
 
-          {isDevMsg ? (
-            <div
-              className={`flex items-center gap-1.5 flex-wrap ${isMe ? '' : 'cursor-pointer hover:underline'}`}
-              onClick={openSenderProfile}
-            >
-              <span className="font-extrabold text-xs bg-gradient-to-r from-amber-300 via-emerald-300 to-teal-300 bg-clip-text text-transparent truncate max-w-[150px]">
-                {senderDisplayName}
-              </span>
-              {resolvedBadgeId !== 'dev_architect' && (
-                <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 inline-flex items-center gap-0.5 shrink-0">
-                  👑 DEV
-                </span>
-              )}
-              <UserBadgeTag badgeId={resolvedBadgeId} isDev={isDevMsg} isWebAdmin={false} lang={currentLang} compact />
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span
-                onClick={openSenderProfile}
-                className={`font-semibold truncate max-w-[150px] ${isWebAdminMsg ? 'text-rose-200' : 'text-slate-200'} ${isMe ? '' : 'cursor-pointer hover:underline hover:text-emerald-300'}`}
-              >
-                {senderDisplayName}
-              </span>
-              {isWebAdminMsg && resolvedBadgeId !== 'web_admin' && (
-                <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 inline-flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                  🛡️ Admin Web
-                </span>
-              )}
-              <UserBadgeTag badgeId={resolvedBadgeId} isDev={false} isWebAdmin={isWebAdminMsg} lang={currentLang} compact />
-            </div>
-          )}
-
-          <span>•</span>
-          <span className="text-slate-500 truncate max-w-[120px]">
-            {msg.senderDevice}
+          <span
+            onClick={openSenderProfile}
+            className={`font-semibold text-xs truncate max-w-[160px] ${
+              isDevMsg
+                ? 'text-amber-300'
+                : isWebAdminMsg
+                ? 'text-rose-200'
+                : 'text-slate-200'
+            } ${isMe ? '' : 'cursor-pointer hover:underline'}`}
+          >
+            {senderDisplayName}
           </span>
-          <span>•</span>
-          <span className="text-slate-500 font-mono shrink-0">
+
+          {isDevMsg ? (
+            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+              DEV
+            </span>
+          ) : isWebAdminMsg ? (
+            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+              Admin
+            </span>
+          ) : null}
+
+          <span className="text-[10px] text-slate-500 font-mono shrink-0">
             {formattedTime}
           </span>
 
-          {canDeleteMsg && (
-            <button
-              type="button"
-              onClick={() => onDeleteMessage(msg.id)}
-              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-opacity ml-1 inline-flex items-center gap-0.5"
-              title={
-                isCurrentWebAdmin && !isMe && !isCurrentUserDev
-                  ? pick('Admin Web: Xóa tin nhắn vi phạm tại Đại Sảnh', 'Web Admin: Remove violating message in Lounge', 'Web 管理员：删除大厅违规消息')
-                  : pick("Xóa / tiêu hủy tin nhắn này", "Delete / destruct this message", "删除/销毁此消息")
-              }
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              {isCurrentWebAdmin && !isMe && !isCurrentUserDev && (
-                <span className="text-[9px] font-mono font-bold text-rose-300">Admin</span>
-              )}
-            </button>
-          )}
-
-          {msg.text && (
-            <button
-              type="button"
-              onClick={() => {
-                const textToCopy = unwrapSecureBase64Message(msg.text || '');
-                if (textToCopy) {
-                  navigator.clipboard.writeText(textToCopy);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
-                }
-              }}
-              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-opacity ml-1 cursor-pointer"
-              title={pick("Sao chép nội dung tin nhắn", "Copy message text", "复制消息内容")}
-            >
-              {copied ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {!isMe && (
-            <button
-              type="button"
-              onClick={() => onReportMessage(msg)}
-              className="opacity-60 sm:opacity-0 group-hover:opacity-100 p-0.5 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition-opacity ml-1"
-              title={pick("Tố cáo tin nhắn này đến DEV (lách luật, 18+, quấy rối)", "Report this message to DEV (spam, 18+, harassment)", "向 DEV 举报此消息（违规、18+、骚扰）")}
-            >
-              <Flag className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+            {msg.text && !blockExternalShare && (
+              <button
+                type="button"
+                onClick={() => {
+                  const textToCopy = unwrapSecureBase64Message(msg.text || '');
+                  if (textToCopy) {
+                    navigator.clipboard.writeText(textToCopy);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  }
+                }}
+                className="p-1 rounded text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"
+                title={pick("Sao chép nội dung tin nhắn", "Copy message text", "复制消息内容")}
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              </button>
+            )}
+            {canDeleteMsg && (
+              <button
+                type="button"
+                onClick={() => onDeleteMessage(msg.id)}
+                className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                title={pick("Xóa tin nhắn", "Delete message", "删除消息")}
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            )}
+            {!isMe && (
+              <button
+                type="button"
+                onClick={() => onReportMessage(msg)}
+                className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 cursor-pointer"
+                title={pick("Báo cáo vi phạm", "Report message", "举报消息")}
+              >
+                <Flag className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Message Bubble */}
+        {/* Clean Message Bubble */}
         <div
-          className={`max-w-[85%] sm:max-w-md md:max-w-lg rounded-2xl px-3.5 py-2 space-y-1.5 shadow-sm text-xs sm:text-[13px] ${
+          className={`max-w-[88%] sm:max-w-xl lg:max-w-2xl rounded-2xl px-3.5 py-2 space-y-1.5 shadow-sm text-xs sm:text-[13px] ${
             isWarned
-              ? 'border-2 border-rose-500'
+              ? 'border border-rose-500 bg-rose-950/30 text-white'
               : activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && msg.updateLevel === 'major'
-              ? 'bg-gradient-to-br from-emerald-950/95 via-slate-900 to-amber-950/60 border-2 border-amber-400/80 text-white'
+              ? 'bg-gradient-to-br from-emerald-950/95 via-slate-900 to-amber-950/60 border border-amber-400/70 text-white'
               : activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && msg.updateLevel === 'minor'
               ? 'bg-gradient-to-br from-sky-950/90 via-slate-900 to-emerald-950/50 border border-sky-400/60 text-white'
               : isDevMsg
-              ? 'bg-gradient-to-r from-emerald-950/90 via-slate-900 to-amber-950/50 border-2 border-amber-400/70 text-white'
+              ? 'bg-slate-900/95 border border-amber-400/60 text-white'
               : isMe
-              ? 'bg-emerald-600 text-white rounded-tr-sm'
-              : 'bg-slate-800 text-slate-100 rounded-tl-sm border border-slate-700/60'
+              ? 'bg-emerald-600/90 text-white rounded-tr-sm'
+              : 'bg-slate-800/95 text-slate-100 rounded-tl-sm border border-slate-700/60'
           }`}
         >
-          {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+          {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && (
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
               <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide">
                 {msg.updateLevel === 'major' ? (
@@ -602,19 +601,8 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                   </>
                 )}
               </div>
-              {isDevMsg && (
-                <span className="inline-flex items-center gap-1 text-[9px] font-mono text-amber-300/90">
-                  <Crown className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
-                  DEV
-                </span>
-              )}
             </div>
-          ) : isDevMsg ? (
-            <div className="flex items-center gap-1.5 pb-1 border-b border-amber-500/20 text-[10px] text-amber-300 font-semibold">
-              <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
-              <span>{pick('Thông điệp từ Nhà Phát Triển (DEV)', 'Message from Developer (DEV)', '来自开发者 (DEV) 的消息')}</span>
-            </div>
-          ) : null}
+          )}
           {isWarned && (
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/25 border border-rose-500/40 text-rose-200 text-[10px] font-semibold w-fit">
               <AlertTriangle className="w-3 h-3 text-rose-300" />
@@ -700,7 +688,7 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                           },
                         });
                       }}
-                      className="relative group rounded-xl overflow-hidden bg-black/40 border border-white/10 cursor-pointer"
+                      className="relative group/img rounded-xl overflow-hidden bg-black/40 border border-white/10 cursor-pointer"
                     >
                       <ChatMediaImage
                         src={imgSrc}
@@ -719,22 +707,17 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                           GIF
                         </span>
                       )}
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent p-2 flex items-center justify-between opacity-90 group-hover:opacity-100 transition-opacity z-10">
-                        <span className="text-[11px] text-white truncate max-w-[130px] font-medium">
-                          {img.name}
-                        </span>
-                        <button
-                          type="button"
-                          className="p-1 rounded-md bg-black/40 hover:bg-emerald-600 text-white transition-colors cursor-pointer"
-                          title={pick("Tải ảnh về máy", "Download image", "下载图片")}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            downloadFileSafely(imgDownload, img.name);
-                          }}
-                        >
-                          <Download className="w-3 h-3" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/65 hover:bg-emerald-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer z-10 shadow"
+                        title={pick("Tải ảnh về máy", "Download image", "下载图片")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          downloadFileSafely(imgDownload, img.name);
+                        }}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   );
                 })}
@@ -804,16 +787,16 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                 return (
                   <div
                     key={idx}
-                    className={`rounded-xl p-2.5 flex items-center justify-between gap-3 ${
+                    className={`rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5 ${
                       isMe ? 'bg-emerald-700/60 border border-emerald-500/30' : 'bg-slate-900/90 border border-slate-700/80'
                     }`}
                   >
-                    <div className="min-w-0 flex items-center gap-2.5">
+                    <div className="min-w-0 flex items-center gap-2">
                       <FileDocIcon fileName={file.name} mimeType={file.type} size="sm" />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold truncate text-white">{file.name}</p>
-                        <p className="text-[10px] opacity-80">
-                          {formatFileSize(file.size)} • {getDocumentTypeInfo(file.name, file.type, currentLang).label}
+                        <p className="text-[10px] text-white/70 font-mono">
+                          {formatFileSize(file.size)}
                         </p>
                       </div>
                     </div>
@@ -831,20 +814,32 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
             </div>
           )}
 
-          {msg.text && (
-            activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+          {msg.text && (() => {
+            const isAnnouncementTranslation = activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID || isDevMsg;
+            const shouldTranslateMessage = Boolean(roomTranslationEnabled);
+            const targetTranslateLang = roomTranslationLang || currentLang;
+
+            return shouldTranslateMessage ? (
               <AutoTranslatedAnnouncementText
                 messageId={msg.id}
                 roomId={activeRoomId}
                 rawText={msg.text}
                 sourceLang={msg.sourceLang}
-                translations={msg.translations}
-                currentLang={currentLang}
+                translations={isAnnouncementTranslation ? msg.translations : undefined}
+                currentLang={targetTranslateLang}
+                uiLang={currentLang}
                 isMe={isMe}
+                isDevMessage={isDevMsg}
+                allowFirestorePersist={isAnnouncementTranslation}
+                blockExternalShare={blockExternalShare}
               />
             ) : (
               <div
-                className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full chat-message-text select-text cursor-text [user-select:text] selection:bg-emerald-500 selection:text-slate-950"
+                className={`text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full chat-message-text ${
+                  blockExternalShare
+                    ? 'select-none'
+                    : 'select-text cursor-text [user-select:text] selection:bg-emerald-500 selection:text-slate-950'
+                }`}
                 data-chat-message="true"
               >
                 {renderClickableText(
@@ -852,8 +847,8 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                   isMe
                 )}
               </div>
-            )
-          )}
+            );
+          })()}
         </div>
       </div>
     </>
@@ -882,6 +877,8 @@ const ChatMessageFeed = React.memo<ChatMessageFeedProps>(({
   memberNamesMap,
   roomMediaGalleryRef,
   currentLang,
+  roomTranslationEnabled,
+  roomTranslationLang,
   t,
   onLoadOlder,
   onDeleteMessage,
@@ -897,12 +894,12 @@ const ChatMessageFeed = React.memo<ChatMessageFeedProps>(({
 
   return (
     <>
-      {/* Size-based message history status bar */}
+      {/* Count-based message history status bar */}
       {isLoadingOlder ? (
         <div className="py-2 flex items-center justify-center text-xs text-slate-400 gap-2 select-none">
           <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
           <span>
-            {pick('Đang tải thêm tin nhắn cũ (~{budget})...', 'Loading older messages (~{budget})...', '正在加载历史消息（约 {budget}）...').replace('{budget}', formatFileSize(MESSAGE_LOAD_BYTE_BUDGET))}
+            {pick('Đang tải thêm 20 tin nhắn cũ...', 'Loading 20 older messages...', '正在加载更早的 20 条消息...')}
           </span>
         </div>
       ) : hasMoreOlder ? (
@@ -914,7 +911,7 @@ const ChatMessageFeed = React.memo<ChatMessageFeedProps>(({
           >
             <History className="w-3.5 h-3.5 text-emerald-400" />
             <span>
-              {pick('Tải thêm tin nhắn cũ (~{budget})', 'Load older messages (~{budget})', '加载历史消息（约 {budget}）').replace('{budget}', formatFileSize(MESSAGE_LOAD_BYTE_BUDGET))}
+              {pick('Tải thêm 20 tin nhắn cũ', 'Load 20 older messages', '加载更早的 20 条消息')}
             </span>
           </button>
         </div>
@@ -997,8 +994,11 @@ const ChatMessageFeed = React.memo<ChatMessageFeedProps>(({
             isCurrentUserDev={isCurrentUserDev}
             isCurrentWebAdmin={isCurrentWebAdmin}
             isPublicRoomFeed={isPublicRoomFeed}
+            blockExternalShare={Boolean(activeRoom?.blockExternalShare)}
             roomMediaGalleryRef={roomMediaGalleryRef}
             currentLang={currentLang}
+            roomTranslationEnabled={roomTranslationEnabled}
+            roomTranslationLang={roomTranslationLang}
             onDeleteMessage={onDeleteMessage}
             onReportMessage={onReportMessage}
             onOpenSelfDestruct={onOpenSelfDestruct}
@@ -1012,7 +1012,7 @@ const ChatMessageFeed = React.memo<ChatMessageFeedProps>(({
 
 const ChatRoomViewComponent: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
-  const { currentLang, t } = useLanguage();
+  const { currentLang, messageLang, t } = useLanguage();
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
   
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -1112,9 +1112,20 @@ const ChatRoomViewComponent: React.FC = () => {
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
 
-  // Room details & structure modal ("i" button)
+  // Room details & structure panel ("i" button)
   const [showRoomDetails, setShowRoomDetails] = useState(false);
   const [reportingMessage, setReportingMessage] = useState<ChatMessage | null>(null);
+  const { prefs: chatPrefs } = useChatUserPreferences(currentUser?.uid);
+  const mutedRoomIdsRef = useRef<string[]>([]);
+  mutedRoomIdsRef.current = chatPrefs.mutedRoomIds;
+
+  // Sidebar DM / Room filters & New DM picker
+  const [sidebarFilter, setSidebarFilter] = useState<'all' | 'groups' | 'direct'>('all');
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [showHiddenRooms, setShowHiddenRooms] = useState(false);
+  const [showNewDmModal, setShowNewDmModal] = useState(false);
+  const [dmDirectorySearch, setDmDirectorySearch] = useState('');
+  const [knownUsersDirectory, setKnownUsersDirectory] = useState<DirectPeerInput[]>([]);
 
   // Moderation warning notification
   const [moderationWarning, setModerationWarning] = useState<string | null>(null);
@@ -1194,11 +1205,8 @@ const ChatRoomViewComponent: React.FC = () => {
   const [isCloudPickerOpen, setIsCloudPickerOpen] = useState(false);
   const [isGifPickerOpen, setIsGifPickerOpen] = useState(false);
 
-  const INITIAL_LIVE_PAGE_SIZE = 35;
-  const OLDER_PAGE_CHUNK_SIZE = 12;
-
-  const [liveByteAllowance, setLiveByteAllowance] = useState<number>(MESSAGE_LOAD_BYTE_BUDGET);
-  const liveArrivedMsgIdsRef = useRef<Set<string>>(new Set());
+  const INITIAL_LIVE_PAGE_SIZE = 20;
+  const OLDER_PAGE_CHUNK_SIZE = 20;
 
   const [copiedCode, setCopiedCode] = useState(false);
   const [showResetServerModal, setShowResetServerModal] = useState(false);
@@ -1215,15 +1223,29 @@ const ChatRoomViewComponent: React.FC = () => {
   const hasLoadedOlderHistoryRef = useRef(false);
   const isFetchingOlderRef = useRef(false);
   const pendingScrollAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
-  const pendingInitialSnapRef = useRef(false);
+  const pendingRestoreSnapRef = useRef<RoomScrollSnapshot | null>(null);
+  const activeAnchorGuardRef = useRef<RoomScrollSnapshot | null>(null);
+  const anchorGuardUntilRef = useRef<number>(0);
+  const stickyBottomUntilRef = useRef<number>(0);
+  const programmaticScrollGuardUntilRef = useRef<number>(0);
+  const userScrolledUpRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const activeRoomIdRef = useRef(activeRoomId);
   activeRoomIdRef.current = activeRoomId;
+  const olderMessagesRef = useRef<ChatMessage[]>(olderMessages);
+  olderMessagesRef.current = olderMessages;
+  const hasMoreOlderRef = useRef(hasMoreOlder);
+  hasMoreOlderRef.current = hasMoreOlder;
+  const isInitialLoadingMessagesRef = useRef(isInitialLoadingMessages);
+  isInitialLoadingMessagesRef.current = isInitialLoadingMessages;
   const soundEnabledRef = useRef(Boolean(settings.soundEnabled));
   soundEnabledRef.current = Boolean(settings.soundEnabled);
 
   const [mobileTab, setMobileTab] = useState<'rooms' | 'chat'>('chat');
+  const [isRoomsSidebarCollapsed, setIsRoomsSidebarCollapsed] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const feedContentRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false);
   const [hasUnreadNewMessage, setHasUnreadNewMessage] = useState(false);
@@ -1233,13 +1255,60 @@ const ChatRoomViewComponent: React.FC = () => {
   const initialLoadRef = useRef(true);
   const initialMessageIdsRef = useRef<Set<string>>(new Set());
   const roomMountTimeRef = useRef<number>(Date.now());
+  const lastScrollSaveTimeRef = useRef<number>(0);
+  const scrollSaveDebounceRef = useRef<number | null>(null);
+  const showScrollBottomBtnRef = useRef(false);
+  const scrollRafIdRef = useRef<number | null>(null);
+  const lastLoadOlderTimeRef = useRef(0);
 
-  // Instant cache hydration & reset pagination when switching rooms (0ms Discord/Zalo feel)
+  const persistCurrentRoomScroll = useCallback((roomIdToSave?: string) => {
+    const rid = roomIdToSave || activeRoomIdRef.current;
+    const el = chatContainerRef.current;
+    if (!rid || !el || el.clientHeight === 0 || el.scrollHeight === 0) return;
+    if (pendingRestoreSnapRef.current || isInitialLoadingMessagesRef.current) return;
+
+    const snap = captureContainerScrollSnapshot(el);
+    if (snap.mode === 'anchored') {
+      setRoomScrollMemory('desktop', rid, {
+        ...snap,
+        olderMessages: olderMessagesRef.current,
+        hasMoreOlder: hasMoreOlderRef.current,
+        olderCursorDoc: oldestCursorDocRef.current,
+        hasLoadedOlder: hasLoadedOlderHistoryRef.current,
+      });
+    } else {
+      setRoomScrollMemory('desktop', rid, {
+        ...snap,
+        olderMessages: [],
+        hasMoreOlder: hasMoreOlderRef.current,
+        olderCursorDoc: null,
+        hasLoadedOlder: false,
+      });
+    }
+  }, []);
+
+  const selectRoom = useCallback((nextRoomId: string) => {
+    if (nextRoomId && nextRoomId !== activeRoomIdRef.current) {
+      persistCurrentRoomScroll(activeRoomIdRef.current);
+      setActiveRoomId(nextRoomId);
+    }
+  }, [persistCurrentRoomScroll]);
+
+  // Save on component unmount (e.g. switching top-level tabs Chat -> Send -> Cloud)
+  useEffect(() => {
+    return () => {
+      if (scrollSaveDebounceRef.current !== null) {
+        window.clearTimeout(scrollSaveDebounceRef.current);
+        scrollSaveDebounceRef.current = null;
+      }
+      persistCurrentRoomScroll(activeRoomIdRef.current);
+    };
+  }, [persistCurrentRoomScroll]);
+
+  // Instant cache hydration & scroll-memory restoration when switching rooms
   useEffect(() => {
     initialLoadRef.current = true;
     initialMessageIdsRef.current.clear();
-    liveArrivedMsgIdsRef.current.clear();
-    setLiveByteAllowance(MESSAGE_LOAD_BYTE_BUDGET);
     roomMountTimeRef.current = Date.now();
     lastSeenMessageIdRef.current = null;
     latestMessageIdRef.current = null;
@@ -1250,14 +1319,46 @@ const ChatRoomViewComponent: React.FC = () => {
     showScrollBottomBtnRef.current = false;
     setIsScrolledUpFar(false);
     isScrolledUpFarRef.current = false;
-    isNearBottomRef.current = true;
-
-    oldestCursorDocRef.current = null;
-    hasLoadedOlderHistoryRef.current = false;
     isFetchingOlderRef.current = false;
     pendingScrollAnchorRef.current = null;
     setIsLoadingOlder(false);
-    setOlderMessages([]);
+    activeAnchorGuardRef.current = null;
+    anchorGuardUntilRef.current = 0;
+
+    const savedMem = getRoomScrollMemory('desktop', activeRoomId);
+    const shouldRestoreAnchored = Boolean(
+      savedMem &&
+      savedMem.mode === 'anchored' &&
+      (savedMem.anchorMessageId || (savedMem.olderMessages && savedMem.olderMessages.length > 0))
+    );
+
+    if (shouldRestoreAnchored && savedMem) {
+      oldestCursorDocRef.current = savedMem.olderCursorDoc ?? null;
+      hasLoadedOlderHistoryRef.current = Boolean(savedMem.hasLoadedOlder);
+      setOlderMessages(savedMem.olderMessages || []);
+      userScrolledUpRef.current = true;
+      isNearBottomRef.current = false;
+      stickyBottomUntilRef.current = 0;
+      pendingRestoreSnapRef.current = savedMem;
+      const far = (savedMem.distanceFromBottom || 0) > 360;
+      isScrolledUpFarRef.current = far;
+      setIsScrolledUpFar(far);
+    } else {
+      oldestCursorDocRef.current = null;
+      hasLoadedOlderHistoryRef.current = false;
+      setOlderMessages([]);
+      userScrolledUpRef.current = false;
+      isNearBottomRef.current = true;
+      stickyBottomUntilRef.current = Date.now() + 1800;
+      pendingRestoreSnapRef.current = {
+        mode: 'bottom',
+        anchorMessageId: null,
+        anchorOffsetTop: 0,
+        scrollTop: 0,
+        distanceFromBottom: 0,
+        updatedAt: Date.now(),
+      };
+    }
 
     const cached = getCachedRoomMessages(activeRoomId);
     if (cached && cached.messages.length > 0) {
@@ -1268,35 +1369,81 @@ const ChatRoomViewComponent: React.FC = () => {
         latestMessageIdRef.current = latestCached.id;
       }
       setRecentMessages(cached.messages);
-      setHasMoreOlder(cached.hasMore);
+      setHasMoreOlder(shouldRestoreAnchored && savedMem?.hasMoreOlder !== undefined ? savedMem.hasMoreOlder : cached.hasMore);
       setIsInitialLoadingMessages(false);
-      pendingInitialSnapRef.current = true;
     } else {
       setRecentMessages([]);
-      setHasMoreOlder(false);
+      setHasMoreOlder(shouldRestoreAnchored && savedMem?.hasMoreOlder !== undefined ? savedMem.hasMoreOlder : false);
       setIsInitialLoadingMessages(true);
-      pendingInitialSnapRef.current = false;
     }
   }, [activeRoomId]);
 
-  // Zero-jump scroll restoration BEFORE browser paint when prepending older messages or revealing buffered ones
+  // Zero-jump scroll restoration BEFORE browser paint when prepending older messages
   useLayoutEffect(() => {
     const el = chatContainerRef.current;
     if (!el || !pendingScrollAnchorRef.current) return;
+    programmaticScrollGuardUntilRef.current = Date.now() + 180;
     const heightDiff = el.scrollHeight - pendingScrollAnchorRef.current.prevScrollHeight;
     el.scrollTop = pendingScrollAnchorRef.current.prevScrollTop + heightDiff;
+    lastScrollTopRef.current = el.scrollTop;
     pendingScrollAnchorRef.current = null;
-  }, [olderMessages, liveByteAllowance]);
+  }, [olderMessages]);
 
-  // Instant snap to bottom on initial cache/snapshot load before paint
+  // Restore saved scroll anchor OR snap cleanly to newest messages before paint once container is visible
   useLayoutEffect(() => {
     const el = chatContainerRef.current;
-    if (!el || !pendingInitialSnapRef.current || recentMessages.length === 0) return;
-    el.scrollTop = el.scrollHeight;
-    pendingInitialSnapRef.current = false;
-  }, [recentMessages, activeRoomId]);
+    const snap = pendingRestoreSnapRef.current;
+    if (!el || !snap || recentMessages.length === 0) return;
+    // Wait until container is actually visible & laid out (e.g. mobileTab switched from 'rooms' to 'chat')
+    if (el.clientHeight === 0 || el.scrollHeight === 0) return;
 
-  // Official announcement channel (public-relay-lounge) persists all updates permanently (no Monday wipe)
+    programmaticScrollGuardUntilRef.current = Date.now() + 260;
+    applyContainerScrollSnapshot(el, snap);
+    lastScrollTopRef.current = el.scrollTop;
+
+    const distanceFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+    if (snap.mode === 'anchored' && distanceFromBottom > 80) {
+      activeAnchorGuardRef.current = snap;
+      anchorGuardUntilRef.current = Date.now() + 1200;
+      stickyBottomUntilRef.current = 0;
+      userScrolledUpRef.current = true;
+      isNearBottomRef.current = false;
+    } else {
+      activeAnchorGuardRef.current = null;
+      anchorGuardUntilRef.current = 0;
+      stickyBottomUntilRef.current = Date.now() + 1600;
+      userScrolledUpRef.current = false;
+      isNearBottomRef.current = true;
+    }
+
+    pendingRestoreSnapRef.current = null;
+  }, [recentMessages, olderMessages, activeRoomId, mobileTab]);
+
+  // Keep bottom pinned (or anchor stable) while lazy images/videos finish decoding & resizing the feed
+  useEffect(() => {
+    const contentEl = feedContentRef.current;
+    const scrollEl = chatContainerRef.current;
+    if (!contentEl || !scrollEl || typeof ResizeObserver === 'undefined') return;
+
+    const ro = new ResizeObserver(() => {
+      if (scrollEl.clientHeight === 0 || scrollEl.scrollHeight === 0) return;
+      if (pendingScrollAnchorRef.current || pendingRestoreSnapRef.current || isFetchingOlderRef.current) return;
+
+      const now = Date.now();
+      if (stickyBottomUntilRef.current > now && !userScrolledUpRef.current) {
+        programmaticScrollGuardUntilRef.current = now + 150;
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+        lastScrollTopRef.current = scrollEl.scrollTop;
+      } else if (activeAnchorGuardRef.current && anchorGuardUntilRef.current > now) {
+        programmaticScrollGuardUntilRef.current = now + 150;
+        applyContainerScrollSnapshot(scrollEl, activeAnchorGuardRef.current);
+        lastScrollTopRef.current = scrollEl.scrollTop;
+      }
+    });
+
+    ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, [activeRoomId, mobileTab]);
 
   // Optimized scroll to bottom of messages
   const scrollToBottom = (smooth = true) => {
@@ -1311,48 +1458,39 @@ const ChatRoomViewComponent: React.FC = () => {
     setIsScrolledUpFar(false);
     isScrolledUpFarRef.current = false;
     isNearBottomRef.current = true;
+    userScrolledUpRef.current = false;
+    activeAnchorGuardRef.current = null;
+    anchorGuardUntilRef.current = 0;
+    pendingRestoreSnapRef.current = null;
+    stickyBottomUntilRef.current = Date.now() + 1200;
+    programmaticScrollGuardUntilRef.current = Date.now() + (smooth ? 450 : 180);
 
     if (chatContainerRef.current) {
       chatContainerRef.current.scrollTo({
         top: chatContainerRef.current.scrollHeight,
         behavior: smooth ? 'smooth' : 'auto'
       });
+      lastScrollTopRef.current = chatContainerRef.current.scrollHeight;
+      setRoomScrollMemory('desktop', activeRoomIdRef.current, {
+        mode: 'bottom',
+        anchorMessageId: null,
+        anchorOffsetTop: 0,
+        scrollTop: chatContainerRef.current.scrollHeight,
+        distanceFromBottom: 0,
+        olderMessages: [],
+        hasMoreOlder: hasMoreOlderRef.current,
+        olderCursorDoc: null,
+        hasLoadedOlder: false,
+      });
     } else {
       messagesEndRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
     }
   };
 
-  // Size-based pagination: first reveal buffered live messages within byte budget, then query Firestore in byte-capped batches
+  // Count-based pagination: load 20 older messages per page across all users & all attachment types (text, image, video, file)
   const handleLoadOlderMessages = async () => {
-    if (isFetchingOlderRef.current || !activeRoomId) return;
-
-    const filteredLive = recentMessages.filter((m) => !m.deletedBySender && !m.isDeletedBySender);
-    const liveSlice = sliceMessagesByByteBudget(filteredLive, liveByteAllowance, {
-      alwaysIncludeIds: liveArrivedMsgIdsRef.current,
-      minMessages: 3,
-      maxMessages: 40,
-    });
-
-    if (liveSlice.hiddenOlderCount > 0) {
-      const el = chatContainerRef.current;
-      if (el) {
-        pendingScrollAnchorRef.current = {
-          prevScrollHeight: el.scrollHeight,
-          prevScrollTop: el.scrollTop,
-        };
-      }
-      const nextAllowance = computeExpandedLiveByteAllowance(
-        filteredLive,
-        liveSlice.hiddenOlderCount,
-        liveSlice.loadedBytes,
-        MESSAGE_LOAD_BYTE_BUDGET
-      );
-      setLiveByteAllowance(nextAllowance);
-      return;
-    }
-
-    if (!hasMoreOlder) return;
-    let cursorDoc: QueryDocumentSnapshot<DocumentData> | null = oldestCursorDocRef.current;
+    if (isFetchingOlderRef.current || !activeRoomId || !hasMoreOlder) return;
+    const cursorDoc = oldestCursorDocRef.current;
     if (!cursorDoc) return;
 
     const targetRoomId = activeRoomId;
@@ -1361,47 +1499,30 @@ const ChatRoomViewComponent: React.FC = () => {
 
     try {
       const messagesRef = collection(db, 'rooms', targetRoomId, 'messages');
+      const olderQuery = query(
+        messagesRef,
+        orderBy('createdAt', 'desc'),
+        startAfter(cursorDoc),
+        limit(OLDER_PAGE_CHUNK_SIZE)
+      );
+      const snap = await getDocs(olderQuery);
+
+      if (activeRoomIdRef.current !== targetRoomId) return;
+
       const olderBatch: ChatMessage[] = [];
-      let accumulatedBytes = 0;
-      let exhausted = false;
+      snap.forEach((docSnap) => {
+        const data = docSnap.data({ serverTimestamps: 'estimate' });
+        const msg = { id: docSnap.id, ...data } as ChatMessage;
+        olderBatch.push(msg);
+        initialMessageIdsRef.current.add(docSnap.id);
+      });
 
-      // Fetch up to 3 compact chunks until byte budget is reached
-      for (let step = 0; step < 3; step++) {
-        if (!cursorDoc) break;
-        const activeCursor: QueryDocumentSnapshot<DocumentData> = cursorDoc;
-        const olderQuery = query(
-          messagesRef,
-          orderBy('createdAt', 'desc'),
-          startAfter(activeCursor),
-          limit(OLDER_PAGE_CHUNK_SIZE)
-        );
-        const snap = await getDocs(olderQuery);
-
-        if (activeRoomIdRef.current !== targetRoomId) return;
-
-        snap.forEach((docSnap) => {
-          const data = docSnap.data({ serverTimestamps: 'estimate' });
-          const msg = { id: docSnap.id, ...data } as ChatMessage;
-          olderBatch.push(msg);
-          initialMessageIdsRef.current.add(docSnap.id);
-          accumulatedBytes += estimateMessagePayloadBytes(msg);
-        });
-
-        if (snap.docs.length > 0) {
-          cursorDoc = snap.docs[snap.docs.length - 1];
-          oldestCursorDocRef.current = cursorDoc;
-        }
-        if (snap.docs.length < OLDER_PAGE_CHUNK_SIZE) {
-          exhausted = true;
-          break;
-        }
-        if (accumulatedBytes >= MESSAGE_LOAD_BYTE_BUDGET || olderBatch.length >= 25) {
-          break;
-        }
+      if (snap.docs.length > 0) {
+        oldestCursorDocRef.current = snap.docs[snap.docs.length - 1];
       }
-
       hasLoadedOlderHistoryRef.current = true;
-      setHasMoreOlder(!exhausted);
+      const stillHasMore = snap.docs.length >= OLDER_PAGE_CHUNK_SIZE;
+      setHasMoreOlder(stillHasMore);
 
       if (olderBatch.length > 0) {
         const el = chatContainerRef.current;
@@ -1428,11 +1549,19 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   };
 
-  const showScrollBottomBtnRef = useRef(false);
-  const scrollRafIdRef = useRef<number | null>(null);
-  const lastLoadOlderTimeRef = useRef(0);
+  const handleChatUserInteraction = (deltaY?: number) => {
+    activeAnchorGuardRef.current = null;
+    anchorGuardUntilRef.current = 0;
+    if (typeof deltaY === 'number' && deltaY < 0) {
+      userScrolledUpRef.current = true;
+      stickyBottomUntilRef.current = 0;
+    } else if (deltaY === undefined) {
+      // Touch move can scroll either direction; let handleScrollChat confirm direction without fighting ResizeObserver
+      stickyBottomUntilRef.current = 0;
+    }
+  };
 
-  // Smooth pre-fetch near top + unread / scroll-to-bottom tracking (Throttled via rAF)
+  // Smooth pre-fetch near top + unread / scroll-to-bottom tracking + reliable scroll-memory capture
   const handleScrollChat = () => {
     notifyScrolling(chatContainerRef.current);
     if (scrollRafIdRef.current !== null) return;
@@ -1440,12 +1569,29 @@ const ChatRoomViewComponent: React.FC = () => {
     scrollRafIdRef.current = requestAnimationFrame(() => {
       scrollRafIdRef.current = null;
       const el = chatContainerRef.current;
-      if (!el) return;
+      if (!el || el.clientHeight === 0 || el.scrollHeight === 0) return;
 
-      // Pre-fetch next byte-budget chunk cleanly when user approaches top (<= 160px)
       const now = Date.now();
+      const distanceToBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+      const isProgrammatic = now < programmaticScrollGuardUntilRef.current || Boolean(pendingRestoreSnapRef.current);
+
+      if (!isProgrammatic) {
+        if (el.scrollTop < lastScrollTopRef.current - 2 && distanceToBottom > 90) {
+          userScrolledUpRef.current = true;
+          stickyBottomUntilRef.current = 0;
+          activeAnchorGuardRef.current = null;
+        } else if (distanceToBottom <= 75) {
+          userScrolledUpRef.current = false;
+        }
+      }
+      lastScrollTopRef.current = el.scrollTop;
+
+      // Pre-fetch next 20-message chunk ONLY when user genuinely scrolled up toward the top
       if (
-        el.scrollTop <= 160 &&
+        !isProgrammatic &&
+        userScrolledUpRef.current &&
+        el.scrollTop <= 120 &&
+        el.scrollHeight > el.clientHeight + 220 &&
         effectiveHasMoreOlder &&
         !isFetchingOlderRef.current &&
         now - lastLoadOlderTimeRef.current > 350
@@ -1454,7 +1600,6 @@ const ChatRoomViewComponent: React.FC = () => {
         handleLoadOlderMessages();
       }
 
-      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       const nearBottom = distanceToBottom < 120;
       const farFromBottom = distanceToBottom > 360;
       isNearBottomRef.current = nearBottom;
@@ -1487,6 +1632,21 @@ const ChatRoomViewComponent: React.FC = () => {
           showScrollBottomBtnRef.current = hasUnread;
           setShowScrollBottomBtn(hasUnread);
         }
+      }
+
+      // Throttled + debounced persistence so switching rooms or tabs always restores exact position
+      if (!isProgrammatic && !isInitialLoadingMessagesRef.current) {
+        if (now - lastScrollSaveTimeRef.current > 140) {
+          lastScrollSaveTimeRef.current = now;
+          persistCurrentRoomScroll(activeRoomIdRef.current);
+        }
+        if (scrollSaveDebounceRef.current !== null) {
+          window.clearTimeout(scrollSaveDebounceRef.current);
+        }
+        scrollSaveDebounceRef.current = window.setTimeout(() => {
+          scrollSaveDebounceRef.current = null;
+          persistCurrentRoomScroll(activeRoomIdRef.current);
+        }, 160);
       }
     });
   };
@@ -1584,33 +1744,84 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   }, [rooms, activeRoomId]);
 
-  // Maintain real-time member names & avatars map so when any user updates their profile, it immediately reflects across chat messages
-  useEffect(() => {
+  // Deterministic layered member cache: self > canonical users/{uid} > presence > stale room.members
+  const selfMemberLayerRef = useRef<{ uid: string; entry: MemberMetaEntry } | null>(null);
+  const roomMembersLayerRef = useRef<{ names: Record<string, string>; meta: Record<string, MemberMetaEntry> }>({ names: {}, meta: {} });
+  const presenceLayerRef = useRef<{ names: Record<string, string>; meta: Record<string, MemberMetaEntry> }>({ names: {}, meta: {} });
+  const usersLayerRef = useRef<{ names: Record<string, string>; meta: Record<string, MemberMetaEntry> }>({ names: {}, meta: {} });
+
+  const rebuildMemberMaps = useCallback(() => {
     const names: Record<string, string> = {};
-    const meta: Record<string, { displayName: string; avatarUrl?: string; avatarColor?: string; isDev?: boolean; isWebAdmin?: boolean; equippedBadgeId?: string | null }> = {};
-    
-    // 1. Current user
-    if (currentUser?.uid) {
-      const myName = userProfile?.displayName || currentUser.displayName || settings.deviceName || pick('Bạn', 'You', '你');
-      const myIsDev = isDevUser(currentUser.email);
-      names[currentUser.uid] = myName;
-      meta[currentUser.uid] = {
-        displayName: myName,
-        avatarUrl: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || undefined,
-        avatarColor: userProfile?.avatarColor || settings.avatarColor || '#10b981',
-        isDev: myIsDev,
-        isWebAdmin: !myIsDev && Boolean(userProfile?.isWebAdmin),
-        equippedBadgeId: settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null,
+    const meta: Record<string, MemberMetaEntry> = {};
+
+    const applyLayer = (layer: { names: Record<string, string>; meta: Record<string, MemberMetaEntry> }, preserveOnline = false) => {
+      for (const key of Object.keys(layer.names)) {
+        if (layer.names[key]) names[key] = layer.names[key];
+      }
+      for (const key of Object.keys(layer.meta)) {
+        const prevEntry = meta[key];
+        const nextEntry = layer.meta[key];
+        meta[key] = preserveOnline && prevEntry
+          ? {
+              ...prevEntry,
+              ...nextEntry,
+              isOnline: prevEntry.isOnline ?? nextEntry.isOnline,
+              lastSeen: prevEntry.lastSeen ?? nextEntry.lastSeen,
+            }
+          : { ...(prevEntry || {}), ...nextEntry };
+      }
+    };
+
+    // 1. Lowest priority: room.members snapshot
+    applyLayer(roomMembersLayerRef.current, false);
+    // 2. Live presence (also provides isOnline / lastSeen)
+    applyLayer(presenceLayerRef.current, false);
+    // 3. Canonical users/{uid} collection (always wins for displayName over presence & room.members while keeping online state)
+    applyLayer(usersLayerRef.current, true);
+    // 4. Highest priority: active signed-in user's own profile
+    const selfLayer = selfMemberLayerRef.current;
+    if (selfLayer?.uid) {
+      names[selfLayer.uid] = selfLayer.entry.displayName;
+      const existingSelf = meta[selfLayer.uid];
+      meta[selfLayer.uid] = {
+        ...(existingSelf || {}),
+        ...selfLayer.entry,
+        isOnline: true,
       };
     }
 
-    // 2. Active room members
+    setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
+    setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
+  }, []);
+
+  // Keep self & active room members layers synced
+  useEffect(() => {
+    if (currentUser?.uid) {
+      const myName = (userProfile?.displayName || currentUser.displayName || settings.deviceName || pick('Bạn', 'You', '你')).trim();
+      const myIsDev = isDevUser(currentUser.email);
+      selfMemberLayerRef.current = {
+        uid: currentUser.uid,
+        entry: {
+          displayName: myName,
+          avatarUrl: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || undefined,
+          avatarColor: userProfile?.avatarColor || settings.avatarColor || '#10b981',
+          isDev: myIsDev,
+          isWebAdmin: !myIsDev && Boolean(userProfile?.isWebAdmin),
+          equippedBadgeId: settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null,
+        },
+      };
+    } else {
+      selfMemberLayerRef.current = null;
+    }
+
+    const rNames: Record<string, string> = {};
+    const rMeta: Record<string, MemberMetaEntry> = {};
     const currentRoom = rooms.find((r) => r.id === activeRoomId);
     if (currentRoom?.members) {
       currentRoom.members.forEach((m) => {
         if (m.uid && m.displayName) {
-          names[m.uid] = m.displayName;
-          meta[m.uid] = {
+          rNames[m.uid] = m.displayName;
+          rMeta[m.uid] = {
             displayName: m.displayName,
             avatarUrl: (m as any).customAvatarUrl || undefined,
             avatarColor: m.avatarColor || '#10b981',
@@ -1620,17 +1831,16 @@ const ChatRoomViewComponent: React.FC = () => {
         }
       });
     }
+    roomMembersLayerRef.current = { names: rNames, meta: rMeta };
+    rebuildMemberMaps();
+  }, [currentUser?.uid, currentUser?.displayName, currentUser?.email, currentUser?.photoURL, userProfile?.displayName, userProfile?.customAvatarUrl, userProfile?.avatarColor, userProfile?.isWebAdmin, userProfile?.equippedBadgeId, settings.deviceName, settings.customAvatarUrl, settings.avatarColor, settings.equippedBadgeId, rooms, activeRoomId, rebuildMemberMaps]);
 
-    setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
-    setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
-  }, [currentUser?.uid, currentUser?.email, currentUser?.photoURL, userProfile?.displayName, userProfile?.customAvatarUrl, userProfile?.avatarColor, userProfile?.isWebAdmin, userProfile?.equippedBadgeId, settings.deviceName, settings.customAvatarUrl, settings.avatarColor, settings.equippedBadgeId, rooms, activeRoomId]);
-
-  // Listen to presence collection to keep live names, avatars and online status of all connected peers updated
+  // Listen to presence and canonical users collections
   useEffect(() => {
     const presenceRef = collection(db, 'presence');
     const unsubscribePresence = onSnapshot(presenceRef, (snapshot) => {
       const names: Record<string, string> = {};
-      const meta: Record<string, { displayName: string; avatarUrl?: string; avatarColor?: string; isDev?: boolean; isWebAdmin?: boolean; isOnline?: boolean; lastSeen?: string; equippedBadgeId?: string | null }> = {};
+      const meta: Record<string, MemberMetaEntry> = {};
       const now = Date.now();
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
@@ -1644,11 +1854,10 @@ const ChatRoomViewComponent: React.FC = () => {
           (data.lastSeenServer?.seconds ? data.lastSeenServer.seconds * 1000 : 0) || 
           data.lastSeenMs || 
           (data.lastSeen ? new Date(data.lastSeen).getTime() : 0);
-        // Thời gian sống 3 phút (180.000ms) chuẩn Facebook: chỉ offline khi > 3 phút không phản hồi
         const isOnline = peerTime > 0 && Math.abs(now - peerTime) <= 180000 && data.status !== 'offline';
 
         if (displayName) {
-          const item = {
+          const item: MemberMetaEntry = {
             displayName,
             avatarUrl,
             avatarColor,
@@ -1669,8 +1878,8 @@ const ChatRoomViewComponent: React.FC = () => {
           meta[docSnap.id] = item;
         }
       });
-      setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
-      setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
+      presenceLayerRef.current = { names, meta };
+      rebuildMemberMaps();
     }, (err) => {
       console.warn('Presence listener notice:', err);
     });
@@ -1678,21 +1887,8 @@ const ChatRoomViewComponent: React.FC = () => {
     const usersRef = collection(db, 'users');
     const unsubscribeUsers = onSnapshot(usersRef, (snapshot) => {
       const names: Record<string, string> = {};
-      const meta: Record<string, {
-        displayName: string;
-        avatarUrl?: string;
-        avatarColor?: string;
-        isDev?: boolean;
-        isWebAdmin?: boolean;
-        email?: string;
-        deviceName?: string;
-        deviceType?: string;
-        bannerUrl?: string;
-        customBio?: string;
-        customBadgeText?: string;
-        equippedBadgeId?: string | null;
-        createdAt?: string;
-      }> = {};
+      const meta: Record<string, MemberMetaEntry> = {};
+      const usersDir: DirectPeerInput[] = [];
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
         const displayName = data.displayName || data.deviceName;
@@ -1708,9 +1904,10 @@ const ChatRoomViewComponent: React.FC = () => {
         const deviceName = data.deviceName || '';
         const deviceType = data.deviceType || '';
         const createdAt = data.createdAt || '';
+        const userUid = data.uid || docSnap.id;
 
         if (displayName) {
-          const item = { 
+          const item: MemberMetaEntry = { 
             displayName, 
             avatarUrl, 
             avatarColor, 
@@ -1731,10 +1928,23 @@ const ChatRoomViewComponent: React.FC = () => {
             names[data.uid] = displayName;
             meta[data.uid] = item;
           }
+          if (userUid) {
+            usersDir.push({
+              uid: userUid,
+              displayName,
+              email,
+              avatarUrl,
+              avatarColor,
+              deviceName,
+              isDev,
+              isWebAdmin,
+            });
+          }
         }
       });
-      setMemberNamesMap((prev) => mergeNamesMapIfChanged(prev, names));
-      setMemberMetaMap((prev) => mergeMetaMapIfChanged(prev, meta));
+      setKnownUsersDirectory(usersDir);
+      usersLayerRef.current = { names, meta };
+      rebuildMemberMaps();
     }, (err) => {
       console.warn('Users listener notice:', err);
     });
@@ -1743,9 +1953,9 @@ const ChatRoomViewComponent: React.FC = () => {
       unsubscribePresence();
       unsubscribeUsers();
     };
-  }, []);
+  }, [rebuildMemberMaps]);
 
-  // Single stable live listener for latest 35 messages (never torn down when scrolling up)
+  // Single stable live listener for latest 20 messages across all users & all media types
   useEffect(() => {
     if (!currentUser || !activeRoomId) return;
 
@@ -1784,7 +1994,6 @@ const ChatRoomViewComponent: React.FC = () => {
               const data = change.doc.data();
               const msgTime = getMessageTime(data as any);
               if (!initialMessageIdsRef.current.has(change.doc.id)) {
-                liveArrivedMsgIdsRef.current.add(change.doc.id);
                 initialMessageIdsRef.current.add(change.doc.id);
                 if (
                   data.senderId !== currentUser.uid &&
@@ -1815,8 +2024,22 @@ const ChatRoomViewComponent: React.FC = () => {
           return a.id.localeCompare(b.id);
         });
 
-        // Merge with any in-flight optimistic messages whose confirmed server doc hasn't arrived yet
+        const liveIds = new Set(msgs.map((m) => m.id));
+        // Merge with optimistic messages and preserve any confirmed messages that scrolled past the 20-doc live window when paging older history
         setRecentMessages((prev) => {
+          if (hasLoadedOlderHistoryRef.current) {
+            const rolledOff = prev.filter(
+              (m) => !m.id.startsWith('temp-') && !liveIds.has(m.id) && !m.deletedBySender && !m.isDeletedBySender
+            );
+            if (rolledOff.length > 0) {
+              setOlderMessages((oldPrev) => {
+                const map = new Map<string, ChatMessage>();
+                for (const m of oldPrev) map.set(m.id, m);
+                for (const m of rolledOff) map.set(m.id, m);
+                return Array.from(map.values());
+              });
+            }
+          }
           const pendingOptimistic = prev.filter(
             (m) => m.id.startsWith('temp-') && !confirmedTempIds.has(m.id)
           );
@@ -1832,7 +2055,7 @@ const ChatRoomViewComponent: React.FC = () => {
           snapshot.docs.length >= INITIAL_LIVE_PAGE_SIZE
         );
 
-        if (addedExternalCount > 0) {
+        if (addedExternalCount > 0 && !mutedRoomIdsRef.current.includes(targetRoomId)) {
           if (soundEnabledRef.current) {
             playReceiveSound();
           }
@@ -1859,7 +2082,23 @@ const ChatRoomViewComponent: React.FC = () => {
           setUnreadNewCount(0);
           setShowScrollBottomBtn(false);
           showScrollBottomBtnRef.current = false;
-          pendingInitialSnapRef.current = true;
+
+          const savedMem = getRoomScrollMemory('desktop', targetRoomId);
+          const isAnchoredRestore = Boolean(
+            savedMem?.mode === 'anchored' &&
+            (savedMem.anchorMessageId || (savedMem.olderMessages && savedMem.olderMessages.length > 0))
+          );
+          if (!isAnchoredRestore && !userScrolledUpRef.current && isNearBottomRef.current) {
+            stickyBottomUntilRef.current = Date.now() + 1600;
+            pendingRestoreSnapRef.current = {
+              mode: 'bottom',
+              anchorMessageId: null,
+              anchorOffsetTop: 0,
+              scrollTop: 0,
+              distanceFromBottom: 0,
+              updatedAt: Date.now(),
+            };
+          }
         } else if (!latestMsg) {
           setShowScrollBottomBtn(false);
           showScrollBottomBtnRef.current = false;
@@ -1896,7 +2135,7 @@ const ChatRoomViewComponent: React.FC = () => {
   useEffect(() => {
     if (!currentUser || !activeRoomId || rooms.length === 0) return;
     const currentRoom = rooms.find(r => r.id === activeRoomId);
-    if (!currentRoom) return;
+    if (!currentRoom || currentRoom.isDirect) return;
 
     const existingMembers = currentRoom.members || [];
     const isAlreadyMember = existingMembers.some(m => m.uid === currentUser.uid);
@@ -2468,7 +2707,7 @@ const ChatRoomViewComponent: React.FC = () => {
     const messagePayload: any = {
       roomId: activeRoomId,
       senderId: currentUser.uid,
-      senderName: userProfile?.displayName || settings.deviceName || pick('Người dùng', 'User', '用户'),
+      senderName: userProfile?.displayName || currentUser.displayName || settings.deviceName || pick('Người dùng', 'User', '用户'),
       senderEmail: currentUser.email || userProfile?.email || '',
       senderDevice: settings.deviceName,
       senderAvatar: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || '',
@@ -2523,19 +2762,6 @@ const ChatRoomViewComponent: React.FC = () => {
     try {
       const sanitizedPayload = cleanFirestoreObject(messagePayload);
       const docRef = await addDoc(collection(db, 'rooms', activeRoomId, 'messages'), sanitizedPayload);
-
-      // Auto-translate official announcement into all 33 languages in the background (zero commands needed)
-      if (isAnnouncementRoom && textToSend.trim()) {
-        const sourceText = textToSend.trim();
-        translateAnnouncementAllLanguages(sourceText)
-          .then((allTranslations) => {
-            if (Object.keys(allTranslations).length === 0) return;
-            updateDoc(doc(db, 'rooms', activeRoomId, 'messages', docRef.id), {
-              translations: allTranslations,
-            }).catch(() => {});
-          })
-          .catch(() => {});
-      }
 
       // Track achievement progress for messages & attachments
       const achievementHints = { isDev, isWebAdmin: myIsWebAdmin };
@@ -2644,7 +2870,7 @@ const ChatRoomViewComponent: React.FC = () => {
     const messagePayload: any = {
       roomId: activeRoomId,
       senderId: currentUser.uid,
-      senderName: userProfile?.displayName || settings.deviceName || pick('Người dùng', 'User', '用户'),
+      senderName: userProfile?.displayName || currentUser.displayName || settings.deviceName || pick('Người dùng', 'User', '用户'),
       senderEmail: currentUser.email || userProfile?.email || '',
       senderDevice: settings.deviceName,
       senderAvatar: userProfile?.customAvatarUrl || settings.customAvatarUrl || currentUser.photoURL || '',
@@ -2779,7 +3005,7 @@ const ChatRoomViewComponent: React.FC = () => {
         isDev: isCreatorDev,
         isWebAdmin: isCreatorWebAdmin,
       }).catch(() => {});
-      setActiveRoomId(roomId);
+      selectRoom(roomId);
       setShowCreateModal(false);
       setNewRoomName('');
       setNewRoomAvatar('');
@@ -2846,7 +3072,7 @@ const ChatRoomViewComponent: React.FC = () => {
         }
       }
 
-      setActiveRoomId(found.id);
+      selectRoom(found.id);
       setJoinCodeInput('');
       setMobileTab('chat');
     } else {
@@ -2860,34 +3086,139 @@ const ChatRoomViewComponent: React.FC = () => {
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  // Filter visible rooms: all public rooms, and private rooms where user is member or creator
-  const visibleRooms = useMemo(() => {
-    return rooms.filter(room => {
+  // Open or create 1-on-1 direct message room
+  const handleStartDirectMessage = useCallback(
+    async (peer: Omit<DirectPeerInput, 'uid' | 'displayName'> & { uid?: string; displayName?: string }) => {
+      if (!currentUser?.uid || !peer.uid) return;
+      try {
+        const dmId = await openOrCreateDirectRoom({
+          db,
+          currentUser,
+          userProfile,
+          settings,
+          peer: {
+            ...peer,
+            uid: peer.uid,
+            displayName: peer.displayName || pick('Người dùng', 'User', '用户'),
+          },
+          existingRooms: rooms,
+          isCurrentUserDev: isDevUser(currentUser.email),
+        });
+        if (dmId) {
+          selectRoom(dmId);
+          setMobileTab('chat');
+          setShowNewDmModal(false);
+        }
+      } catch (err) {
+        console.warn('Open direct room error:', err);
+      }
+    },
+    [currentUser, userProfile, settings, rooms, selectRoom]
+  );
+
+  // Filter visible rooms: respect DM participant privacy, hidden chats, pinned order, and search/tab filter
+  const { visibleRooms, hiddenAccessibleCount } = useMemo(() => {
+    const accessible = rooms.filter((room) => {
+      if (room.isDirect) {
+        if (!currentUser?.uid) return false;
+        const inParticipants = (room.dmParticipantIds || []).includes(currentUser.uid);
+        const inMembers = (room.members || []).some((m) => m.uid === currentUser.uid);
+        return inParticipants || inMembers;
+      }
       if (room.id === 'public-relay-lounge' || room.isPrivate === false) return true;
       if (!currentUser) return false;
       const isOwner = room.ownerId === currentUser.uid || room.createdBy === currentUser.uid;
-      const isMember = (room.members || []).some(m => m.uid === currentUser.uid);
+      const isMember = (room.members || []).some((m) => m.uid === currentUser.uid);
       return isOwner || isMember;
     });
-  }, [rooms, currentUser?.uid]);
+
+    const hiddenSet = new Set(chatPrefs.hiddenRoomIds);
+    const hiddenCount = accessible.filter(
+      (r) => r.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && hiddenSet.has(r.id)
+    ).length;
+
+    const q = sidebarSearch.trim().toLowerCase();
+    const filtered = accessible.filter((room) => {
+      if (!showHiddenRooms && room.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && hiddenSet.has(room.id)) {
+        return false;
+      }
+      if (sidebarFilter === 'direct' && !room.isDirect) return false;
+      if (sidebarFilter === 'groups' && room.isDirect) return false;
+      if (q) {
+        const dmPeer = room.isDirect
+          ? resolveDirectPeer(room, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames)
+          : null;
+        const searchableName = (
+          dmPeer ? `${dmPeer.displayName} ${dmPeer.originalName}` : room.name || ''
+        ).toLowerCase();
+        const searchableCode = (room.code || '').toLowerCase();
+        if (!searchableName.includes(q) && !searchableCode.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const pinnedOrder = new Map<string, number>();
+    chatPrefs.pinnedRoomIds.forEach((id, idx) => pinnedOrder.set(id, idx));
+
+    filtered.sort((a, b) => {
+      if (a.id === PUBLIC_ANNOUNCEMENT_ROOM_ID) return -1;
+      if (b.id === PUBLIC_ANNOUNCEMENT_ROOM_ID) return 1;
+      const pinA = pinnedOrder.has(a.id);
+      const pinB = pinnedOrder.has(b.id);
+      if (pinA && !pinB) return -1;
+      if (!pinA && pinB) return 1;
+      if (pinA && pinB) return (pinnedOrder.get(a.id) ?? 0) - (pinnedOrder.get(b.id) ?? 0);
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+
+    return { visibleRooms: filtered, hiddenAccessibleCount: hiddenCount };
+  }, [
+    rooms,
+    currentUser?.uid,
+    chatPrefs.hiddenRoomIds,
+    chatPrefs.pinnedRoomIds,
+    chatPrefs.dmNicknames,
+    showHiddenRooms,
+    sidebarFilter,
+    sidebarSearch,
+    memberMetaMap,
+    memberNamesMap,
+  ]);
 
   const activeRoom = useMemo(
     () => rooms.find(r => r.id === activeRoomId) || rooms[0],
     [rooms, activeRoomId]
   );
 
+  const activeDmPeer = useMemo(
+    () =>
+      activeRoom?.isDirect
+        ? resolveDirectPeer(activeRoom, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames)
+        : null,
+    [activeRoom, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames]
+  );
+
   const { visibleMessages, effectiveHasMoreOlder } = useMemo(() => {
-    const cleanOlder = olderMessages.filter((m) => !m.deletedBySender && !m.isDeletedBySender);
-    const cleanRecent = recentMessages.filter((m) => !m.deletedBySender && !m.isDeletedBySender);
-    const liveSlice = sliceMessagesByByteBudget(cleanRecent, liveByteAllowance, {
-      alwaysIncludeIds: liveArrivedMsgIdsRef.current,
-      minMessages: 3,
-      maxMessages: 40,
-    });
+    const clearedBeforeMs = chatPrefs.clearedAtByRoom[activeRoomId] || 0;
+    const autoDeleteSeconds = Number(activeRoom?.autoDeleteSeconds || 0);
+    const autoDeleteCutoffMs = autoDeleteSeconds > 0 ? Date.now() - autoDeleteSeconds * 1000 : 0;
+    const minKeepTimeMs = Math.max(clearedBeforeMs, autoDeleteCutoffMs);
+
+    const keepMsg = (m: ChatMessage) => {
+      if (m.deletedBySender || m.isDeletedBySender) return false;
+      if (minKeepTimeMs > 0) {
+        const msgTime = getMessageTime(m);
+        if (msgTime > 0 && msgTime <= minKeepTimeMs) return false;
+      }
+      return true;
+    };
+
+    const cleanOlder = olderMessages.filter(keepMsg);
+    const cleanRecent = recentMessages.filter(keepMsg);
 
     const map = new Map<string, ChatMessage>();
     for (const m of cleanOlder) map.set(m.id, m);
-    for (const m of liveSlice.visible) map.set(m.id, m);
+    for (const m of cleanRecent) map.set(m.id, m);
     const merged = Array.from(map.values());
     merged.sort((a, b) => {
       const timeA = getMessageTime(a);
@@ -2901,9 +3232,9 @@ const ChatRoomViewComponent: React.FC = () => {
 
     return {
       visibleMessages: merged,
-      effectiveHasMoreOlder: hasMoreOlder || liveSlice.hiddenOlderCount > 0,
+      effectiveHasMoreOlder: hasMoreOlder,
     };
-  }, [olderMessages, recentMessages, liveByteAllowance, hasMoreOlder]);
+  }, [olderMessages, recentMessages, hasMoreOlder, chatPrefs.clearedAtByRoom, activeRoomId, activeRoom?.autoDeleteSeconds]);
 
   const handleLoadOlderRef = useRef(handleLoadOlderMessages);
   handleLoadOlderRef.current = handleLoadOlderMessages;
@@ -2929,126 +3260,282 @@ const ChatRoomViewComponent: React.FC = () => {
   }, [activeRoomId, currentUser?.email, (activeRoom as any)?.autoWeeklyReset]);
 
   return (
-    <div className="flex-1 h-full min-h-0 w-full px-3 sm:px-6 lg:px-8 py-2 sm:py-4 flex flex-col md:flex-row gap-3 md:gap-6 overflow-hidden">
-      {/* Left Sidebar: Room List & Actions */}
-      <div className={`${mobileTab === 'rooms' ? 'flex' : 'hidden md:flex'} w-full md:w-80 lg:w-96 bg-slate-900 border border-slate-800 rounded-2xl flex-col shadow-xl overflow-hidden shrink-0`}>
-        {/* Sidebar Header */}
-        <div className="p-3.5 sm:p-4 border-b border-slate-800 bg-slate-950/40 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <MessagesSquare className="w-5 h-5 text-emerald-400" />
-            <h3 className="text-base font-bold text-white">{t('chat.rooms')}</h3>
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col md:flex-row gap-0 overflow-hidden bg-slate-900 border-t border-slate-800/90">
+      {/* Left Sidebar: Room & DM List (Seamlessly joined with main chat via 1px hairline divider) */}
+      <div className={`${mobileTab === 'rooms' ? 'flex' : isRoomsSidebarCollapsed ? 'hidden' : 'hidden md:flex'} w-full md:w-[276px] lg:w-[298px] bg-slate-950/60 md:border-r border-slate-800/90 flex-col overflow-hidden shrink-0`}>
+        {/* Sidebar Header (Aligned 54px height with Chat Room Header) */}
+        <div className="h-[54px] px-3.5 border-b border-slate-800/90 bg-slate-950/80 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <MessagesSquare className="w-4 h-4 text-emerald-400 shrink-0" />
+            <h3 className="text-sm font-bold text-white truncate">{t('chat.rooms')}</h3>
           </div>
-          <button
-            id="create-room-btn"
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            {t('chat.new_room')}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              id="new-dm-btn"
+              type="button"
+              onClick={() => {
+                setDmDirectorySearch('');
+                setShowNewDmModal(true);
+              }}
+              title={pick('Nhắn tin riêng với người dùng', 'New direct message', '新建私聊')}
+              className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-emerald-400 border border-slate-800 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4" />
+            </button>
+            <button
+              id="create-room-btn"
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t('chat.new_room')}</span>
+            </button>
+          </div>
         </div>
 
-        {/* Quick Join by Code */}
-        <div className="p-3 sm:p-3.5 border-b border-slate-800/80 bg-slate-950/20">
-          <form onSubmit={handleJoinByCode} className="flex gap-2">
+        {/* Search, Filter Tabs & Quick Join by Code */}
+        <div className="px-3 py-2 border-b border-slate-800/80 bg-slate-950/35 space-y-2 shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
+            <input
+              type="text"
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              placeholder={pick('Tìm hội thoại, người dùng, mã...', 'Search chats, users, code...', '搜索会话、用户或代码...')}
+              className="w-full pl-8 pr-7 py-1.5 bg-slate-950/80 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+            {sidebarSearch && (
+              <button
+                type="button"
+                onClick={() => setSidebarSearch('')}
+                className="absolute right-2 top-1.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                title={pick('Xóa tìm kiếm', 'Clear search', '清除搜索')}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Segmented filter tabs: Tất cả / Nhóm / Cá nhân */}
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-900/90 border border-slate-800/80 text-[11px] font-semibold">
+            {(
+              [
+                { id: 'all', label: pick('Tất cả', 'All', '全部') },
+                { id: 'groups', label: pick('Nhóm', 'Groups', '群聊') },
+                { id: 'direct', label: pick('Cá nhân', 'Direct', '私聊') },
+              ] as const
+            ).map((tabItem) => (
+              <button
+                key={tabItem.id}
+                type="button"
+                onClick={() => setSidebarFilter(tabItem.id)}
+                className={`py-1 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  sidebarFilter === tabItem.id
+                    ? 'bg-slate-800 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tabItem.label}
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleJoinByCode} className="flex gap-1.5">
             <input
               type="text"
               value={joinCodeInput}
               onChange={(e) => setJoinCodeInput(e.target.value)}
               placeholder={t('chat.join_room')}
-              className="flex-1 px-3 py-2 bg-slate-950/60 border border-slate-800 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 uppercase focus:outline-none focus:border-emerald-500 font-mono"
+              className="flex-1 min-w-0 px-2.5 py-1 bg-slate-950/70 border border-slate-800/90 rounded-lg text-[11px] text-white placeholder-slate-500 uppercase focus:outline-none focus:border-emerald-500 font-mono tabular-nums"
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold shrink-0 transition-colors"
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold shrink-0 transition-colors cursor-pointer"
             >
               OK
             </button>
           </form>
-          {joinError && <p className="text-xs text-rose-400 mt-1.5">{joinError}</p>}
+          {joinError && <p className="text-[11px] text-rose-400">{joinError}</p>}
         </div>
 
-        {/* Room List */}
-        <div className="flex-1 overflow-y-auto p-2 sm:p-2.5 space-y-1.5">
-          {visibleRooms.map((room) => {
-            const isActive = room.id === activeRoomId;
-            const isOwner = room.ownerId === currentUser?.uid || room.createdBy === currentUser?.uid;
-            return (
-              <button
-                key={room.id}
-                id={`room-item-${room.id}`}
-                type="button"
-                onClick={() => {
-                  setActiveRoomId(room.id);
-                  setMobileTab('chat');
-                }}
-                className={`w-full text-left p-2.5 sm:p-3 rounded-xl transition-all flex items-center gap-3 group ${
-                  isActive
-                    ? 'bg-emerald-500/10 border border-emerald-500/30 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/60 border border-transparent'
-                }`}
-              >
-                {/* Room Avatar thumbnail */}
-                <div 
-                  className="w-9 h-9 rounded-xl flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0 border border-white/10 overflow-hidden"
-                  style={{ backgroundColor: room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : (room.avatarColor || '#10b981') }}
+        {/* Compact High-Density Room & DM List */}
+        <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+          {visibleRooms.length === 0 ? (
+            <div className="px-3 py-8 text-center text-xs text-slate-500 space-y-2">
+              <p>
+                {sidebarFilter === 'direct'
+                  ? pick('Chưa có cuộc trò chuyện riêng nào.', 'No direct conversations yet.', '暂无私聊会话。')
+                  : pick('Không tìm thấy hội thoại phù hợp.', 'No matching conversations.', '未找到匹配的会话。')}
+              </p>
+              {sidebarFilter === 'direct' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDmDirectorySearch('');
+                    setShowNewDmModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
                 >
-                  {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
-                    <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt={getAnnouncementRoomTitle(currentLang)} className="w-full h-full object-cover" />
-                  ) : room.avatar ? (
-                    <img src={room.avatar} alt={room.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <span>{(room.name || 'P').charAt(0).toUpperCase()}</span>
-                  )}
-                </div>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{pick('Bắt đầu nhắn tin', 'Start a chat', '发起私聊')}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            visibleRooms.map((room) => {
+              const isActive = room.id === activeRoomId;
+              const isPinned = chatPrefs.pinnedRoomIds.includes(room.id);
+              const isMuted = chatPrefs.mutedRoomIds.includes(room.id);
+              const isHiddenRoom = chatPrefs.hiddenRoomIds.includes(room.id);
+              const isOwner = room.ownerId === currentUser?.uid || room.createdBy === currentUser?.uid;
+              const dmPeer = room.isDirect
+                ? resolveDirectPeer(room, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames)
+                : null;
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {room.isPrivate !== false && room.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && (
-                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    )}
-                    <span className="font-semibold text-sm truncate">
-                      {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : room.name}
-                    </span>
-                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono inline-flex items-center gap-1">
-                        <Megaphone className="w-2.5 h-2.5" />
-                        {t('chat.public')}
-                      </span>
-                    ) : isOwner ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 flex items-center gap-0.5">
-                        <Crown className="w-2.5 h-2.5 text-amber-400" />
-                        {t('chat.owner')}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-400">
-                        {t('chat.member')}
-                      </span>
+              return (
+                <button
+                  key={room.id}
+                  id={`room-item-${room.id}`}
+                  type="button"
+                  onClick={() => {
+                    selectRoom(room.id);
+                    setMobileTab('chat');
+                  }}
+                  className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors flex items-center gap-2.5 group cursor-pointer border ${
+                    isActive
+                      ? 'bg-emerald-500/12 border-emerald-500/30 text-white'
+                      : 'text-slate-300 hover:bg-slate-800/55 border-transparent'
+                  }`}
+                >
+                  {/* Avatar thumbnail (circle for 1-1 DM, rounded-lg for group room) */}
+                  <div className="relative shrink-0">
+                    <div
+                      className={`w-9 h-9 ${room.isDirect ? 'rounded-full' : 'rounded-lg'} flex items-center justify-center text-white font-bold text-xs border border-white/10 overflow-hidden`}
+                      style={{
+                        backgroundColor: dmPeer
+                          ? dmPeer.avatarColor || '#10b981'
+                          : room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                          ? '#059669'
+                          : room.avatarColor || '#10b981',
+                      }}
+                    >
+                      {dmPeer ? (
+                        dmPeer.avatarUrl ? (
+                          <img src={dmPeer.avatarUrl} alt={dmPeer.displayName} className="w-full h-full object-cover" />
+                        ) : (
+                          <span>{(dmPeer.displayName || 'U').charAt(0).toUpperCase()}</span>
+                        )
+                      ) : room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                        <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt={getAnnouncementRoomTitle(currentLang)} className="w-full h-full object-cover" />
+                      ) : room.avatar ? (
+                        <img src={room.avatar} alt={room.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <span>{(room.name || 'P').charAt(0).toUpperCase()}</span>
+                      )}
+                    </div>
+                    {dmPeer?.isOnline && (
+                      <span
+                        className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-950"
+                        title={pick('Đang hoạt động', 'Online', '在线')}
+                      />
                     )}
                   </div>
-                  <p className="text-xs text-slate-400 truncate mt-0.5">
-                    {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomDesc(currentLang) : (room.description || (room.isPrivate !== false ? pick('Mã riêng tư: {code}', 'Private code: {code}', '私密代码：{code}').replace('{code}', room.code || '') : pick('Phòng cộng đồng', 'Community room', '社区聊天室')))}
-                  </p>
-                </div>
-                {room.isPrivate !== false && room.id !== 'public-relay-lounge' && (
-                  <span className="text-xs font-mono px-2 py-1 rounded-md bg-slate-800 text-amber-400 shrink-0 border border-amber-500/20">
-                    {room.code}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1 min-w-0">
+                        {!room.isDirect && room.isPrivate !== false && room.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && (
+                          <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+                        )}
+                        <span className="font-semibold text-[13px] truncate">
+                          {dmPeer
+                            ? dmPeer.displayName
+                            : room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                            ? getAnnouncementRoomTitle(currentLang)
+                            : room.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isPinned && <Pin className="w-3 h-3 text-emerald-400" />}
+                        {isMuted && <BellOff className="w-3 h-3 text-slate-500" />}
+                        {!room.isDirect && room.isPrivate !== false && room.id !== 'public-relay-lounge' && (
+                          <span className="text-[10px] font-mono tabular-nums text-amber-400/90">
+                            {room.code}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {dmPeer ? (
+                      <p className="text-[11px] text-slate-400 truncate mt-0.5 flex items-center gap-1">
+                        <span className={dmPeer.isOnline ? 'text-emerald-400' : 'text-slate-400'}>
+                          {dmPeer.isOnline
+                            ? pick('Đang hoạt động', 'Active now', '当前在线')
+                            : pick('Tin nhắn riêng', 'Direct message', '私聊')}
+                        </span>
+                        {isHiddenRoom && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-600">·</span>
+                            <span className="text-slate-500">{pick('Đã ẩn', 'Hidden', '已隐藏')}</span>
+                          </>
+                        )}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-400 truncate mt-0.5 flex items-center gap-1">
+                        <span className={room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? 'text-emerald-400' : isOwner ? 'text-amber-300/90' : 'text-slate-400'}>
+                          {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                            ? t('chat.public')
+                            : isOwner
+                            ? t('chat.owner')
+                            : t('chat.member')}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-600">·</span>
+                        <span className="truncate">
+                          {room.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                            ? getAnnouncementRoomDesc(currentLang)
+                            : (room.description || (room.isPrivate !== false ? pick('Phòng riêng tư', 'Private room', '私密房间') : pick('Phòng cộng đồng', 'Community room', '社区聊天室')))}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          )}
+
+          {hiddenAccessibleCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowHiddenRooms((p) => !p)}
+              className="w-full mt-1 px-2.5 py-2 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-900/80 flex items-center justify-between gap-2 transition-colors cursor-pointer border border-dashed border-slate-800/80"
+            >
+              <span className="flex items-center gap-1.5">
+                <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+                <span>
+                  {showHiddenRooms
+                    ? pick('Thu gọn trò chuyện đã ẩn', 'Hide hidden conversations', '收起已隐藏会话')
+                    : pick('{count} trò chuyện đã ẩn', '{count} hidden conversation(s)', '{count} 个已隐藏会话').replace(
+                        '{count}',
+                        String(hiddenAccessibleCount)
+                      )}
+                </span>
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                {showHiddenRooms ? '−' : '+'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Main Chat Area */}
+      {/* Main Chat Area (Seamlessly joined edge-to-edge) */}
       <div 
         onDragOver={handleChatDragOver}
         onDragLeave={handleChatDragLeave}
         onDrop={handleChatDrop}
-        className={`${mobileTab === 'chat' ? 'flex' : 'hidden md:flex'} flex-1 bg-slate-900 border rounded-2xl flex-col shadow-xl overflow-hidden min-h-[350px] relative transition-colors ${
-          isDraggingOverChat ? 'border-emerald-500 bg-slate-900/90 ring-2 ring-emerald-500/40' : 'border-slate-800'
+        className={`${mobileTab === 'chat' ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 bg-slate-900/45 flex-col overflow-hidden min-h-[350px] relative transition-colors ${
+          isDraggingOverChat ? 'bg-slate-900/90 ring-2 ring-inset ring-emerald-500/60' : ''
         }`}
       >
         {/* Full-area Drag Drop Overlay Hint */}
@@ -3064,66 +3551,144 @@ const ChatRoomViewComponent: React.FC = () => {
           </div>
         )}
 
-        {/* Room Header */}
+        {/* Room / DM Header (Aligned 54px height with Sidebar & Details Panel Header) */}
         {activeRoom && (
-          <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-800 bg-slate-950/40 flex items-center justify-between gap-3">
-            <div className="min-w-0 flex items-center gap-3">
+          <div className="h-[54px] px-3 sm:px-4 border-b border-slate-800/90 bg-slate-950/80 flex items-center justify-between gap-3 shrink-0">
+            <div className="min-w-0 flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setMobileTab('rooms')}
-                className="md:hidden p-1.5 -ml-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
+                onClick={() => {
+                  persistCurrentRoomScroll(activeRoomId);
+                  setMobileTab('rooms');
+                }}
+                className="md:hidden p-1.5 -ml-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
                 title={pick('Danh sách phòng', 'Room list', '房间列表')}
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
 
-              {/* Room Avatar in Header - Before the Room Title */}
-              <div 
-                className="w-10 h-10 rounded-2xl flex items-center justify-center text-white font-bold text-base shadow-md shrink-0 border border-white/10 overflow-hidden relative cursor-pointer group"
-                style={{ backgroundColor: activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : (activeRoom.avatarColor || '#10b981') }}
-                onClick={() => setShowRoomDetails(true)}
-                title={pick('Xem & Chỉnh sửa thông tin phòng (nút i)', 'View & Edit Room Details (i button)', '查看与编辑房间信息 (i 按钮)')}
+              <button
+                type="button"
+                onClick={() => setIsRoomsSidebarCollapsed((prev) => !prev)}
+                className="hidden md:flex w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-emerald-400 border border-slate-800 items-center justify-center transition-colors shrink-0 cursor-pointer"
+                title={isRoomsSidebarCollapsed
+                  ? pick('Mở danh sách phòng', 'Show room list', '显示房间列表')
+                  : pick('Thu gọn danh sách phòng', 'Collapse room list', '收起房间列表')}
               >
-                {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
-                  <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt={getAnnouncementRoomTitle(currentLang)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                ) : activeRoom.avatar ? (
-                  <img src={activeRoom.avatar} alt={activeRoom.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                ) : (
-                  <span>{(activeRoom.name || 'P').charAt(0).toUpperCase()}</span>
-                )}
-              </div>
+                {isRoomsSidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+
+              {/* Header Avatar (Peer profile in DM, Room info in group) */}
+              {activeRoom.isDirect && activeDmPeer ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    onOpenUserProfileStable(
+                      {
+                        top: rect.top,
+                        bottom: rect.bottom,
+                        left: rect.left,
+                        right: rect.right,
+                        width: rect.width,
+                        height: rect.height,
+                        isRightHalf: false,
+                        isMe: false,
+                      },
+                      {
+                        uid: activeDmPeer.uid,
+                        displayName: activeDmPeer.originalName,
+                        email: activeDmPeer.email,
+                        avatarUrl: activeDmPeer.avatarUrl,
+                        avatarColor: activeDmPeer.avatarColor,
+                        isDev: activeDmPeer.isDev,
+                        isWebAdmin: activeDmPeer.isWebAdmin,
+                        isOnline: activeDmPeer.isOnline,
+                        equippedBadgeId: activeDmPeer.equippedBadgeId,
+                      }
+                    );
+                  }}
+                  className="relative w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-sm shrink-0 border border-white/10 overflow-visible cursor-pointer group"
+                  style={{ backgroundColor: activeDmPeer.avatarColor || '#10b981' }}
+                  title={pick('Xem hồ sơ người dùng', 'View user profile', '查看用户资料')}
+                >
+                  <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                    {activeDmPeer.avatarUrl ? (
+                      <img src={activeDmPeer.avatarUrl} alt={activeDmPeer.displayName} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                    ) : (
+                      <span>{(activeDmPeer.displayName || 'U').charAt(0).toUpperCase()}</span>
+                    )}
+                  </div>
+                  {activeDmPeer.isOnline && (
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-950" />
+                  )}
+                </button>
+              ) : (
+                <div 
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-sm shrink-0 border border-white/10 overflow-hidden relative cursor-pointer group"
+                  style={{ backgroundColor: activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? '#059669' : (activeRoom.avatarColor || '#10b981') }}
+                  onClick={() => setShowRoomDetails((prev) => !prev)}
+                  title={pick('Xem & Chỉnh sửa thông tin hội thoại (nút i)', 'View & Edit Conversation Details (i button)', '查看与编辑会话信息 (i 按钮)')}
+                >
+                  {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
+                    <img src={DEFAULT_ANNOUNCEMENT_ROOM_AVATAR} alt={getAnnouncementRoomTitle(currentLang)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  ) : activeRoom.avatar ? (
+                    <img src={activeRoom.avatar} alt={activeRoom.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  ) : (
+                    <span>{(activeRoom.name || 'P').charAt(0).toUpperCase()}</span>
+                  )}
+                </div>
+              )}
 
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm sm:text-base font-bold text-white truncate">
-                    {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomTitle(currentLang) : activeRoom.name}
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-white truncate">
+                    {activeRoom.isDirect && activeDmPeer
+                      ? activeDmPeer.displayName
+                      : activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                      ? getAnnouncementRoomTitle(currentLang)
+                      : activeRoom.name}
                   </h2>
-                  {activeRoom.isPrivate !== false && activeRoom.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && (
+                  {!activeRoom.isDirect && activeRoom.isPrivate !== false && activeRoom.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && (
                     <button
                       type="button"
                       onClick={() => handleCopyRoomCode(activeRoom.code)}
                       title={pick('Sao chép mã phòng', 'Copy room code', '复制房间代码')}
-                      className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-mono px-2 py-0.5 rounded-full bg-slate-800 text-amber-400 hover:bg-slate-700 transition-colors border border-amber-500/30 shrink-0"
+                      className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-800/90 text-amber-400 hover:bg-slate-700 transition-colors border border-amber-500/25 shrink-0 cursor-pointer"
                     >
                       {copiedCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-slate-400" />}
                       <span className="copyable-text select-text cursor-text" data-copyable="true">ID: {activeRoom.code}</span>
                     </button>
                   )}
+                  {activeRoom.blockExternalShare && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300/90 shrink-0"
+                      title={pick('Đang bật chặn chia sẻ & bảo vệ nội dung', 'Content protection enabled', '已开启防分享保护')}
+                    >
+                      <Shield className="w-3 h-3" />
+                    </span>
+                  )}
                 </div>
-                <p className="text-[11px] sm:text-xs text-slate-400 truncate mt-0.5">
-                  {activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID ? getAnnouncementRoomDesc(currentLang) : (activeRoom.description || (activeRoom.isPrivate !== false ? pick('Phòng riêng tư bảo mật', 'Private secure room', '私密安全房间') : pick('Sảnh kết nối công khai', 'Public connection lounge', '公共连接大厅')))}
+                <p className="text-[11px] text-slate-400 truncate leading-tight">
+                  {activeRoom.isDirect && activeDmPeer
+                    ? activeDmPeer.isOnline
+                      ? pick('Đang hoạt động · Tin nhắn riêng', 'Active now · Direct message', '当前在线 · 私聊')
+                      : pick('Ngoại tuyến · Tin nhắn riêng', 'Offline · Direct message', '离线 · 私聊')
+                    : activeRoom.id === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                    ? getAnnouncementRoomDesc(currentLang)
+                    : (activeRoom.description || (activeRoom.isPrivate !== false ? pick('Phòng riêng tư bảo mật', 'Private secure room', '私密安全房间') : pick('Sảnh kết nối công khai', 'Public connection lounge', '公共连接大厅')))}
                 </p>
               </div>
             </div>
 
-            {/* Action buttons: Report & Room Info */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Action buttons: Report & Docked Conversation Info Panel Toggle */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 id="room-report-btn"
                 type="button"
                 onClick={() => setShowRoomReportModal(true)}
                 title={pick("Báo cáo vi phạm phòng chat / Gửi phản hồi tới DEV", "Report room violation / Send report to DEV", "举报聊天室违规 / 向 DEV 发送反馈")}
-                className="w-9 h-9 rounded-full bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-400 border border-slate-700/80 hover:border-rose-500/40 flex items-center justify-center shadow-sm active:scale-95 transition-all group cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-300 hover:text-rose-400 border border-slate-800 hover:border-rose-500/40 flex items-center justify-center active:scale-95 transition-all group cursor-pointer"
               >
                 <Flag className="w-4 h-4 text-rose-400 group-hover:scale-110 transition-transform" />
               </button>
@@ -3131,11 +3696,15 @@ const ChatRoomViewComponent: React.FC = () => {
               <button
                 id="room-info-i-btn"
                 type="button"
-                onClick={() => setShowRoomDetails(true)}
-                title={activeRoom.isPrivate !== false ? pick("Cấu trúc & Cài đặt phòng riêng tư", "Private room structure & settings", "私密房间结构与设置") : pick("Thông tin & Thành viên phòng", "Room info & members", "房间信息与成员")}
-                className="w-9 h-9 rounded-full bg-slate-800 hover:bg-emerald-600/20 text-slate-300 hover:text-emerald-400 border border-slate-700/80 hover:border-emerald-500/40 flex items-center justify-center shadow-sm active:scale-95 transition-all group"
+                onClick={() => setShowRoomDetails((prev) => !prev)}
+                title={pick("Thông tin hội thoại (thanh bên phải)", "Conversation info (right sidebar)", "会话信息（右侧栏）")}
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center active:scale-95 transition-all group cursor-pointer ${
+                  showRoomDetails
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                    : 'bg-slate-900 hover:bg-emerald-600/20 text-slate-300 hover:text-emerald-400 border-slate-800 hover:border-emerald-500/40'
+                }`}
               >
-                <span className="font-serif italic font-bold text-base text-emerald-400 group-hover:scale-110 transition-transform">
+                <span className="font-serif italic font-bold text-sm text-emerald-400 group-hover:scale-110 transition-transform">
                   i
                 </span>
               </button>
@@ -3148,38 +3717,44 @@ const ChatRoomViewComponent: React.FC = () => {
           <div 
             ref={chatContainerRef}
             onScroll={handleScrollChat}
-            className="flex-1 chat-scroll-container p-3 sm:p-4 space-y-3"
+            onWheel={(e) => handleChatUserInteraction(e.deltaY)}
+            onTouchMove={() => handleChatUserInteraction()}
+            className="flex-1 chat-scroll-container px-3 sm:px-5 py-3"
           >
-            <ChatMessageFeed
-              visibleMessages={visibleMessages}
-              isLoadingOlder={isLoadingOlder}
-              hasMoreOlder={effectiveHasMoreOlder}
-              isInitialLoadingMessages={isInitialLoadingMessages}
-              activeRoomId={activeRoomId}
-              activeRoom={activeRoom}
-              currentUserUid={currentUser?.uid}
-              currentUserEmail={currentUser?.email}
-              currentUserPhotoURL={currentUser?.photoURL}
-              userProfileDisplayName={userProfile?.displayName}
-              userProfileAvatarUrl={userProfile?.customAvatarUrl}
-              userProfileAvatarColor={userProfile?.avatarColor}
-              userProfileIsWebAdmin={userProfile?.isWebAdmin}
-              userProfileEquippedBadgeId={userProfile?.equippedBadgeId}
-              settingsAvatarUrl={settings?.customAvatarUrl}
-              settingsAvatarColor={settings?.avatarColor}
-              settingsEquippedBadgeId={settings?.equippedBadgeId}
-              memberMetaMap={memberMetaMap}
-              memberNamesMap={memberNamesMap}
-              roomMediaGalleryRef={roomMediaGalleryRef}
-              currentLang={currentLang}
-              t={t}
-              onLoadOlder={onLoadOlderStable}
-              onDeleteMessage={onDeleteMessageStable}
-              onReportMessage={onReportMessageStable}
-              onOpenSelfDestruct={onOpenSelfDestructStable}
-              onOpenUserProfile={onOpenUserProfileStable}
-            />
-            <div ref={messagesEndRef} />
+            <div ref={feedContentRef} className={`space-y-3 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
+              <ChatMessageFeed
+                visibleMessages={visibleMessages}
+                isLoadingOlder={isLoadingOlder}
+                hasMoreOlder={effectiveHasMoreOlder}
+                isInitialLoadingMessages={isInitialLoadingMessages}
+                activeRoomId={activeRoomId}
+                activeRoom={activeRoom}
+                currentUserUid={currentUser?.uid}
+                currentUserEmail={currentUser?.email}
+                currentUserPhotoURL={currentUser?.photoURL}
+                userProfileDisplayName={userProfile?.displayName}
+                userProfileAvatarUrl={userProfile?.customAvatarUrl}
+                userProfileAvatarColor={userProfile?.avatarColor}
+                userProfileIsWebAdmin={userProfile?.isWebAdmin}
+                userProfileEquippedBadgeId={userProfile?.equippedBadgeId}
+                settingsAvatarUrl={settings?.customAvatarUrl}
+                settingsAvatarColor={settings?.avatarColor}
+                settingsEquippedBadgeId={settings?.equippedBadgeId}
+                memberMetaMap={memberMetaMap}
+                memberNamesMap={memberNamesMap}
+                roomMediaGalleryRef={roomMediaGalleryRef}
+                currentLang={currentLang}
+                roomTranslationEnabled={Boolean(chatPrefs.roomTranslationByRoom?.[activeRoomId]?.enabled)}
+                roomTranslationLang={normalizeLanguageCode(chatPrefs.roomTranslationByRoom?.[activeRoomId]?.targetLang || messageLang)}
+                t={t}
+                onLoadOlder={onLoadOlderStable}
+                onDeleteMessage={onDeleteMessageStable}
+                onReportMessage={onReportMessageStable}
+                onOpenSelfDestruct={onOpenSelfDestructStable}
+                onOpenUserProfile={onOpenUserProfileStable}
+              />
+              <div ref={messagesEndRef} />
+            </div>
           </div>
 
           {/* Discord / Zalo / Messenger Quick Jump to Bottom / New Message Pill (Outside scroll container to avoid sticky blur repaints) */}
@@ -3388,10 +3963,10 @@ const ChatRoomViewComponent: React.FC = () => {
           ) : (
             <>
               {isDevUser(currentUser?.email) && (
-                <div className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] sm:text-[11px] text-amber-300 bg-gradient-to-r from-amber-500/20 via-emerald-500/10 to-transparent border-b border-amber-500/30 font-medium flex-wrap">
-                  <Crown className="w-3 h-3 text-amber-400 fill-amber-400 animate-pulse shrink-0" />
+                <div className="flex items-center gap-1.5 px-3 py-1 text-[10px] sm:text-[11px] text-amber-300 bg-gradient-to-r from-amber-500/15 via-emerald-500/10 to-transparent border-b border-amber-500/25 font-medium flex-wrap">
+                  <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
                   <span>{pick('Gửi tin với tư cách:', 'Sending as:', '发送身份：')}</span>
-                  <span className="font-extrabold bg-gradient-to-r from-amber-300 via-emerald-300 to-teal-300 bg-clip-text text-transparent">
+                  <span className="font-bold text-amber-200">
                     {(userProfile?.displayName || currentUser?.displayName || settings.deviceName || 'Admin').trim()} (DEV)
                   </span>
                   {activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID ? (
@@ -3434,19 +4009,14 @@ const ChatRoomViewComponent: React.FC = () => {
                       </button>
                     </div>
                   ) : (
-                    <>
-                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                        {pick('👑 DEV CHÍNH CHỦ', '👑 OFFICIAL DEV', '👑 官方 DEV')}
-                      </span>
-                      <span className="text-[10px] text-emerald-400/90 ml-auto hidden md:inline font-mono">
-                        {pick('✨ Trang trí vương miện & viền vàng như DEV Datastore', '✨ Crown badge & gold border styling', '✨ 专属皇冠徽章与金色边框样式')}
-                      </span>
-                    </>
+                    <span className="text-[10px] font-mono font-bold text-amber-300/90 ml-auto">
+                      {pick('DEV Chính Chủ', 'Official DEV', '官方 DEV')}
+                    </span>
                   )}
                 </div>
               )}
 
-              <div className="p-2 sm:p-3 space-y-1.5 relative">
+              <div className="px-2.5 py-2 sm:px-3 sm:py-2 space-y-1.5 relative">
                 {/* Desktop GIF Shelf Popover */}
                 {isGifPickerOpen && currentUser?.uid && (
                   <div className="absolute bottom-full left-2 sm:left-3 mb-2 z-50">
@@ -3626,9 +4196,38 @@ const ChatRoomViewComponent: React.FC = () => {
         </div>
       </div>
 
+      {/* Docked Right-Hand Conversation Details Sidebar ("i" button, Zalo-style) */}
+      {showRoomDetails && activeRoom && (
+        <RoomDetailsModal
+          variant="docked"
+          isOpen={showRoomDetails}
+          onClose={() => setShowRoomDetails(false)}
+          room={activeRoom}
+          allRooms={rooms}
+          currentUserUid={currentUser?.uid || ''}
+          currentUserEmail={currentUser?.email || ''}
+          currentUserName={userProfile?.displayName || currentUser?.displayName || pick('Người dùng', 'User', '用户')}
+          currentDeviceName={settings.deviceName}
+          messages={visibleMessages}
+          memberMetaMap={memberMetaMap}
+          memberNamesMap={memberNamesMap}
+          onSelectRoom={selectRoom}
+          onStartDirectMessage={handleStartDirectMessage}
+          onOpenUserProfile={(u) => onOpenUserProfileStable(null, u)}
+          onOpenReportModal={() => setShowRoomReportModal(true)}
+          onRoomDeleted={() => {
+            setActiveRoomId('public-relay-lounge');
+          }}
+          onRoomLeft={() => {
+            setActiveRoomId('public-relay-lounge');
+          }}
+        />
+      )}
+
       {/* Create Room Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150">
+        <ViewportModalPortal onClose={() => setShowCreateModal(false)}>
+          <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150 overscroll-none">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 w-full max-w-md shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
@@ -3794,26 +4393,122 @@ const ChatRoomViewComponent: React.FC = () => {
             </form>
           </div>
         </div>
+        </ViewportModalPortal>
       )}
 
-      {/* Room Details & Management Modal ("i" button) */}
-      {showRoomDetails && activeRoom && (
-        <RoomDetailsModal
-          isOpen={showRoomDetails}
-          onClose={() => setShowRoomDetails(false)}
-          room={activeRoom}
-          currentUserUid={currentUser?.uid || ''}
-          currentUserEmail={currentUser?.email || ''}
-          currentUserName={userProfile?.displayName || currentUser?.displayName || pick('Người dùng', 'User', '用户')}
-          currentDeviceName={settings.deviceName}
-          messages={messages}
-          onRoomDeleted={() => {
-            setActiveRoomId('public-relay-lounge');
-          }}
-          onRoomLeft={() => {
-            setActiveRoomId('public-relay-lounge');
-          }}
-        />
+      {/* New Direct Message Directory Modal */}
+      {showNewDmModal && (
+        <ViewportModalPortal onClose={() => setShowNewDmModal(false)}>
+          <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/75 overscroll-none">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+              <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-bold text-white truncate">
+                    {pick('Nhắn tin riêng với người dùng', 'New Direct Message', '发起私聊')}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowNewDmModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3 border-b border-slate-800/80 bg-slate-950/35">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={dmDirectorySearch}
+                    onChange={(e) => setDmDirectorySearch(e.target.value)}
+                    placeholder={pick('Tìm theo tên hoặc email người dùng...', 'Search by name or email...', '按姓名或邮箱搜索...')}
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {(() => {
+                  const q = dmDirectorySearch.trim().toLowerCase();
+                  const peers = knownUsersDirectory
+                    .filter((u) => u.uid && u.uid !== currentUser?.uid)
+                    .filter((u) => {
+                      if (!q) return true;
+                      return (
+                        (u.displayName || '').toLowerCase().includes(q) ||
+                        (u.email || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .sort((a, b) => {
+                      const onlineA = memberMetaMap[a.uid]?.isOnline ? 1 : 0;
+                      const onlineB = memberMetaMap[b.uid]?.isOnline ? 1 : 0;
+                      if (onlineA !== onlineB) return onlineB - onlineA;
+                      return (a.displayName || '').localeCompare(b.displayName || '');
+                    });
+
+                  if (peers.length === 0) {
+                    return (
+                      <p className="text-xs text-slate-500 text-center py-8">
+                        {pick('Không tìm thấy người dùng phù hợp.', 'No matching users found.', '未找到匹配的用户。')}
+                      </p>
+                    );
+                  }
+
+                  return peers.map((peer) => {
+                    const liveMeta = memberMetaMap[peer.uid];
+                    const peerOnline = Boolean(liveMeta?.isOnline);
+                    const peerAvatar = liveMeta?.avatarUrl || peer.avatarUrl;
+                    const peerColor = liveMeta?.avatarColor || peer.avatarColor || '#10b981';
+                    const peerName = liveMeta?.displayName || peer.displayName || pick('Người dùng', 'User', '用户');
+
+                    return (
+                      <button
+                        key={peer.uid}
+                        type="button"
+                        onClick={() => handleStartDirectMessage(peer)}
+                        className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-800/70 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="relative shrink-0">
+                          <div
+                            className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs overflow-hidden border border-white/10"
+                            style={{ backgroundColor: peerColor }}
+                          >
+                            {peerAvatar ? (
+                              <img src={peerAvatar} alt={peerName} className="w-full h-full object-cover" />
+                            ) : (
+                              <span>{peerName.charAt(0).toUpperCase()}</span>
+                            )}
+                          </div>
+                          {peerOnline && (
+                            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-slate-900" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-white truncate">{peerName}</span>
+                            {peer.isDev && (
+                              <span className="text-[10px] font-mono text-amber-300 font-semibold">DEV</span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {peerOnline
+                              ? pick('Đang hoạt động', 'Active now', '当前在线')
+                              : peer.email || pick('Nhấn để nhắn tin riêng', 'Click to start chat', '点击开始私聊')}
+                          </p>
+                        </div>
+                        <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          </div>
+        </ViewportModalPortal>
       )}
 
       {/* Safe Self-Destruct Image Viewer Modal */}
@@ -3875,6 +4570,7 @@ const ChatRoomViewComponent: React.FC = () => {
         <UserProfileModal 
           user={selectedProfileUser} 
           anchorPosition={profileAnchor}
+          onStartDirectMessage={handleStartDirectMessage}
           onClose={() => { setSelectedProfileUser(null); setProfileAnchor(null); }} 
         />
       )}

@@ -67,6 +67,7 @@ import { showGlobalToast } from '../utils/toast';
 import { VideoPreviewPlayer } from './VideoPreviewPlayer';
 import { inspectFileSecurity } from '../utils/fileSecurity';
 import { usePeerSafety } from '../utils/peerSafety';
+import { ViewportModalPortal } from './ViewportModalPortal';
 
 type ReceiveCategoryTab = 'all' | 'files' | 'text' | 'saved_cloud' | 'pending';
 
@@ -1367,41 +1368,43 @@ const ReceiveViewComponent: React.FC = () => {
 
       {/* Media Preview Modal (Image & Video) */}
       {previewMedia && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/90 backdrop-blur-sm"
-          onClick={() => setPreviewMedia(null)}
-        >
+        <ViewportModalPortal onClose={() => setPreviewMedia(null)}>
           <div 
-            onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full max-h-[90vh] bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden p-3 sm:p-4 flex flex-col items-center shadow-2xl"
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-6 bg-slate-950/90 backdrop-blur-md overscroll-none"
+            onClick={() => setPreviewMedia(null)}
           >
-            <div className="w-full flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
-              <span className="text-xs sm:text-sm font-semibold text-white truncate max-w-[80%]">
-                {previewMedia.name || (previewMedia.type === 'video' ? pick('Phát video', 'Play video', '播放视频') : pick('Xem trước hình ảnh', 'Image preview', '图片预览'))}
-              </span>
-              <button
-                onClick={() => setPreviewMedia(null)}
-                className="p-1.5 rounded-full bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-750 transition-colors cursor-pointer"
-                title={pick('Đóng xem trước', 'Close preview', '关闭预览')}
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div 
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-4xl w-full max-h-[88dvh] bg-slate-900 border border-slate-700/80 rounded-2xl overflow-hidden p-3 sm:p-4 flex flex-col items-center shadow-2xl"
+            >
+              <div className="w-full flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
+                <span className="text-xs sm:text-sm font-semibold text-white truncate max-w-[80%]">
+                  {previewMedia.name || (previewMedia.type === 'video' ? pick('Phát video', 'Play video', '播放视频') : pick('Xem trước hình ảnh', 'Image preview', '图片预览'))}
+                </span>
+                <button
+                  onClick={() => setPreviewMedia(null)}
+                  className="p-1.5 rounded-full bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-750 transition-colors cursor-pointer"
+                  title={pick('Đóng xem trước', 'Close preview', '关闭预览')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {previewMedia.type === 'video' ? (
+                <VideoPreviewPlayer 
+                  src={previewMedia.url} 
+                  fileName={previewMedia.name || 'Video'}
+                  onDownload={() => downloadFileSafely(previewMedia.url, previewMedia.name || 'video.mp4')}
+                />
+              ) : (
+                <img 
+                  src={previewMedia.url} 
+                  alt={pick('Xem trước', 'Preview', '预览')} 
+                  className="max-w-full max-h-[75dvh] rounded-xl object-contain mx-auto shadow-lg" 
+                />
+              )}
             </div>
-            {previewMedia.type === 'video' ? (
-              <VideoPreviewPlayer 
-                src={previewMedia.url} 
-                fileName={previewMedia.name || 'Video'}
-                onDownload={() => downloadFileSafely(previewMedia.url, previewMedia.name || 'video.mp4')}
-              />
-            ) : (
-              <img 
-                src={previewMedia.url} 
-                alt={pick('Xem trước', 'Preview', '预览')} 
-                className="max-w-full max-h-[75vh] rounded-xl object-contain mx-auto shadow-lg" 
-              />
-            )}
           </div>
-        </div>
+        </ViewportModalPortal>
       )}
     </div>
   );

@@ -41,7 +41,9 @@ import {
   Trophy,
   ShieldAlert,
   Ban,
-  Unlock
+  Unlock,
+  Languages,
+  ChevronDown
 } from 'lucide-react';
 import { LoginSession } from './types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../utils/device';
@@ -59,6 +61,7 @@ import { AchievementsShowcase } from './AchievementsShowcase';
 import { UserBadgeTag, getBadgeLabel, resolveEffectiveBadge, ProfileBadgeDef, PROFILE_BADGES } from '../utils/badges';
 import { useAchievements } from '../context/AchievementContext';
 import { usePeerSafety } from '../utils/peerSafety';
+import { MessageTranslationPreview } from './MessageTranslationPreview';
 
 import { pushPageRoute } from '../utils/urlRoute';
 
@@ -127,11 +130,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     logoutSession,
     logoutAllDevices,
   } = useAuth();
-  const { t, currentLang, setLanguage, languages } = useLanguage();
+  const { t, currentLang, setLanguage, messageLang, hasCustomMessageLang, setMessageLang, languages } = useLanguage();
   const pick = (vi: string, en: string, zh: string) => pickLang(currentLang, vi, en, zh);
   
   // Tab Management
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => normalizeDesktopSettingsTab(initialTab));
+  const [isMessageLangExpanded, setIsMessageLangExpanded] = useState(false);
+  const activeMessageLangObj = useMemo(
+    () => languages.find((l) => l.code === messageLang) || languages[0],
+    [languages, messageLang]
+  );
   const isDev = isDevUser(currentUser?.email);
   const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
@@ -207,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
   // Display Name States
-  const [editDisplayName, setEditDisplayName] = useState(currentUser?.displayName || userProfile?.displayName || '');
+  const [editDisplayName, setEditDisplayName] = useState(userProfile?.displayName || currentUser?.displayName || '');
   const [isUpdatingDisplayName, setIsUpdatingDisplayName] = useState(false);
   const [displayNameSuccess, setDisplayNameSuccess] = useState<string | null>(null);
   const [displayNameError, setDisplayNameError] = useState<string | null>(null);
@@ -274,7 +282,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAvatarUrl(settings.customAvatarUrl);
       setCustomBannerUrl(settings.bannerUrl);
       setEquippedBadgeId(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
-      setEditDisplayName(currentUser?.displayName || userProfile?.displayName || '');
+      setEditDisplayName(userProfile?.displayName || currentUser?.displayName || '');
       setLinkEmailInput(isLinkedEmail ? (currentUser?.email || userProfile?.linkedEmail || '') : '');
       setPhoneInput(currentLinkedPhone);
       setLinkEmailError(null);
@@ -416,9 +424,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSave = async () => {
     setIsSaving(true);
-    const syncedName = (deviceName || editDisplayName || settings.deviceName).trim();
+    const nextDeviceName = (deviceName || settings.deviceName).trim();
+    const nextDisplayName = (editDisplayName || userProfile?.displayName || currentUser?.displayName || nextDeviceName).trim();
+    const currentCanonicalName = (userProfile?.displayName || currentUser?.displayName || '').trim();
     await updateSettings({
-      deviceName: syncedName,
+      deviceName: nextDeviceName,
       avatarColor,
       autoAccept,
       soundEnabled,
@@ -428,9 +438,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       bannerUrl: customBannerUrl,
       equippedBadgeId: equippedBadgeId || null,
     });
-    if (syncedName && (!currentUser?.displayName || currentUser.displayName !== syncedName)) {
+    if (nextDisplayName && nextDisplayName !== currentCanonicalName) {
       try {
-        await updateDisplayName(syncedName);
+        await updateDisplayName(nextDisplayName);
       } catch {
         // ignore
       }
@@ -627,7 +637,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
   }
 
-  const displayName = currentUser?.displayName || userProfile?.displayName || pick('Người dùng ClSend', 'ClSend User', 'ClSend 用户');
+  const displayName = userProfile?.displayName || currentUser?.displayName || pick('Người dùng ClSend', 'ClSend User', 'ClSend 用户');
   const displayUsername = rawUsername || 'hducthien';
   const displayAvatar = customAvatarUrl || currentUser?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(displayName)}`;
 
@@ -1036,6 +1046,101 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Nút Ngôn ngữ tin nhắn + Xem trước bản dịch động (GIF-style preview) */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-xl overflow-hidden">
+                <button
+                  id="settings-message-language-btn"
+                  type="button"
+                  onClick={() => setIsMessageLangExpanded((prev) => !prev)}
+                  className="w-full p-4 flex items-center justify-between gap-3 hover:bg-slate-900/60 transition-colors cursor-pointer text-left"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 text-sky-400 flex items-center justify-center shrink-0">
+                      <Languages className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>{pick('Ngôn ngữ tin nhắn', 'Message language', '消息翻译语言')}</span>
+                        <span className="text-[11px] font-semibold text-emerald-300">
+                          {activeMessageLangObj.flag} {activeMessageLangObj.name}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                        {hasCustomMessageLang
+                          ? pick(
+                              'Nhấn để tùy chỉnh ngôn ngữ dịch tin nhắn & xem trước trực tiếp',
+                              'Click to customize message translation language & view live preview',
+                              '点击自定义消息翻译语言并查看实时预览'
+                            )
+                          : pick(
+                              'Đang đồng bộ theo ngôn ngữ giao diện · Nhấn để tùy chỉnh riêng & xem trước',
+                              'Synced with UI language · Click to customize & preview',
+                              '与界面语言同步 · 点击自定义并预览'
+                            )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="hidden sm:inline text-[10px] font-semibold text-sky-300">
+                      {isMessageLangExpanded
+                        ? pick('Thu gọn', 'Collapse', '收起')
+                        : pick('Tùy chỉnh', 'Customize', '自定义')}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
+                        isMessageLangExpanded ? 'rotate-180 text-emerald-400' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {isMessageLangExpanded && (
+                  <div className="px-4 pb-4 pt-1 border-t border-slate-800/80 space-y-3 animate-in fade-in duration-150">
+                    {/* GIF-style live animated chat translation preview */}
+                    <MessageTranslationPreview targetLang={messageLang} uiLang={currentLang} />
+
+                    {/* Sync with UI language toggle */}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] font-semibold text-slate-300">
+                        {pick('Chọn ngôn ngữ hiển thị khi dịch tin nhắn:', 'Select target language for translated messages:', '选择消息翻译显示语言：')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMessageLang(null)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer shrink-0 ${
+                          !hasCustomMessageLang
+                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white hover:border-slate-600'
+                        }`}
+                      >
+                        {pick('Theo ngôn ngữ giao diện', 'Match UI language', '跟随界面语言')}
+                      </button>
+                    </div>
+
+                    <div translate="no" className="notranslate grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+                      {languages.map((lang) => {
+                        const isSelected = messageLang === lang.code;
+                        return (
+                          <button
+                            key={`msg_lang_${lang.code}`}
+                            type="button"
+                            onClick={() => setMessageLang(lang.code)}
+                            className={`px-2.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                              isSelected
+                                ? 'bg-sky-500/20 border-sky-400 text-sky-200 shadow-sm'
+                                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            <span>{lang.flag}</span>
+                            <span className="truncate">{lang.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
             </div>

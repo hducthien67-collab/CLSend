@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage, pickLang } from '../context/LanguageContext';
 import { FileDocIcon, getDocumentTypeInfo } from './FileDocIcon';
 import { formatFileSize, isImageFile } from '../utils/fileUpload';
+import { ViewportModalPortal } from './ViewportModalPortal';
 
 interface CloudDrivePickerModalProps {
   isOpen: boolean;
@@ -140,7 +141,8 @@ export const CloudDrivePickerModal: React.FC<CloudDrivePickerModalProps> = ({
     .reduce((acc, f) => acc + (f.size || 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm animate-fadeIn">
+    <ViewportModalPortal onClose={onClose}>
+      <div className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm animate-fadeIn overscroll-none" onClick={onClose}>
       <div 
         className="w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -469,5 +471,6 @@ export const CloudDrivePickerModal: React.FC<CloudDrivePickerModalProps> = ({
         </div>
       </div>
     </div>
+    </ViewportModalPortal>
   );
 };

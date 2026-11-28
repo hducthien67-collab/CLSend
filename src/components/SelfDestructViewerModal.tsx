@@ -3,6 +3,7 @@ import { ChatMessage } from './types';
 import { Flame, X, Clock, ShieldAlert, Trash2 } from 'lucide-react';
 import { playDestructSound } from '../utils/sound';
 import { useLanguage, pickLang } from '../context/LanguageContext';
+import { ViewportModalPortal } from './ViewportModalPortal';
 
 interface SelfDestructViewerModalProps {
   isOpen: boolean;
@@ -69,7 +70,8 @@ export const SelfDestructViewerModal: React.FC<SelfDestructViewerModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
+    <ViewportModalPortal>
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200 overscroll-none">
       <div className="w-full max-w-4xl bg-slate-900 border border-orange-500/40 rounded-3xl shadow-2xl shadow-orange-500/10 flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header Bar */}
         <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
@@ -149,5 +151,6 @@ export const SelfDestructViewerModal: React.FC<SelfDestructViewerModalProps> = (
         </div>
       </div>
     </div>
+    </ViewportModalPortal>
   );
 };

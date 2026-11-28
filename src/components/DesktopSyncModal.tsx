@@ -147,7 +147,7 @@ export const DesktopSyncModal: React.FC<DesktopSyncModalProps> = ({
                 className="w-full h-full object-cover" 
               />
             ) : (
-              (currentUser?.displayName || currentUser?.email || 'U').charAt(0).toUpperCase()
+              (userProfile?.displayName || currentUser?.displayName || currentUser?.email || 'U').charAt(0).toUpperCase()
             )}
           </div>
           <div className="min-w-0 flex-1">
@@ -156,7 +156,7 @@ export const DesktopSyncModal: React.FC<DesktopSyncModalProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             </div>
             <div className="text-sm font-bold text-white truncate">
-              {currentUser?.displayName || userProfile?.displayName || pick('Người dùng', 'User', '用户')}
+              {userProfile?.displayName || currentUser?.displayName || pick('Người dùng', 'User', '用户')}
             </div>
             <div className="text-[11px] text-slate-400 font-mono truncate">
               {currentUser?.email || userProfile?.email || pick('Đã đăng nhập', 'Signed in', '已登录')}

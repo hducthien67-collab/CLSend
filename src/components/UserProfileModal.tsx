@@ -23,6 +23,7 @@ import {
   ChevronUp,
   AlertTriangle,
   Link2,
+  MessageCircle,
 } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -96,6 +97,7 @@ interface UserProfileModalProps {
     isMe?: boolean;
   } | null;
   onClose: () => void;
+  onStartDirectMessage?: (targetUser: ProfileUserInput) => void;
 }
 
 const DEV_PROFILE_TIER_OPTIONS: Array<{
@@ -114,7 +116,7 @@ const DEV_PROFILE_TIER_OPTIONS: Array<{
   { key: 'level_perm', labelVi: 'Cấm vĩnh viễn', labelEn: 'Permanent Ban', labelZh: '永久封禁', tone: 'red' },
 ];
 
-export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchorPosition, onClose }) => {
+export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchorPosition, onClose, onStartDirectMessage }) => {
   const { currentLang } = useLanguage();
   const { currentUser } = useAuth();
   const pick = <T,>(vi: T, en: T, zh?: T) => pickLang(currentLang, vi, en, zh);
@@ -1063,19 +1065,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
           )}
 
           {/* Badges / Roles footer */}
-          <div className="mt-3.5 flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <span className="px-2 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-md text-[11px] font-semibold flex items-center gap-1">
-                <Sparkles className="w-3 h-3" /> {pick('Thành viên chính thức', 'Official Member', '正式成员')}
+          <div className="mt-3.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="px-2 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-md text-[11px] font-semibold flex items-center gap-1 truncate">
+                <Sparkles className="w-3 h-3 shrink-0" /> {pick('Thành viên chính thức', 'Official Member', '正式成员')}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-lg transition-colors cursor-pointer shadow-md"
-            >
-              {pick('Đóng', 'Close', '关闭')}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onStartDirectMessage && targetUid && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartDirectMessage(mergedUser);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-lg transition-colors cursor-pointer shadow-md flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>{pick('Nhắn tin', 'Message', '私信')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs rounded-lg border border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {pick('Đóng', 'Close', '关闭')}
+              </button>
+            </div>
           </div>
         </div>
       </div>

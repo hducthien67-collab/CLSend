@@ -60,10 +60,51 @@ const NavbarComponent: React.FC<NavbarProps> = ({
   const { currentLang, setLanguage, t, languages } = useLanguage();
   const [isAvatarMenuOpen, setIsAvatarMenuOpen] = React.useState(false);
   const [isLangSubMenuOpen, setIsLangSubMenuOpen] = React.useState(false);
+  const langHoverCloseTimerRef = React.useRef<number | null>(null);
+  const langOpenedViaHoverRef = React.useRef(false);
   const isDev = isDevUser(currentUser?.email);
   const handleLogoTap = useLogoDevUnlock(isDev);
 
+  const clearLangHoverTimer = React.useCallback(() => {
+    if (langHoverCloseTimerRef.current !== null) {
+      window.clearTimeout(langHoverCloseTimerRef.current);
+      langHoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => clearLangHoverTimer();
+  }, [clearLangHoverTimer]);
+
+  React.useEffect(() => {
+    if (!isAvatarMenuOpen) {
+      clearLangHoverTimer();
+      langOpenedViaHoverRef.current = false;
+      setIsLangSubMenuOpen(false);
+    }
+  }, [isAvatarMenuOpen, clearLangHoverTimer]);
+
+  const handleLangMouseEnter = () => {
+    clearLangHoverTimer();
+    if (!isLangSubMenuOpen) {
+      langOpenedViaHoverRef.current = true;
+      setIsLangSubMenuOpen(true);
+    }
+  };
+
+  const handleLangMouseLeave = () => {
+    clearLangHoverTimer();
+    langHoverCloseTimerRef.current = window.setTimeout(() => {
+      if (langOpenedViaHoverRef.current) {
+        langOpenedViaHoverRef.current = false;
+        setIsLangSubMenuOpen(false);
+      }
+    }, 170);
+  };
+
   const handleSelectLanguage = (langCode: LanguageCode) => {
+    clearLangHoverTimer();
+    langOpenedViaHoverRef.current = false;
     setLanguage(langCode);
     setIsLangSubMenuOpen(false);
     setIsAvatarMenuOpen(false);
@@ -301,18 +342,18 @@ const NavbarComponent: React.FC<NavbarProps> = ({
               onClick={() => setIsAvatarMenuOpen(!isAvatarMenuOpen)}
               title={pickLang(currentLang, "{name} - Nhấn để mở menu", "{name} - Click to open menu", "{name} - 点击打开菜单").replace(
                 '{name}',
-                currentUser?.displayName || pickLang(currentLang, 'Tài khoản', 'Account', '账号')
+                userProfile?.displayName || currentUser?.displayName || pickLang(currentLang, 'Tài khoản', 'Account', '账号')
               )}
               className="w-8 h-8 rounded-xl flex items-center justify-center text-white text-xs font-bold cursor-pointer ring-2 ring-emerald-500/40 hover:ring-emerald-400 transition-all shadow-md overflow-hidden relative"
               style={{ backgroundColor: settings.avatarColor }}
             >
               <span>
-                {(currentUser?.displayName || currentUser?.email || 'U')[0].toUpperCase()}
+                {(userProfile?.displayName || currentUser?.displayName || currentUser?.email || 'U')[0].toUpperCase()}
               </span>
               {activeAvatarUrl && (
                 <img 
                   src={activeAvatarUrl} 
-                  alt={currentUser?.displayName || 'Avatar'} 
+                  alt={userProfile?.displayName || currentUser?.displayName || 'Avatar'} 
                   className="absolute inset-0 w-full h-full object-cover z-10" 
                   referrerPolicy="no-referrer"
                   onError={(e) => {
@@ -336,7 +377,7 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                 <div className="absolute ltr:right-0 rtl:left-0 top-full mt-2 w-52 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl z-50 p-2 space-y-1 animate-in fade-in zoom-in-95 duration-150">
                   <div className="px-3 py-2 border-b border-slate-800 mb-1">
                     <p className="text-xs font-bold text-white truncate">
-                      {currentUser?.displayName || currentUser?.email?.split('@')[0] || pickLang(currentLang, 'Tài khoản', 'Account', '账号')}
+                      {userProfile?.displayName || currentUser?.displayName || currentUser?.email?.split('@')[0] || pickLang(currentLang, 'Tài khoản', 'Account', '账号')}
                     </p>
                     <p className="text-[10px] text-slate-400 truncate">
                       {currentUser?.email || t('nav.connected')}
@@ -371,15 +412,31 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                     </button>
                   )}
 
-                  {/* Nút Ngôn ngữ có bản nhỏ mở ra bên cạnh */}
-                  <div className="relative">
+                  {/* Nút Ngôn ngữ: hỗ trợ cả lia chuột (hover) vào nút/bảng lẫn nhấn chuột (click) */}
+                  <div
+                    className="relative"
+                    onMouseEnter={handleLangMouseEnter}
+                    onMouseLeave={handleLangMouseLeave}
+                  >
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setIsLangSubMenuOpen(!isLangSubMenuOpen);
+                        clearLangHoverTimer();
+                        if (isLangSubMenuOpen) {
+                          if (langOpenedViaHoverRef.current) {
+                            // Nếu vừa mở bằng hover rồi người dùng nhấn vào nút -> ghim mở bình thường
+                            langOpenedViaHoverRef.current = false;
+                            setIsLangSubMenuOpen(true);
+                          } else {
+                            setIsLangSubMenuOpen(false);
+                          }
+                        } else {
+                          langOpenedViaHoverRef.current = false;
+                          setIsLangSubMenuOpen(true);
+                        }
                       }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                         isLangSubMenuOpen
                           ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                           : 'text-slate-200 hover:text-white hover:bg-slate-800'
@@ -395,47 +452,50 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                       </div>
                     </button>
 
-                    {/* Bảng nhỏ bên cạnh chứa ngôn ngữ trên thế giới */}
+                    {/* Bảng nhỏ bên cạnh chứa ngôn ngữ trên thế giới (pr-2 / pl-2 đóng vai trò cầu nối hover không có khoảng trống chết) */}
                     {isLangSubMenuOpen && (
-                      <div 
+                      <div
                         translate="no"
+                        onMouseEnter={handleLangMouseEnter}
                         onClick={(e) => e.stopPropagation()}
-                        className="notranslate absolute ltr:right-full ltr:mr-2 rtl:left-full rtl:ml-2 top-0 w-56 rounded-2xl bg-slate-900/98 backdrop-blur-xl border border-slate-700 shadow-2xl z-50 p-2 space-y-1 animate-in fade-in ltr:slide-in-from-right-3 rtl:slide-in-from-left-3 duration-200"
+                        className="notranslate absolute ltr:right-full ltr:pr-2 rtl:left-full rtl:pl-2 top-0 z-50"
                       >
-                        <div className="px-2.5 py-1 text-[10.5px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800 flex items-center justify-between mb-1">
-                          <span className="flex items-center gap-1">
-                            <Globe className="w-3 h-3 text-sky-400" />
-                            {t('nav.world_languages')}
-                          </span>
-                          <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                            {languages.length}
-                          </span>
-                        </div>
+                        <div className="w-56 rounded-2xl bg-slate-900/98 backdrop-blur-xl border border-slate-700 shadow-2xl p-2 space-y-1 animate-in fade-in ltr:slide-in-from-right-3 rtl:slide-in-from-left-3 duration-150">
+                          <div className="px-2.5 py-1 text-[10.5px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800 flex items-center justify-between mb-1">
+                            <span className="flex items-center gap-1">
+                              <Globe className="w-3 h-3 text-sky-400" />
+                              {t('nav.world_languages')}
+                            </span>
+                            <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 tabular-nums">
+                              {languages.length}
+                            </span>
+                          </div>
 
-                        <div className="max-h-64 overflow-y-auto scrollbar-thin space-y-0.5 pr-0.5">
-                          {languages.map((lang) => {
-                            const isSelected = currentLang === lang.code;
-                            return (
-                              <button
-                                key={lang.code}
-                                type="button"
-                                onClick={() => handleSelectLanguage(lang.code)}
-                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-all ${
-                                  isSelected
-                                    ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40 shadow-sm'
-                                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80 font-medium'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span className="text-base leading-none">{lang.flag}</span>
-                                  <span className="truncate">{lang.name}</span>
-                                </div>
-                                {isSelected && (
-                                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 stroke-[2.5]" />
-                                )}
-                              </button>
-                            );
-                          })}
+                          <div className="max-h-64 overflow-y-auto scrollbar-thin space-y-0.5 pr-0.5">
+                            {languages.map((lang) => {
+                              const isSelected = currentLang === lang.code;
+                              return (
+                                <button
+                                  key={lang.code}
+                                  type="button"
+                                  onClick={() => handleSelectLanguage(lang.code)}
+                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40 shadow-sm'
+                                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80 font-medium'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-base leading-none">{lang.flag}</span>
+                                    <span className="truncate">{lang.name}</span>
+                                  </div>
+                                  {isSelected && (
+                                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 stroke-[2.5]" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
                     )}

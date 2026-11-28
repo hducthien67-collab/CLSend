@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 const ANNOUNCEMENT_LANG_NAMES: Record<string, string> = {
   vi: 'Vietnamese',
@@ -42,6 +42,29 @@ function toGoogleTranslateCode(lang: string): string {
   return lang;
 }
 
+async function translateViaGoogleCloudApi(text: string, targetLang: string, apiKey: string): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `https://translation.googleapis.com/language/translate/v2?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          q: text,
+          target: toGoogleTranslateCode(targetLang),
+          format: 'text',
+        }),
+      }
+    );
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    const translated = data?.data?.translations?.[0]?.translatedText;
+    return typeof translated === 'string' && translated.trim() ? translated.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function translateViaGoogleGtx(text: string, targetLang: string): Promise<string | null> {
   try {
     const tl = encodeURIComponent(toGoogleTranslateCode(targetLang));
@@ -65,6 +88,110 @@ async function translateViaGoogleGtx(text: string, targetLang: string): Promise<
   }
 }
 
+async function translateSingleItem(cleanText: string, requestedLangs: string[]): Promise<Record<string, string>> {
+  const resultMap: Record<string, string> = {};
+  if (!cleanText || requestedLangs.length === 0) return resultMap;
+
+  const cloudTranslateKey = process.env.GOOGLE_TRANSLATE_API_KEY;
+  const geminiTranslateKey = process.env.TRANSLATE_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+
+  // 1. Fast zero-token primary path: Official Google Cloud Translation API (if configured) or fast GTX
+  const CONCURRENCY = 10;
+  for (let i = 0; i < requestedLangs.length; i += CONCURRENCY) {
+    const batch = requestedLangs.slice(i, i + CONCURRENCY);
+    await Promise.all(
+      batch.map(async (lang) => {
+        let tr: string | null = null;
+        if (cloudTranslateKey) {
+          tr = await translateViaGoogleCloudApi(cleanText, lang, cloudTranslateKey);
+        }
+        if (!tr) {
+          tr = await translateViaGoogleGtx(cleanText, lang);
+        }
+        if (tr) {
+          resultMap[lang] = tr;
+        }
+      })
+    );
+  }
+
+  // 2. Fallback only for any missing languages using dedicated TRANSLATE_GEMINI_API_KEY (or GEMINI_API_KEY) + fastest lite model
+  const stillMissing = requestedLangs.filter((lang) => !resultMap[lang]);
+  if (stillMissing.length > 0 && geminiTranslateKey) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiTranslateKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const CHUNK_SIZE = 11;
+      const chunks: string[][] = [];
+      for (let i = 0; i < stillMissing.length; i += CHUNK_SIZE) {
+        chunks.push(stillMissing.slice(i, i + CHUNK_SIZE));
+      }
+
+      await Promise.all(
+        chunks.map(async (chunkLangs) => {
+          const langSpec = chunkLangs
+            .map((code) => `- "${code}": ${ANNOUNCEMENT_LANG_NAMES[code]}`)
+            .join('\n');
+
+          const prompt = `Translate the message accurately and naturally into each target language code. Keep URLs, brand names ("ClSend"), emojis, markdown, and version numbers intact. If already in that language, return unchanged.\n\nTargets:\n${langSpec}\n\nText:\n"""\n${cleanText}\n"""`;
+
+          try {
+            const response = await ai.models.generateContent({
+              model: 'gemini-3.1-flash-lite',
+              contents: prompt,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    translations: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          lang: { type: Type.STRING },
+                          text: { type: Type.STRING },
+                        },
+                        required: ['lang', 'text'],
+                      },
+                    },
+                  },
+                  required: ['translations'],
+                },
+              },
+            });
+
+            const rawJson = response?.text;
+            if (!rawJson) return;
+            const parsed = JSON.parse(rawJson);
+            const items = Array.isArray(parsed?.translations) ? parsed.translations : [];
+            for (const item of items) {
+              const langCode = String(item?.lang || '').trim();
+              const translated = String(item?.text || '').trim();
+              if (langCode && translated && chunkLangs.includes(langCode)) {
+                resultMap[langCode] = translated;
+              }
+            }
+          } catch (chunkErr) {
+            console.warn('Vercel announcement Gemini fallback error:', chunkErr);
+          }
+        })
+      );
+    } catch (aiErr) {
+      console.warn('Vercel Gemini translation error:', aiErr);
+    }
+  }
+
+  return resultMap;
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -76,6 +203,32 @@ export default async function handler(req: any, res: any) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+
+    // Batch multi-message mode for instant language switch across visible messages
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      const batchItems = body.items.slice(0, 40);
+      const results = await Promise.all(
+        batchItems.map(async (item: any) => {
+          const cleanText = String(item?.text || '').trim();
+          const requestedLangs: string[] =
+            Array.isArray(item?.targetLangs) && item.targetLangs.length > 0
+              ? Array.from(
+                  new Set(
+                    item.targetLangs
+                      .map((l: unknown) => String(l || '').trim())
+                      .filter((l: string) => Boolean(ANNOUNCEMENT_LANG_NAMES[l]))
+                  )
+                )
+              : Object.keys(ANNOUNCEMENT_LANG_NAMES);
+          return translateSingleItem(cleanText, requestedLangs);
+        })
+      );
+      return res.status(200).json({
+        success: true,
+        results,
+      });
+    }
+
     const cleanText = String(body.text || '').trim();
     if (!cleanText) {
       return res.status(200).json({ success: true, translations: {} });
@@ -96,114 +249,7 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ success: true, translations: {} });
     }
 
-    const resultMap: Record<string, string> = {};
-    const apiKey = process.env.GEMINI_API_KEY;
-
-    // 1. Primary: Gemini batch translation when GEMINI_API_KEY is configured
-    if (apiKey) {
-      try {
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
-          },
-        });
-
-        const CHUNK_SIZE = 11;
-        const chunks: string[][] = [];
-        for (let i = 0; i < requestedLangs.length; i += CHUNK_SIZE) {
-          chunks.push(requestedLangs.slice(i, i + CHUNK_SIZE));
-        }
-
-        await Promise.all(
-          chunks.map(async (chunkLangs) => {
-            const langSpec = chunkLangs
-              .map((code) => `- "${code}": ${ANNOUNCEMENT_LANG_NAMES[code]}`)
-              .join('\n');
-
-            const prompt = `You are the official multilingual localization engine for ClSend announcements.
-Translate the announcement text below accurately and naturally into each requested target language.
-
-Rules:
-1. If the announcement text is already written in a target language, return it unchanged in that language.
-2. Preserve markdown formatting (**bold**, *italic*, \`code\`), bullet points, emojis, line breaks, version numbers (e.g. v2.1.0), URLs, and proper brand names like "ClSend" or "CloudSend".
-3. Use clear, natural, professional release-note / product-announcement tone suitable for each language.
-4. Return ONLY valid JSON matching the schema with an entry for EVERY target language code listed below.
-
-Target language codes:
-${langSpec}
-
-Announcement text:
-"""
-${cleanText}
-"""`;
-
-            try {
-              const response = await ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
-                contents: prompt,
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                  responseMimeType: 'application/json',
-                  responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                      translations: {
-                        type: Type.ARRAY,
-                        items: {
-                          type: Type.OBJECT,
-                          properties: {
-                            lang: { type: Type.STRING },
-                            text: { type: Type.STRING },
-                          },
-                          required: ['lang', 'text'],
-                        },
-                      },
-                    },
-                    required: ['translations'],
-                  },
-                },
-              });
-
-              const rawJson = response?.text;
-              if (!rawJson) return;
-              const parsed = JSON.parse(rawJson);
-              const items = Array.isArray(parsed?.translations) ? parsed.translations : [];
-              for (const item of items) {
-                const langCode = String(item?.lang || '').trim();
-                const translated = String(item?.text || '').trim();
-                if (langCode && translated && chunkLangs.includes(langCode)) {
-                  resultMap[langCode] = translated;
-                }
-              }
-            } catch (chunkErr) {
-              console.warn('Vercel announcement Gemini chunk error:', chunkErr);
-            }
-          })
-        );
-      } catch (aiErr) {
-        console.warn('Vercel Gemini translation error:', aiErr);
-      }
-    }
-
-    // 2. Fallback: Real Google Translate GTX endpoint for any missing languages (works on Vercel without GEMINI_API_KEY)
-    const stillMissing = requestedLangs.filter((lang) => !resultMap[lang]);
-    if (stillMissing.length > 0) {
-      const CONCURRENCY = 6;
-      for (let i = 0; i < stillMissing.length; i += CONCURRENCY) {
-        const batch = stillMissing.slice(i, i + CONCURRENCY);
-        await Promise.all(
-          batch.map(async (lang) => {
-            const tr = await translateViaGoogleGtx(cleanText, lang);
-            if (tr) {
-              resultMap[lang] = tr;
-            }
-          })
-        );
-      }
-    }
+    const resultMap = await translateSingleItem(cleanText, requestedLangs);
 
     return res.status(200).json({
       success: Object.keys(resultMap).length > 0,

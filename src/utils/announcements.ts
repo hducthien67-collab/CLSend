@@ -81,8 +81,8 @@ export function saveCachedAnnouncementTranslation(text: string, lang: LanguageCo
     const store = hydrateLocalStorageCache();
     store[key] = cleanTr;
     const keys = Object.keys(store);
-    if (keys.length > 260) {
-      for (let i = 0; i < keys.length - 260; i++) {
+    if (keys.length > 350) {
+      for (let i = 0; i < keys.length - 350; i++) {
         delete store[keys[i]];
       }
     }
@@ -100,15 +100,24 @@ async function translateSingleViaPublicFallback(text: string, lang: LanguageCode
   try {
     const tl = encodeURIComponent(toGtxLang(lang));
     const q = encodeURIComponent(text);
-    const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=${q}`);
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
-    const translated = data[0]
-      .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
-      .join('')
-      .trim();
-    return translated || null;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 3000) : null;
+    try {
+      const res = await fetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=${q}`,
+        controller ? { signal: controller.signal } : undefined
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+      const translated = data[0]
+        .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+        .join('')
+        .trim();
+      return translated || null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   } catch {
     return null;
   }
@@ -137,30 +146,38 @@ export async function requestAnnouncementTranslations(
   if (missing.length === 0) return out;
 
   try {
-    const res = await fetch('/api/announcements/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: clean,
-        targetLangs: missing,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const trMap = data?.translations || {};
-      for (const [k, v] of Object.entries(trMap)) {
-        if (typeof v === 'string' && v.trim()) {
-          const norm = normalizeLanguageCode(k);
-          out[norm] = v.trim();
-          saveCachedAnnouncementTranslation(clean, norm, v.trim());
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutMs = missing.length <= 4 ? 1800 : 12000;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch('/api/announcements/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: clean,
+          targetLangs: missing,
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const trMap = data?.translations || {};
+        for (const [k, v] of Object.entries(trMap)) {
+          if (typeof v === 'string' && v.trim()) {
+            const norm = normalizeLanguageCode(k);
+            out[norm] = v.trim();
+            saveCachedAnnouncementTranslation(clean, norm, v.trim());
+          }
         }
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   } catch {
-    // Graceful fallback below
+    // Graceful fast fallback below
   }
 
-  // Direct client fallback for on-demand viewing if backend route failed or returned partial results
+  // Instant direct fallback for any missing on-demand languages
   const remaining = missing.filter((lang) => !out[lang]);
   if (remaining.length > 0 && remaining.length <= 4) {
     await Promise.all(
@@ -175,6 +192,100 @@ export async function requestAnnouncementTranslations(
   }
 
   return out;
+}
+
+// Micro-batch queue so switching language translates all visible DEV / announcement messages in a single fast request
+type BatchJob = {
+  text: string;
+  lang: LanguageCode;
+  resolve: (val: string | null) => void;
+};
+
+let pendingBatchJobs: BatchJob[] = [];
+let pendingBatchTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function flushTranslationBatch(): Promise<void> {
+  const jobs = pendingBatchJobs;
+  pendingBatchJobs = [];
+  pendingBatchTimer = null;
+  if (jobs.length === 0) return;
+
+  // Deduplicate identical (text, lang) pairs inside the batch
+  const grouped = new Map<string, { text: string; lang: LanguageCode; resolvers: Array<(v: string | null) => void> }>();
+  for (const job of jobs) {
+    const key = makeCacheKey(job.text, job.lang);
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.resolvers.push(job.resolve);
+    } else {
+      grouped.set(key, { text: job.text, lang: job.lang, resolvers: [job.resolve] });
+    }
+  }
+
+  const entries = Array.from(grouped.values());
+  if (entries.length === 1) {
+    const only = entries[0];
+    const res = await requestAnnouncementTranslations(only.text, [only.lang]);
+    const tr = res[only.lang] || null;
+    for (const r of only.resolvers) r(tr);
+    return;
+  }
+
+  const resolvedValues = new Array<string | null>(entries.length).fill(null);
+
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 2200) : null;
+    try {
+      const res = await fetch('/api/announcements/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: entries.map((e) => ({ text: e.text, targetLangs: [e.lang] })),
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const results = Array.isArray(data?.results) ? data.results : [];
+        for (let i = 0; i < entries.length; i++) {
+          const itemMap = results[i] || {};
+          const val = itemMap[entries[i].lang];
+          if (typeof val === 'string' && val.trim()) {
+            const cleanVal = val.trim();
+            resolvedValues[i] = cleanVal;
+            saveCachedAnnouncementTranslation(entries[i].text, entries[i].lang, cleanVal);
+          }
+        }
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    // Fallback below for any unresolved entries
+  }
+
+  // Parallel GTX fallback for any missing entries
+  const missingIndices: number[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    if (!resolvedValues[i]) missingIndices.push(i);
+  }
+  if (missingIndices.length > 0) {
+    await Promise.all(
+      missingIndices.map(async (idx) => {
+        const tr = await translateSingleViaPublicFallback(entries[idx].text, entries[idx].lang);
+        if (tr) {
+          resolvedValues[idx] = tr;
+          saveCachedAnnouncementTranslation(entries[idx].text, entries[idx].lang, tr);
+        }
+      })
+    );
+  }
+
+  for (let i = 0; i < entries.length; i++) {
+    const val = resolvedValues[i];
+    for (const r of entries[i].resolvers) r(val);
+  }
 }
 
 export async function requestSingleAnnouncementTranslation(
@@ -192,11 +303,16 @@ export async function requestSingleAnnouncementTranslation(
   const existing = inFlightRequests.get(key);
   if (existing) return existing;
 
-  const promise = requestAnnouncementTranslations(clean, [norm])
-    .then((res) => res[norm] || null)
-    .finally(() => {
-      inFlightRequests.delete(key);
-    });
+  const promise = new Promise<string | null>((resolve) => {
+    pendingBatchJobs.push({ text: clean, lang: norm, resolve });
+    if (pendingBatchTimer === null) {
+      pendingBatchTimer = setTimeout(() => {
+        void flushTranslationBatch();
+      }, 12);
+    }
+  }).finally(() => {
+    inFlightRequests.delete(key);
+  });
 
   inFlightRequests.set(key, promise);
   return promise;

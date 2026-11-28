@@ -5,7 +5,7 @@ import fs from 'fs';
 import multer from 'multer';
 import sharp from 'sharp';
 import nodemailer from 'nodemailer';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import { Readable } from 'stream';
 import crypto from 'crypto';
@@ -4423,6 +4423,46 @@ Return strictly valid JSON:
     return lang;
   }
 
+  let translateAiClient: GoogleGenAI | null = null;
+  function getTranslateAiClient(): GoogleGenAI | null {
+    const apiKey = process.env.TRANSLATE_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+    if (!apiKey) return null;
+    if (!translateAiClient) {
+      translateAiClient = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+    }
+    return translateAiClient;
+  }
+
+  async function translateAnnouncementViaCloudApi(text: string, targetLang: string, apiKey: string): Promise<string | null> {
+    try {
+      const res = await fetch(
+        `https://translation.googleapis.com/language/translate/v2?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            q: text,
+            target: toGtxLangCode(targetLang),
+            format: 'text',
+          }),
+        }
+      );
+      if (!res.ok) return null;
+      const data: any = await res.json();
+      const translated = data?.data?.translations?.[0]?.translatedText;
+      return typeof translated === 'string' && translated.trim() ? translated.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function translateAnnouncementViaGtx(text: string, targetLang: string): Promise<string | null> {
     try {
       const tl = encodeURIComponent(toGtxLangCode(targetLang));
@@ -4442,45 +4482,53 @@ Return strictly valid JSON:
     }
   }
 
-  app.post('/api/announcements/translate', async (req, res) => {
-    try {
-      const { text, targetLangs } = req.body || {};
-      const cleanText = String(text || '').trim();
-      if (!cleanText) {
-        return res.json({ success: true, translations: {} });
+  async function resolveAnnouncementTranslations(cleanText: string, requestedLangs: string[]): Promise<Record<string, string>> {
+    const resultMap: Record<string, string> = {};
+    if (!cleanText || requestedLangs.length === 0) return resultMap;
+
+    const missingLangs: string[] = [];
+    for (const lang of requestedLangs) {
+      const cached = announcementTranslationCache.get(`${lang}::${cleanText}`);
+      if (cached) {
+        resultMap[lang] = cached;
+      } else {
+        missingLangs.push(lang);
       }
+    }
 
-      const requestedLangs: string[] = Array.isArray(targetLangs) && targetLangs.length > 0
-        ? Array.from(new Set(targetLangs.map((l: unknown) => String(l || '').trim()).filter((l) => Boolean(ANNOUNCEMENT_LANG_NAMES[l]))))
-        : Object.keys(ANNOUNCEMENT_LANG_NAMES);
+    if (missingLangs.length === 0) return resultMap;
 
-      if (requestedLangs.length === 0) {
-        return res.json({ success: true, translations: {} });
-      }
+    // 1. Fast zero-token primary path: GOOGLE_TRANSLATE_API_KEY (if set) or direct GTX
+    const cloudKey = process.env.GOOGLE_TRANSLATE_API_KEY;
+    const CONCURRENCY = 10;
+    for (let i = 0; i < missingLangs.length; i += CONCURRENCY) {
+      const batch = missingLangs.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        batch.map(async (lang) => {
+          let tr: string | null = null;
+          if (cloudKey) {
+            tr = await translateAnnouncementViaCloudApi(cleanText, lang, cloudKey);
+          }
+          if (!tr) {
+            tr = await translateAnnouncementViaGtx(cleanText, lang);
+          }
+          if (tr) {
+            resultMap[lang] = tr;
+            setAnnouncementCacheEntry(lang, cleanText, tr);
+          }
+        })
+      );
+    }
 
-      const resultMap: Record<string, string> = {};
-      const missingLangs: string[] = [];
-
-      for (const lang of requestedLangs) {
-        const cached = announcementTranslationCache.get(`${lang}::${cleanText}`);
-        if (cached) {
-          resultMap[lang] = cached;
-        } else {
-          missingLangs.push(lang);
-        }
-      }
-
-      if (missingLangs.length === 0) {
-        return res.json({ success: true, translations: resultMap, cached: true });
-      }
-
-      const ai = getAiClient();
+    // 2. Fallback only for any missing languages using dedicated TRANSLATE_GEMINI_API_KEY (or GEMINI_API_KEY) + lite model
+    const stillMissing = missingLangs.filter((lang) => !resultMap[lang]);
+    if (stillMissing.length > 0) {
+      const ai = getTranslateAiClient() || getAiClient();
       if (ai) {
-        // Split into manageable batches of up to 11 languages for reliable structured JSON output
         const CHUNK_SIZE = 11;
         const chunks: string[][] = [];
-        for (let i = 0; i < missingLangs.length; i += CHUNK_SIZE) {
-          chunks.push(missingLangs.slice(i, i + CHUNK_SIZE));
+        for (let i = 0; i < stillMissing.length; i += CHUNK_SIZE) {
+          chunks.push(stillMissing.slice(i, i + CHUNK_SIZE));
         }
 
         await Promise.all(
@@ -4489,29 +4537,13 @@ Return strictly valid JSON:
               .map((code) => `- "${code}": ${ANNOUNCEMENT_LANG_NAMES[code]}`)
               .join('\n');
 
-            const prompt = `You are the official multilingual localization engine for ClSend announcements.
-Translate the announcement text below accurately and naturally into each requested target language.
-
-Rules:
-1. If the announcement text is already written in a target language, return it unchanged in that language.
-2. Preserve markdown formatting (**bold**, *italic*, \`code\`), bullet points, emojis, line breaks, version numbers (e.g. v2.1.0), URLs, and proper brand names like "ClSend" or "CloudSend".
-3. Use clear, natural, professional release-note / product-announcement tone suitable for each language.
-4. Return ONLY valid JSON matching the schema with an entry for EVERY target language code listed below.
-
-Target language codes:
-${langSpec}
-
-Announcement text:
-"""
-${cleanText}
-"""`;
+            const prompt = `Translate the message accurately and naturally into each target language code. Keep URLs, brand names ("ClSend"), emojis, markdown, and version numbers intact. If already in that language, return unchanged.\n\nTargets:\n${langSpec}\n\nText:\n"""\n${cleanText}\n"""`;
 
             try {
               const response = await ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
+                model: 'gemini-3.1-flash-lite',
                 contents: prompt,
                 config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                   responseMimeType: 'application/json',
                   responseSchema: {
                     type: Type.OBJECT,
@@ -4546,29 +4578,50 @@ ${cleanText}
                 }
               }
             } catch (chunkErr) {
-              console.warn('Announcement translation chunk warning:', chunkErr);
+              console.warn('Announcement translation Gemini fallback warning:', chunkErr);
             }
           })
         );
       }
+    }
 
-      // Fallback via Google Translate GTX for any missing languages (works even without GEMINI_API_KEY)
-      const stillMissing = missingLangs.filter((lang) => !resultMap[lang]);
-      if (stillMissing.length > 0) {
-        const CONCURRENCY = 6;
-        for (let i = 0; i < stillMissing.length; i += CONCURRENCY) {
-          const batch = stillMissing.slice(i, i + CONCURRENCY);
-          await Promise.all(
-            batch.map(async (lang) => {
-              const tr = await translateAnnouncementViaGtx(cleanText, lang);
-              if (tr) {
-                resultMap[lang] = tr;
-                setAnnouncementCacheEntry(lang, cleanText, tr);
-              }
-            })
-          );
-        }
+    return resultMap;
+  }
+
+  app.post('/api/announcements/translate', async (req, res) => {
+    try {
+      const body = req.body || {};
+
+      // Batch mode: translate multiple visible chat items in one fast round-trip
+      if (Array.isArray(body.items) && body.items.length > 0) {
+        const batchItems = body.items.slice(0, 40);
+        const results = await Promise.all(
+          batchItems.map(async (item: any) => {
+            const cleanText = String(item?.text || '').trim();
+            const requestedLangs: string[] = Array.isArray(item?.targetLangs) && item.targetLangs.length > 0
+              ? Array.from(new Set<string>(item.targetLangs.map((l: unknown) => String(l || '').trim()).filter((l: string) => Boolean(ANNOUNCEMENT_LANG_NAMES[l]))))
+              : Object.keys(ANNOUNCEMENT_LANG_NAMES);
+            return resolveAnnouncementTranslations(cleanText, requestedLangs);
+          })
+        );
+        return res.json({ success: true, results });
       }
+
+      const { text, targetLangs } = body;
+      const cleanText = String(text || '').trim();
+      if (!cleanText) {
+        return res.json({ success: true, translations: {} });
+      }
+
+      const requestedLangs: string[] = Array.isArray(targetLangs) && targetLangs.length > 0
+        ? Array.from(new Set<string>(targetLangs.map((l: unknown) => String(l || '').trim()).filter((l: string) => Boolean(ANNOUNCEMENT_LANG_NAMES[l]))))
+        : Object.keys(ANNOUNCEMENT_LANG_NAMES);
+
+      if (requestedLangs.length === 0) {
+        return res.json({ success: true, translations: {} });
+      }
+
+      const resultMap = await resolveAnnouncementTranslations(cleanText, requestedLangs);
 
       return res.json({
         success: Object.keys(resultMap).length > 0,

@@ -294,9 +294,22 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
   fi: FI_DICT,
 };
 
+export function getMessageTargetLanguage(): LanguageCode {
+  try {
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const savedMsgLang = localStorage.getItem('app_message_language');
+      if (savedMsgLang) return normalizeLanguageCode(savedMsgLang);
+    }
+  } catch {}
+  return getActiveLanguage();
+}
+
 interface LanguageContextType {
   currentLang: LanguageCode;
   setLanguage: (lang: LanguageCode) => void;
+  messageLang: LanguageCode;
+  hasCustomMessageLang: boolean;
+  setMessageLang: (lang: LanguageCode | null) => void;
   t: (key: string, fallback?: string) => string;
   languages: LanguageInfo[];
 }
@@ -318,6 +331,20 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return 'vi';
   });
 
+  const [customMessageLang, setCustomMessageLangState] = useState<LanguageCode | null>(() => {
+    try {
+      const saved = localStorage.getItem('app_message_language');
+      if (saved) {
+        const normalized = normalizeLanguageCode(saved);
+        if (saved !== normalized) {
+          try { localStorage.setItem('app_message_language', normalized); } catch {}
+        }
+        return normalized;
+      }
+    } catch {}
+    return null;
+  });
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = currentLang;
@@ -332,6 +359,24 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.setItem('app_language', normalized);
     } catch {}
   }, []);
+
+  const setMessageLang = useCallback((lang: LanguageCode | null) => {
+    if (lang === null) {
+      setCustomMessageLangState(null);
+      try {
+        localStorage.removeItem('app_message_language');
+      } catch {}
+      return;
+    }
+    const normalized = normalizeLanguageCode(lang);
+    setCustomMessageLangState(normalized);
+    try {
+      localStorage.setItem('app_message_language', normalized);
+    } catch {}
+  }, []);
+
+  const messageLang = customMessageLang ?? currentLang;
+  const hasCustomMessageLang = customMessageLang !== null;
 
   const t = useCallback((key: string, fallback?: string): string => {
     if (key === 'chat.public_lounge' || key === 'chat.global_lounge') {
@@ -356,9 +401,12 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const contextValue = useMemo(() => ({
     currentLang,
     setLanguage,
+    messageLang,
+    hasCustomMessageLang,
+    setMessageLang,
     t,
     languages: WORLD_LANGUAGES,
-  }), [currentLang, setLanguage, t]);
+  }), [currentLang, setLanguage, messageLang, hasCustomMessageLang, setMessageLang, t]);
 
   return (
     <LanguageContext.Provider value={contextValue}>

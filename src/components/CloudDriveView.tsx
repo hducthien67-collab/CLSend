@@ -57,6 +57,7 @@ import { getVideoWebWatchUrl, openVideoInWebTab } from '../utils/videoWatch';
 import { PersistentVideoPlayerModal } from './PersistentVideoPlayerModal';
 import { saveVideoToIndexedDB } from './AllInOneVideoPlayer';
 import { subscribeUserCloudFiles } from '../utils/cloudSync';
+import { ViewportModalPortal } from './ViewportModalPortal';
 
 const CloudDriveViewComponent: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
@@ -1330,358 +1331,374 @@ const CloudDriveViewComponent: React.FC = () => {
     )}
 
       {/* Preview Modal */}
-      {previewFile && (
-        <div
-          onClick={() => setPreviewFile(null)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200 touch-none overscroll-none"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[#0b1120] border border-slate-800/80 rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
-          >
-            {/* Modal Header */}
-            <div className="p-3.5 sm:p-4 border-b border-slate-800/80 flex items-center justify-between gap-3 sm:gap-4 bg-[#0a0f1d]">
-              <div className="flex items-center gap-3 min-w-0">
-                <FileDocIcon fileName={previewFile.name} mimeType={previewFile.type} size="sm" />
-                <div className="min-w-0">
-                  <h3 className="text-xs sm:text-sm font-bold text-white truncate max-w-[180px] sm:max-w-md" title={previewFile.name}>
-                    {previewFile.name}
-                  </h3>
-                  <p className="text-[11px] text-slate-400 font-mono">
-                    {formatFileSize(previewFile.size)} • {new Date(previewFile.createdAt).toLocaleTimeString(getLocaleTag(currentLang))} {new Date(previewFile.createdAt).toLocaleDateString(getLocaleTag(currentLang))}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!previewFile.url) {
-                      showBottomToast(pick('Tệp "{name}" không có dữ liệu do lần tải trước bị gián đoạn. Bạn hãy tải lại nhé!', 'File "{name}" has no data due to interrupted upload. Please re-upload it!', '文件“{name}”因上次上传中断而无数据，请重新上传！').replace('{name}', previewFile.name), true);
-                      return;
-                    }
-                    downloadFileSafely(previewFile.url, previewFile.name, undefined, [previewFile.id]);
-                  }}
-                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{pick('Tải về', 'Download', '下载')}</span>
-                </button>
-                {previewFile.category === 'video' && (
-                  <a
-                    href={getVideoWebWatchUrl(previewFile)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
-                    title={pick('Mở xem trên Web riêng (Tab mới)', 'Open in Dedicated Web Tab', '在新网页标签页中打开')}
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 stroke-[2.5]" />
-                    <span>{pick('Mở xem trên Web ↗', 'Open in Web ↗', '在网页中打开 ↗')}</span>
-                  </a>
-                )}
-                <button
-                  type="button"
-                  title={pick('Xóa tệp này khỏi Cloud', 'Delete this file from Cloud', '从云端删除此文件')}
-                  onClick={() => handleDeleteFile(previewFile)}
-                  className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewFile(null)}
-                  className="p-2 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
-                  title={pick('Đóng xem trước', 'Close preview', '关闭预览')}
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Body / Media Viewer */}
-            <div className="p-4 sm:p-6 overflow-auto flex-1 flex items-center justify-center bg-[#070b14]/70 min-h-[300px] modal-scrollable">
-              {previewFile.category === 'image' ? (
-                <img
-                  src={previewFile.viewUrl || previewFile.url}
-                  alt={previewFile.name}
-                  className="max-h-[65vh] max-w-full object-contain rounded-xl shadow-lg"
-                />
-              ) : previewFile.category === 'video' ? (
-                <VideoPreviewPlayer
-                  src={previewFile.viewUrl || previewFile.url}
-                  fallbackUrl={previewFile.url}
-                  fileId={previewFile.id}
-                  fileName={previewFile.name}
-                  fileSize={previewFile.size}
-                  onDownload={() => downloadFileSafely(previewFile.url, previewFile.name, undefined, [previewFile.id])}
-                  onReupload={() => {
-                    const target = previewFile;
-                    setPreviewFile(null);
-                    handleTriggerReupload(target);
-                  }}
-                  onFileSelected={(file) => performDirectReupload(previewFile, file)}
-                />
-              ) : previewFile.category === 'audio' ? (
-                <AudioPreviewPlayer
-                  src={previewFile.viewUrl || previewFile.url}
-                  fileName={previewFile.name}
-                />
-              ) : (
-                <div className="text-center p-8 flex flex-col items-center">
-                  <div className="mb-4">
-                    <FileDocIcon fileName={previewFile.name} mimeType={previewFile.type} size="hero" />
-                  </div>
-                  <p className="text-base text-white font-bold mb-1">{previewFile.name}</p>
-                  <p className="text-xs text-slate-400 mb-5">
-                    {getDocumentTypeInfo(previewFile.name, previewFile.type, currentLang).label} • {formatFileSize(previewFile.size)}
-                  </p>
-                  {!previewFile.url ? (
-                    <div className="flex flex-col items-center gap-3">
-                      <span className="text-amber-400 text-xs font-semibold">
-                        {pick('Tệp này bị gián đoạn dữ liệu (từ lần tải trước khi nâng cấp phân mảnh).', 'This file has interrupted data (from upload before chunked upgrade).', '此文件数据中断（来自升级分片上传前的上传）。')}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const target = previewFile;
-                            setPreviewFile(null);
-                            handleTriggerReupload(target);
-                          }}
-                          className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs inline-flex items-center gap-2 shadow-lg transition-all cursor-pointer"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                          <span>{pick('Tải bù dữ liệu ngay', 'Re-upload Data Now', '立即补充上传数据')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const target = previewFile;
-                            setPreviewFile(null);
-                            handleDeleteFile(target);
-                          }}
-                          className="px-4 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-semibold text-xs inline-flex items-center gap-2 transition-all cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                          <span>{pick('Xóa tệp này', 'Delete this file', '删除此文件')}</span>
-                        </button>
-                      </div>
+      {previewFile && (() => {
+        const isMediaPreview =
+          previewFile.category === 'image' ||
+          previewFile.category === 'video' ||
+          previewFile.category === 'audio';
+        return (
+          <ViewportModalPortal onClose={() => setPreviewFile(null)}>
+            <div
+              onClick={() => setPreviewFile(null)}
+              className="fixed inset-0 z-[90] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-150 overscroll-none"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`bg-[#0b1120] border border-slate-700/80 rounded-2xl sm:rounded-3xl ${
+                  isMediaPreview ? 'max-w-4xl' : 'max-w-lg'
+                } w-full max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150`}
+              >
+                {/* Modal Header */}
+                <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800/90 flex items-center justify-between gap-3 bg-[#0f172a]/95 shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <FileDocIcon fileName={previewFile.name} mimeType={previewFile.type} size="sm" />
+                    <div className="min-w-0">
+                      <h3 className="text-xs sm:text-sm font-bold text-white truncate max-w-[170px] sm:max-w-md" title={previewFile.name}>
+                        {previewFile.name}
+                      </h3>
+                      <p className="text-[11px] text-slate-400 font-mono truncate">
+                        {formatFileSize(previewFile.size)} • {new Date(previewFile.createdAt).toLocaleTimeString(getLocaleTag(currentLang))} {new Date(previewFile.createdAt).toLocaleDateString(getLocaleTag(currentLang))}
+                      </p>
                     </div>
-                  ) : (
+                  </div>
+
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => downloadFileSafely(previewFile.url, previewFile.name, undefined, [previewFile.id])}
-                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs inline-flex items-center gap-2 shadow-lg hover:shadow-emerald-600/20 transition-all cursor-pointer"
+                      onClick={() => {
+                        if (!previewFile.url) {
+                          showBottomToast(pick('Tệp "{name}" không có dữ liệu do lần tải trước bị gián đoạn. Bạn hãy tải lại nhé!', 'File "{name}" has no data due to interrupted upload. Please re-upload it!', '文件“{name}”因上次上传中断而无数据，请重新上传！').replace('{name}', previewFile.name), true);
+                          return;
+                        }
+                        downloadFileSafely(previewFile.url, previewFile.name, undefined, [previewFile.id]);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
                     >
-                      <Download className="w-4 h-4" />
-                      <span>{pick('Tải tệp về máy để xem', 'Download file to view', '下载到本地查看')}</span>
+                      <Download className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{pick('Tải về', 'Download', '下载')}</span>
                     </button>
+                    {previewFile.category === 'video' && (
+                      <a
+                        href={getVideoWebWatchUrl(previewFile)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
+                        title={pick('Mở xem trên Web riêng (Tab mới)', 'Open in Dedicated Web Tab', '在新网页标签页中打开')}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span className="hidden sm:inline">{pick('Mở xem trên Web ↗', 'Open in Web ↗', '在网页中打开 ↗')}</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      title={pick('Xóa tệp này khỏi Cloud', 'Delete this file from Cloud', '从云端删除此文件')}
+                      onClick={() => handleDeleteFile(previewFile)}
+                      className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFile(null)}
+                      className="p-2 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                      title={pick('Đóng xem trước', 'Close preview', '关闭预览')}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modal Body / Media Viewer */}
+                <div className={`overflow-auto flex-1 flex items-center justify-center bg-[#070b14]/80 modal-scrollable ${isMediaPreview ? 'p-4 sm:p-6 min-h-[280px]' : 'p-6 sm:p-8'}`}>
+                  {previewFile.category === 'image' ? (
+                    <img
+                      src={previewFile.viewUrl || previewFile.url}
+                      alt={previewFile.name}
+                      className="max-h-[65dvh] max-w-full object-contain rounded-xl shadow-lg"
+                    />
+                  ) : previewFile.category === 'video' ? (
+                    <VideoPreviewPlayer
+                      src={previewFile.viewUrl || previewFile.url}
+                      fallbackUrl={previewFile.url}
+                      fileId={previewFile.id}
+                      fileName={previewFile.name}
+                      fileSize={previewFile.size}
+                      onDownload={() => downloadFileSafely(previewFile.url, previewFile.name, undefined, [previewFile.id])}
+                      onReupload={() => {
+                        const target = previewFile;
+                        setPreviewFile(null);
+                        handleTriggerReupload(target);
+                      }}
+                      onFileSelected={(file) => performDirectReupload(previewFile, file)}
+                    />
+                  ) : previewFile.category === 'audio' ? (
+                    <AudioPreviewPlayer
+                      src={previewFile.viewUrl || previewFile.url}
+                      fileName={previewFile.name}
+                    />
+                  ) : (
+                    <div className="text-center py-4 px-2 flex flex-col items-center w-full">
+                      <div className="mb-4">
+                        <FileDocIcon fileName={previewFile.name} mimeType={previewFile.type} size="hero" />
+                      </div>
+                      <p className="text-base text-white font-bold mb-1 break-all">{previewFile.name}</p>
+                      <p className="text-xs text-slate-400 mb-5">
+                        {getDocumentTypeInfo(previewFile.name, previewFile.type, currentLang).label} • {formatFileSize(previewFile.size)}
+                      </p>
+                      {!previewFile.url ? (
+                        <div className="flex flex-col items-center gap-3">
+                          <span className="text-amber-400 text-xs font-semibold">
+                            {pick('Tệp này bị gián đoạn dữ liệu (từ lần tải trước khi nâng cấp phân mảnh).', 'This file has interrupted data (from upload before chunked upgrade).', '此文件数据中断（来自升级分片上传前的上传）。')}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = previewFile;
+                                setPreviewFile(null);
+                                handleTriggerReupload(target);
+                              }}
+                              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs inline-flex items-center gap-2 shadow-lg transition-all cursor-pointer"
+                            >
+                              <RefreshCw className="w-4 h-4" />
+                              <span>{pick('Tải bù dữ liệu ngay', 'Re-upload Data Now', '立即补充上传数据')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = previewFile;
+                                setPreviewFile(null);
+                                handleDeleteFile(target);
+                              }}
+                              className="px-4 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-semibold text-xs inline-flex items-center gap-2 transition-all cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                              <span>{pick('Xóa tệp này', 'Delete this file', '删除此文件')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => downloadFileSafely(previewFile.url, previewFile.name, undefined, [previewFile.id])}
+                          className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs inline-flex items-center gap-2 shadow-lg hover:shadow-emerald-600/20 transition-all cursor-pointer"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>{pick('Tải tệp về máy để xem', 'Download file to view', '下载到本地查看')}</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </ViewportModalPortal>
+        );
+      })()}
 
       {/* ============================================================ */}
       {/* 1. BẢNG XÁC NHẬN XÓA TỆP TÙY CHỈNH (IN-APP DELETE MODAL)      */}
       {/* ============================================================ */}
       {filePendingDelete && (
-        <div
-          className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in select-none"
-          onClick={() => setFilePendingDelete(null)}
-        >
+        <ViewportModalPortal onClose={() => setFilePendingDelete(null)}>
           <div
-            className="w-full max-w-sm sm:max-w-md bg-slate-900/98 border border-rose-500/40 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-rose-950/40 space-y-4 animate-in zoom-in-95 text-slate-100 relative overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in select-none overscroll-none"
+            onClick={() => setFilePendingDelete(null)}
           >
-            {/* Glow trang trí */}
-            <div className="absolute top-0 left-1/2 -translate-x-1/2 w-36 h-36 bg-rose-500/10 rounded-full blur-2xl pointer-events-none" />
+            <div
+              className="w-full max-w-sm sm:max-w-md bg-slate-900/98 border border-rose-500/40 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-rose-950/40 space-y-4 animate-in zoom-in-95 text-slate-100 relative overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Glow trang trí */}
+              <div className="absolute top-0 left-1/2 -translate-x-1/2 w-36 h-36 bg-rose-500/10 rounded-full blur-2xl pointer-events-none" />
 
-            {/* Header: Icon tệp lớn & Tiêu đề */}
-            <div className="text-center space-y-3 relative z-10">
-              <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto shadow-lg shadow-rose-950/50 overflow-hidden">
-                {filePendingDelete.thumbnail ? (
-                  <img
-                    src={filePendingDelete.thumbnail}
-                    alt={filePendingDelete.name}
-                    className="w-full h-full object-cover rounded-2xl"
-                  />
-                ) : (
-                  <FileDocIcon fileName={filePendingDelete.name} mimeType={filePendingDelete.type} size="hero" />
-                )}
+              {/* Header: Icon tệp lớn & Tiêu đề */}
+              <div className="text-center space-y-3 relative z-10">
+                <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto shadow-lg shadow-rose-950/50 overflow-hidden">
+                  {filePendingDelete.thumbnail ? (
+                    <img
+                      src={filePendingDelete.thumbnail}
+                      alt={filePendingDelete.name}
+                      className="w-full h-full object-cover rounded-2xl"
+                    />
+                  ) : (
+                    <FileDocIcon fileName={filePendingDelete.name} mimeType={filePendingDelete.type} size="hero" />
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="text-base sm:text-lg font-bold text-white">
+                    {pick('Xác nhận xóa tệp?', 'Confirm file deletion?', '确认删除文件？')}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-300">
+                    {pick('Bạn có chắc chắn là muốn xóa nó không?', 'Are you sure you want to delete it?', '您确定要删除它吗？')}
+                  </p>
+                </div>
               </div>
 
-              <div className="space-y-1">
-                <h3 className="text-base sm:text-lg font-bold text-white">
-                  {pick('Xác nhận xóa tệp?', 'Confirm file deletion?', '确认删除文件？')}
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-300">
-                  {pick('Bạn có chắc chắn là muốn xóa nó không?', 'Are you sure you want to delete it?', '您确定要删除它吗？')}
-                </p>
+              {/* Khung chi tiết tệp */}
+              <div className="p-3 rounded-2xl bg-slate-950/85 border border-slate-800 space-y-1 text-center relative z-10">
+                <div className="text-xs font-bold text-white truncate max-w-full px-2" title={filePendingDelete.name}>
+                  {filePendingDelete.name}
+                </div>
+                <div className="text-[11px] text-slate-400 font-mono">
+                  {formatFileSize(filePendingDelete.size)} • {getDocumentTypeInfo(filePendingDelete.name, filePendingDelete.type, currentLang).label}
+                </div>
               </div>
-            </div>
 
-            {/* Khung chi tiết tệp */}
-            <div className="p-3 rounded-2xl bg-slate-950/85 border border-slate-800 space-y-1 text-center relative z-10">
-              <div className="text-xs font-bold text-white truncate max-w-full px-2" title={filePendingDelete.name}>
-                {filePendingDelete.name}
+              {/* Ô vuông nhỏ: Xóa liên tục không cần hỏi lại */}
+              <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-slate-700 cursor-pointer select-none transition-colors relative z-10 group">
+                <input
+                  type="checkbox"
+                  checked={dontAskAgainChecked}
+                  onChange={(e) => setDontAskAgainChecked(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-700 text-emerald-500 focus:ring-emerald-500 bg-slate-900 cursor-pointer"
+                />
+                <span className="text-xs text-slate-300 group-hover:text-white transition-colors">
+                  {pick('Xóa liên tục mà không cần hỏi lại lần sau', 'Delete without asking again next time', '下次删除不再询问')}
+                </span>
+              </label>
+
+              {/* 2 Nút: Thoát & Chấp nhận */}
+              <div className="grid grid-cols-2 gap-3 pt-1 relative z-10">
+                <button
+                  type="button"
+                  onClick={() => setFilePendingDelete(null)}
+                  className="py-2.5 px-4 rounded-xl bg-slate-800/90 hover:bg-slate-750 text-slate-300 hover:text-white font-semibold text-xs border border-slate-700/60 transition-all cursor-pointer active:scale-95"
+                >
+                  {pick('Thoát', 'Cancel', '取消')}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDeleteFile}
+                  className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-600 via-rose-500 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/50 transition-all cursor-pointer active:scale-95 border border-rose-400/30"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{pick('Chấp nhận', 'Confirm', '确认')}</span>
+                </button>
               </div>
-              <div className="text-[11px] text-slate-400 font-mono">
-                {formatFileSize(filePendingDelete.size)} • {getDocumentTypeInfo(filePendingDelete.name, filePendingDelete.type, currentLang).label}
-              </div>
-            </div>
-
-            {/* Ô vuông nhỏ: Xóa liên tục không cần hỏi lại */}
-            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-slate-700 cursor-pointer select-none transition-colors relative z-10 group">
-              <input
-                type="checkbox"
-                checked={dontAskAgainChecked}
-                onChange={(e) => setDontAskAgainChecked(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-700 text-emerald-500 focus:ring-emerald-500 bg-slate-900 cursor-pointer"
-              />
-              <span className="text-xs text-slate-300 group-hover:text-white transition-colors">
-                {pick('Xóa liên tục mà không cần hỏi lại lần sau', 'Delete without asking again next time', '下次删除不再询问')}
-              </span>
-            </label>
-
-            {/* 2 Nút: Thoát & Chấp nhận */}
-            <div className="grid grid-cols-2 gap-3 pt-1 relative z-10">
-              <button
-                type="button"
-                onClick={() => setFilePendingDelete(null)}
-                className="py-2.5 px-4 rounded-xl bg-slate-800/90 hover:bg-slate-750 text-slate-300 hover:text-white font-semibold text-xs border border-slate-700/60 transition-all cursor-pointer active:scale-95"
-              >
-                {pick('Thoát', 'Cancel', '取消')}
-              </button>
-              <button
-                type="button"
-                onClick={confirmDeleteFile}
-                className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-600 via-rose-500 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/50 transition-all cursor-pointer active:scale-95 border border-rose-400/30"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{pick('Chấp nhận', 'Confirm', '确认')}</span>
-              </button>
             </div>
           </div>
-        </div>
+        </ViewportModalPortal>
       )}
 
       {/* ============================================================ */}
       {/* 2. BẢNG XÁC NHẬN XÓA NHIỀU TỆP (BULK DELETE MODAL)            */}
       {/* ============================================================ */}
       {bulkPendingDelete && (
-        <div
-          className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in select-none"
-          onClick={() => setBulkPendingDelete(null)}
-        >
+        <ViewportModalPortal onClose={() => setBulkPendingDelete(null)}>
           <div
-            className="w-full max-w-sm sm:max-w-md bg-slate-900/98 border border-rose-500/40 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-rose-950/40 space-y-4 animate-in zoom-in-95 text-slate-100 relative overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in select-none overscroll-none"
+            onClick={() => setBulkPendingDelete(null)}
           >
-            <div className="text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30 shadow-lg">
-                <Trash2 className="w-7 h-7 text-rose-400" />
+            <div
+              className="w-full max-w-sm sm:max-w-md bg-slate-900/98 border border-rose-500/40 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-rose-950/40 space-y-4 animate-in zoom-in-95 text-slate-100 relative overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-center space-y-3">
+                <div className="w-14 h-14 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30 shadow-lg">
+                  <Trash2 className="w-7 h-7 text-rose-400" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base sm:text-lg font-bold text-white">
+                    {pick('Xác nhận xóa {count} {label}?', 'Confirm deletion of {count} {label}?', '确认删除 {count} 个{label}？')
+                      .replace('{count}', String(bulkPendingDelete.count))
+                      .replace('{label}', bulkPendingDelete.catLabel)}
+                  </h3>
+                  <p className="text-xs text-slate-300">
+                    {pick('Bạn có chắc chắn muốn xóa vĩnh viễn không? Hành động này sẽ giải phóng dung lượng và không thể hoàn tác.', 'Are you sure you want to permanently delete? This will free up space and cannot be undone.', '您确定要永久删除吗？此操作将释放空间且无法撤销。')}
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1">
-                <h3 className="text-base sm:text-lg font-bold text-white">
-                  {pick('Xác nhận xóa {count} {label}?', 'Confirm deletion of {count} {label}?', '确认删除 {count} 个{label}？')
-                    .replace('{count}', String(bulkPendingDelete.count))
-                    .replace('{label}', bulkPendingDelete.catLabel)}
-                </h3>
-                <p className="text-xs text-slate-300">
-                  {pick('Bạn có chắc chắn muốn xóa vĩnh viễn không? Hành động này sẽ giải phóng dung lượng và không thể hoàn tác.', 'Are you sure you want to permanently delete? This will free up space and cannot be undone.', '您确定要永久删除吗？此操作将释放空间且无法撤销。')}
-                </p>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setBulkPendingDelete(null)}
-                className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
-              >
-                {pick('Thoát', 'Cancel', '取消')}
-              </button>
-              <button
-                type="button"
-                onClick={confirmBulkDelete}
-                className="py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/50 transition-all cursor-pointer active:scale-95"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{pick('Xác nhận xóa', 'Confirm Delete', '确认删除')}</span>
-              </button>
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkPendingDelete(null)}
+                  className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  {pick('Thoát', 'Cancel', '取消')}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmBulkDelete}
+                  className="py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/50 transition-all cursor-pointer active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{pick('Xác nhận xóa', 'Confirm Delete', '确认删除')}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </ViewportModalPortal>
       )}
 
     </div>
 
       {/* Cloud URL Modal */}
       {isCloudUrlModalOpen && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none overscroll-none"
-          onClick={() => setIsCloudUrlModalOpen(false)}
-        >
+        <ViewportModalPortal onClose={() => setIsCloudUrlModalOpen(false)}>
           <div 
-            className="bg-[#181e29] border border-slate-700/80 rounded-2xl sm:rounded-3xl p-4 sm:p-6 w-full max-w-sm sm:max-w-md shadow-2xl space-y-3.5 text-left animate-in zoom-in-95 duration-150 my-auto"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-[2px] animate-in fade-in duration-150 overscroll-none"
+            onClick={() => setIsCloudUrlModalOpen(false)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm sm:text-base font-bold text-white tracking-wide flex items-center gap-2">
-                <LinkIcon className="w-4 h-4 text-indigo-400" />
-                <span>{pick('Thêm tệp từ URL vào Cloud', 'Add File from URL to Cloud', '从 URL 添加文件到云端')}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsCloudUrlModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/80 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-300">
-              {pick('Nhập hoặc dán URL (hình ảnh, tài liệu, video hoặc liên kết) để lưu trực tiếp vào Cloud Drive của bạn:', 'Enter or paste a URL (image, document, video, or link) to save directly to your Cloud Drive:', '输入或粘贴 URL（图片、文档、视频或链接）直接保存到您的云盘：')}
-            </p>
-            <div className="rounded-xl overflow-hidden bg-[#242b3b] border border-slate-700/70 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-400/20 transition-all p-2.5">
-              <input
-                type="url"
-                value={cloudUrlModalValue}
-                onChange={(e) => setCloudUrlModalValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleCloudUrlAdded();
-                  }
-                }}
-                placeholder="https://example.com/image.jpg"
-                className="w-full bg-transparent text-white text-xs sm:text-sm focus:outline-none placeholder:text-slate-500 font-mono"
-                autoFocus
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setIsCloudUrlModalOpen(false)}
-                className="px-3.5 py-1.5 text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-colors cursor-pointer rounded-lg hover:bg-slate-800"
-              >
-                {pick('Thoát', 'Cancel', '取消')}
-              </button>
-              <button
-                type="button"
-                onClick={handleCloudUrlAdded}
-                disabled={uploading}
-                className="px-5 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-md transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {uploading ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <LinkIcon className="w-3.5 h-3.5" />}
-                <span>{pick('Lưu vào Cloud', 'Save to Cloud', '保存到云端')}</span>
-              </button>
+            <div 
+              className="bg-[#181e29] border border-slate-700/80 rounded-2xl sm:rounded-3xl p-4 sm:p-6 w-full max-w-sm sm:max-w-md shadow-2xl space-y-3.5 text-left animate-in zoom-in-95 duration-150 my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm sm:text-base font-bold text-white tracking-wide flex items-center gap-2">
+                  <LinkIcon className="w-4 h-4 text-indigo-400" />
+                  <span>{pick('Thêm tệp từ URL vào Cloud', 'Add File from URL to Cloud', '从 URL 添加文件到云端')}</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsCloudUrlModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/80 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-300">
+                {pick('Nhập hoặc dán URL (hình ảnh, tài liệu, video hoặc liên kết) để lưu trực tiếp vào Cloud Drive của bạn:', 'Enter or paste a URL (image, document, video, or link) to save directly to your Cloud Drive:', '输入或粘贴 URL（图片、文档、视频或链接）直接保存到您的云盘：')}
+              </p>
+              <div className="rounded-xl overflow-hidden bg-[#242b3b] border border-slate-700/70 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-400/20 transition-all p-2.5">
+                <input
+                  type="url"
+                  value={cloudUrlModalValue}
+                  onChange={(e) => setCloudUrlModalValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCloudUrlAdded();
+                    }
+                  }}
+                  placeholder="https://example.com/image.jpg"
+                  className="w-full bg-transparent text-white text-xs sm:text-sm focus:outline-none placeholder:text-slate-500 font-mono"
+                  autoFocus
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsCloudUrlModalOpen(false)}
+                  className="px-3.5 py-1.5 text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-colors cursor-pointer rounded-lg hover:bg-slate-800"
+                >
+                  {pick('Thoát', 'Cancel', '取消')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloudUrlAdded}
+                  disabled={uploading}
+                  className="px-5 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-md transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {uploading ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <LinkIcon className="w-3.5 h-3.5" />}
+                  <span>{pick('Lưu vào Cloud', 'Save to Cloud', '保存到云端')}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </ViewportModalPortal>
       )}
 
       {/* Khung Xem Video Trực Tiếp & IndexedDB Bền Vững */}

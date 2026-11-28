@@ -1,44 +1,13 @@
 /**
  * ClSend Secure File System & Content Protection Module
- * Fixes all file upload and download vulnerabilities:
- * 1. Dangerous script / system extension blocking (.bat, .cmd, .vbs, .ps1, .sh, .jar, .scr, etc.; .exe allowed)
- * 2. Double-extension attack defense (e.g. document.pdf.exe, photo.jpg.vbs)
- * 3. Unicode Bidi / Right-to-Left Override (RLO) spoofing defense (U+202E, etc.)
- * 4. Path traversal sanitization (../, ..\\, null bytes \0, shell metacharacters)
- * 5. SVG XSS sanitization (removes embedded scripts, malicious event handlers)
- * 6. Safe download protocol verification (prevents javascript:, vbscript:, data:text/html XSS)
- * 7. Content-Disposition CRLF Header Injection defense
+ * Keeps filename sanitization, XSS/SVG protection, and safe download URL checks
+ * while allowing all user file extensions (including .apk, .exe, installers, scripts, archives, etc.).
  */
 
-import { pickActiveLang } from '../context/LanguageContext';
+// Extension and MIME restrictions cleared so users can send/receive any file format freely
+export const DANGEROUS_EXTENSIONS = new Set<string>();
 
-// Comprehensive blacklist of dangerous executable, installer, and script file extensions
-export const DANGEROUS_EXTENSIONS = new Set([
-  'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'msc',
-  'ps1', 'ps1xml', 'ps2', 'ps2xml', 'psc1', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml',
-  'sh', 'bash', 'csh', 'ksh', 'zsh',
-  'msi', 'msp', 'mst', 'reg', 'scr', 'pif', 'com', 'hta', 'cpl', 'jar',
-  'apk', 'apkm', 'xapk', 'aab', 'dmg', 'pkg', 'appimage', 'deb', 'rpm', 'cab', 'crx', 'xpi',
-  'dll', 'drv', 'sys', 'ocx', 'vxd',
-  'inf', 'ins', 'isp', 'scf', 'sct', 'shb', 'shs',
-  'iso', 'img', 'vhd', 'vhdx', 'lnk', 'gadget'
-]);
-
-// Dangerous MIME types
-export const DANGEROUS_MIME_TYPES = new Set([
-  'application/x-sh',
-  'application/x-csh',
-  'application/x-bat',
-  'application/x-msi',
-  'application/x-powershell',
-  'application/x-vbs',
-  'application/vnd.android.package-archive',
-  'application/x-apple-diskimage',
-  'application/x-debian-package',
-  'application/javascript',
-  'text/javascript',
-  'application/x-javascript'
-]);
+export const DANGEROUS_MIME_TYPES = new Set<string>();
 
 /**
  * Strips Unicode Bidirectional override characters that attackers use to disguise extensions
@@ -100,61 +69,10 @@ export interface FileSecurityCheckResult {
 }
 
 /**
- * Validates a file for safety before uploading
+ * Sanitizes filename and allows all file extensions/MIME types for transfer & chat
  */
 export function inspectFileSecurity(file: { name: string; size?: number; type?: string }): FileSecurityCheckResult {
   const sanitizedName = sanitizeFilename(file.name);
-  const lowerName = sanitizedName.toLowerCase();
-
-  // 1. Check direct file extension
-  const parts = lowerName.split('.');
-  const lastExt = parts.length > 1 ? parts[parts.length - 1] : '';
-
-  if (DANGEROUS_EXTENSIONS.has(lastExt)) {
-    return {
-      isSafe: false,
-      sanitizedName,
-      category: 'executable_blocked',
-      error: pickActiveLang(
-        'Định dạng tệp .{ext} là tệp thực thi/mã lệnh nguy hiểm và đã bị ClSend từ chối tải lên để bảo vệ người dùng.',
-        'File format .{ext} is a dangerous executable/script and was blocked by ClSend to protect users.',
-        '文件格式 .{ext} 属于危险的可执行/脚本文件，已被 ClSend 拦截上传以保障安全。'
-      ).replace('{ext}', lastExt)
-    };
-  }
-
-  // 2. Check double extension attacks (e.g. document.pdf.exe or file.png.ps1)
-  if (parts.length > 2) {
-    for (let i = 1; i < parts.length; i++) {
-      const subExt = parts[i];
-      if (DANGEROUS_EXTENSIONS.has(subExt)) {
-        return {
-          isSafe: false,
-          sanitizedName,
-          category: 'double_ext_blocked',
-          error: pickActiveLang(
-            'Phát hiện dấu hiệu ngụy trang đuôi tệp kép độc hại (.{ext}). Tệp đã bị từ chối tải lên.',
-            'Detected malicious double-extension spoofing (.{ext}). Upload was rejected.',
-            '检测到恶意双扩展名伪装 (.{ext})，文件已被拒绝上传。'
-          ).replace('{ext}', subExt)
-        };
-      }
-    }
-  }
-
-  // 3. Check dangerous MIME types
-  if (file.type && DANGEROUS_MIME_TYPES.has(file.type.toLowerCase())) {
-    return {
-      isSafe: false,
-      sanitizedName,
-      category: 'executable_blocked',
-      error: pickActiveLang(
-        'Loại tệp ({type}) không được phép tải lên hệ thống.',
-        'File type ({type}) is not allowed to be uploaded to the system.',
-        '系统不允许上传此文件类型 ({type})。'
-      ).replace('{type}', file.type)
-    };
-  }
 
   return {
     isSafe: true,

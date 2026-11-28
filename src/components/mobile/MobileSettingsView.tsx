@@ -1810,7 +1810,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                       <span>{pick('Khiên: Chỉ nick xác minh', 'Shield: Verified only', '防护：仅已验证')}</span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      {pick('Chặn tệp gửi từ tài khoản Khách ẩn danh và lọc tệp .exe/.apk nguy hiểm.', 'Blocks Guest transfers and filters dangerous .exe/.apk files.', '拦截访客传输并过滤危险 .exe/.apk 文件。')}
+                      {pick('Chặn tệp gửi từ tài khoản Khách ẩn danh.', 'Blocks transfers from anonymous Guest accounts.', '拦截来自匿名访客账号的文件传输。')}
                     </p>
                   </div>
                   <button

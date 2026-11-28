@@ -38,7 +38,7 @@ import {
   Share2
 } from 'lucide-react';
 import { MobileBottomSheet } from './MobileBottomSheet';
-import { uploadFileToServer, isImageFile, isVideoFile, generateImageThumbnail, generateVideoThumbnail, createClientFallbackFileInfo } from '../../utils/fileUpload';
+import { uploadFileToServer, ensureReadableFileSnapshot, isImageFile, isVideoFile, generateImageThumbnail, generateVideoThumbnail, createClientFallbackFileInfo } from '../../utils/fileUpload';
 import { inspectFileSecurity } from '../../utils/fileSecurity';
 import {
   usePeerSafety,
@@ -174,8 +174,13 @@ export const MobileSendView: React.FC = () => {
     setIsActionSheetOpen(false);
 
     try {
-      for (let i = 0; i < safeFiles.length; i++) {
-        const file = safeFiles[i];
+      const readableFiles: File[] = [];
+      for (const sf of safeFiles) {
+        readableFiles.push(await ensureReadableFileSnapshot(sf));
+      }
+
+      for (let i = 0; i < readableFiles.length; i++) {
+        const file = readableFiles[i];
 
         // Strategy 1: Direct WebRTC P2P DataChannel
         const p2pAttempt = await clsendWebRtcClient

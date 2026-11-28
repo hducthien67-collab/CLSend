@@ -125,6 +125,7 @@ function getCachedCleanMessageText(rawText: string, shouldCensor = true): string
 }
 import { 
   uploadFileToServer, 
+  ensureReadableFileSnapshot,
   generateImageThumbnail, 
   compressImageForDirectTransfer,
   extractVideoModerationFrames,
@@ -2280,7 +2281,8 @@ const ChatRoomViewComponent: React.FC = () => {
         if (uploaded.thumbnail && !isGif) {
           serverThumb = uploaded.thumbnail;
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (err?.isPolicyError) throw err;
         console.warn('Could not upload original image to server, fallback to thumbnail:', err);
       }
     }
@@ -2455,7 +2457,8 @@ const ChatRoomViewComponent: React.FC = () => {
     setUploadProgressText(pick('Đang đính kèm tệp tin...', 'Attaching files...', '正在附加文件...'));
     try {
       const results = await Promise.all(
-        itemsToProcess.map(async (file) => {
+        itemsToProcess.map(async (rawFile) => {
+          const file = await ensureReadableFileSnapshot(rawFile);
           if (isImageFile(file)) {
             return await compressImage(file);
           } else {
@@ -2475,8 +2478,12 @@ const ChatRoomViewComponent: React.FC = () => {
         }
         return combined.slice(0, 10);
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error('Process files error:', err);
+      if (err?.isPolicyError && err?.message) {
+        setModerationWarning(err.message);
+        setTimeout(() => setModerationWarning(null), 7000);
+      }
     } finally {
       setIsCompressing(false);
       setUploadProgressText(null);
@@ -4169,7 +4176,12 @@ const ChatRoomViewComponent: React.FC = () => {
                     type="file"
                     multiple
                     ref={fileInputRef}
-                    onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
+                    onChange={async (e) => {
+                      const inputEl = e.currentTarget;
+                      const picked = inputEl.files ? Array.from(inputEl.files) : [];
+                      if (picked.length > 0) await processAndAttachFiles(picked);
+                      inputEl.value = '';
+                    }}
                     className="hidden"
                   />
                   
@@ -4179,7 +4191,12 @@ const ChatRoomViewComponent: React.FC = () => {
                     multiple
                     accept="image/*,.heic,.heif,.dng,.raw"
                     ref={imageInputRef}
-                    onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
+                    onChange={async (e) => {
+                      const inputEl = e.currentTarget;
+                      const picked = inputEl.files ? Array.from(inputEl.files) : [];
+                      if (picked.length > 0) await processAndAttachFiles(picked);
+                      inputEl.value = '';
+                    }}
                     className="hidden"
                   />
 
@@ -4189,7 +4206,12 @@ const ChatRoomViewComponent: React.FC = () => {
                     multiple
                     accept="video/*,.mp4,.webm,.mov,.mkv,.avi,.m4v,.3gp,.flv,.wmv,.ts,.ogv"
                     ref={videoInputRef}
-                    onChange={(e) => e.target.files && processAndAttachFiles(e.target.files)}
+                    onChange={async (e) => {
+                      const inputEl = e.currentTarget;
+                      const picked = inputEl.files ? Array.from(inputEl.files) : [];
+                      if (picked.length > 0) await processAndAttachFiles(picked);
+                      inputEl.value = '';
+                    }}
                     className="hidden"
                   />
 

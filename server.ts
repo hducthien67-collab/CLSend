@@ -97,16 +97,8 @@ function saveMetaFile() {
   }
 }
 
-// Dangerous extension blacklist
-const DANGEROUS_EXTENSIONS = new Set([
-  'bat', 'cmd', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh', 'msc',
-  'ps1', 'ps1xml', 'ps2', 'ps2xml', 'psc1', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml',
-  'sh', 'bash', 'csh', 'ksh', 'zsh',
-  'msi', 'msp', 'mst', 'reg', 'scr', 'pif', 'com', 'hta', 'cpl', 'jar',
-  'apk', 'apkm', 'xapk', 'aab', 'dmg', 'pkg', 'appimage', 'deb', 'rpm', 'cab', 'crx', 'xpi',
-  'dll', 'drv', 'sys', 'ocx', 'vxd',
-  'iso', 'img', 'vhd', 'vhdx', 'lnk', 'gadget'
-]);
+// Extension blacklist cleared so users can upload and share .apk and all file types freely
+const DANGEROUS_EXTENSIONS = new Set<string>();
 
 function sanitizeServerFilename(filename: string): string {
   if (!filename) return `clsend-file-${Date.now()}`;
@@ -118,22 +110,7 @@ function sanitizeServerFilename(filename: string): string {
   return name || `clsend-file-${Date.now()}`;
 }
 
-function checkDangerousExtension(filename: string): { blocked: boolean; reason?: string } {
-  const clean = sanitizeServerFilename(filename).toLowerCase();
-  const parts = clean.split('.');
-  if (parts.length > 1) {
-    const lastExt = parts[parts.length - 1];
-    if (DANGEROUS_EXTENSIONS.has(lastExt)) {
-      return { blocked: true, reason: `Định dạng tệp .${lastExt} bị cấm để đảm bảo an toàn.` };
-    }
-  }
-  if (parts.length > 2) {
-    for (let i = 1; i < parts.length; i++) {
-      if (DANGEROUS_EXTENSIONS.has(parts[i])) {
-        return { blocked: true, reason: `Phát hiện nguy cơ đuôi tệp kép (.${parts[i]}).` };
-      }
-    }
-  }
+function checkDangerousExtension(_filename: string): { blocked: boolean; reason?: string } {
   return { blocked: false };
 }
 

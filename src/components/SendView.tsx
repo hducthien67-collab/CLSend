@@ -65,6 +65,7 @@ import { censorProfanity } from '../utils/moderation';
 import { extractUrls, hasUrls, renderClickableText } from '../utils/textFormat';
 import { 
   uploadFileToServer, 
+  tryMaterializeReadableFileSnapshot,
   generateImageThumbnail, 
   generateVideoThumbnail,
   compressImageForDirectTransfer,
@@ -535,11 +536,17 @@ const SendViewComponent: React.FC = () => {
 
     if (validFiles.length === 0) return;
 
+    // Best-effort snapshot (<= 85MB) so queued files survive OS changes, while never blocking FormData fallback
+    const prepared = await Promise.all(
+      validFiles.map(async (vf) => await tryMaterializeReadableFileSnapshot(vf))
+    );
+    const readableFiles = prepared.map((p) => p.file);
+
     if (blockedFiles.length === 0) {
       setStatusMessage(null);
     }
 
-    const newItems: SendFileItem[] = validFiles.map((file) => ({
+    const newItems: SendFileItem[] = readableFiles.map((file) => ({
       id: `local_${file.name}_${file.size}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       name: file.name,
       size: file.size,
@@ -554,8 +561,10 @@ const SendViewComponent: React.FC = () => {
       return [...prev, ...nonDuplicates];
     });
 
-    // Generate thumbnails for image & video files
-    for (const file of validFiles) {
+    // Generate thumbnails for image & video files when JS bytes are readable
+    for (const item of prepared) {
+      if (!item.readable) continue;
+      const file = item.file;
       if (isImageFile(file)) {
         try {
           const thumb = await generateImageThumbnail(file, 480, 0.75);
@@ -1421,9 +1430,11 @@ const SendViewComponent: React.FC = () => {
             type="file"
             multiple
             ref={fileInputRef}
-            onChange={(e) => {
-              if (e.target.files) handleFilesAdded(e.target.files);
-              e.target.value = '';
+            onChange={async (e) => {
+              const inputEl = e.currentTarget;
+              const picked = inputEl.files ? Array.from(inputEl.files) : [];
+              if (picked.length > 0) await handleFilesAdded(picked);
+              inputEl.value = '';
             }}
             className="hidden"
           />
@@ -1433,9 +1444,11 @@ const SendViewComponent: React.FC = () => {
             multiple
             accept="image/*,video/*,.heic,.heif,.dng,.raw"
             ref={imageInputRef}
-            onChange={(e) => {
-              if (e.target.files) handleFilesAdded(e.target.files);
-              e.target.value = '';
+            onChange={async (e) => {
+              const inputEl = e.currentTarget;
+              const picked = inputEl.files ? Array.from(inputEl.files) : [];
+              if (picked.length > 0) await handleFilesAdded(picked);
+              inputEl.value = '';
             }}
             className="hidden"
           />
@@ -1445,9 +1458,11 @@ const SendViewComponent: React.FC = () => {
             multiple
             ref={folderInputRef}
             {...({ webkitdirectory: "", directory: "" } as any)}
-            onChange={(e) => {
-              if (e.target.files) handleFilesAdded(e.target.files);
-              e.target.value = '';
+            onChange={async (e) => {
+              const inputEl = e.currentTarget;
+              const picked = inputEl.files ? Array.from(inputEl.files) : [];
+              if (picked.length > 0) await handleFilesAdded(picked);
+              inputEl.value = '';
             }}
             className="hidden"
           />
@@ -1457,9 +1472,11 @@ const SendViewComponent: React.FC = () => {
             accept="image/*"
             capture="environment"
             ref={cameraInputRef}
-            onChange={(e) => {
-              if (e.target.files) handleFilesAdded(e.target.files);
-              e.target.value = '';
+            onChange={async (e) => {
+              const inputEl = e.currentTarget;
+              const picked = inputEl.files ? Array.from(inputEl.files) : [];
+              if (picked.length > 0) await handleFilesAdded(picked);
+              inputEl.value = '';
             }}
             className="hidden"
           />
@@ -1790,7 +1807,7 @@ const SendViewComponent: React.FC = () => {
 
                 <div className="hidden sm:flex items-center justify-between text-[11px] text-slate-500 px-1">
                   <span>{pick('Kéo thả tệp hoặc nhấn Ctrl+V', 'Drop files or press Ctrl+V', '拖放文件或按 Ctrl+V')}</span>
-                  <span>{pick('Tự động chặn tệp mã lệnh (.bat, .vbs, .apk) nguy hiểm', 'Auto-blocks unsafe script/package files (.bat, .vbs, .apk)', '自动拦截危险脚本/安装包文件 (.bat, .vbs, .apk)')}</span>
+                  <span>{pick('Hỗ trợ gửi mọi định dạng tệp (.apk, .exe, .zip, media...)', 'Supports all file formats (.apk, .exe, .zip, media...)', '支持发送所有文件格式（.apk、.exe、.zip、媒体等）')}</span>
                 </div>
               </div>
             )}

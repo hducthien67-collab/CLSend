@@ -909,6 +909,139 @@ function createPolicyError(message: string, code?: string): Error & { code?: str
   return err;
 }
 
+const MAX_READABLE_SNAPSHOT_BYTES = 85 * 1024 * 1024;
+
+function isNotReadableDomError(err: any): boolean {
+  const name = String(err?.name || '');
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    name === 'NotReadableError' ||
+    name === 'SecurityError' ||
+    name === 'NotFoundError' ||
+    msg.includes('could not be read') ||
+    msg.includes('permission problem')
+  );
+}
+
+async function readBlobBytesWithFallback(blob: Blob): Promise<ArrayBuffer> {
+  // Layer 1: Standard Blob.arrayBuffer()
+  try {
+    return await blob.arrayBuffer();
+  } catch (err1) {
+    // Layer 2: Response stream wrapper
+    try {
+      return await new Response(blob).arrayBuffer();
+    } catch {
+      // Layer 3: FileReader API
+      try {
+        return await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (reader.result instanceof ArrayBuffer) {
+              resolve(reader.result);
+            } else {
+              reject(err1);
+            }
+          };
+          reader.onerror = () => reject(reader.error || err1);
+          reader.readAsArrayBuffer(blob);
+        });
+      } catch {
+        // Layer 4: ReadableStream chunked reader
+        try {
+          if (typeof blob.stream === 'function') {
+            const reader = blob.stream().getReader();
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value && value.byteLength > 0) {
+                chunks.push(value);
+                total += value.byteLength;
+              }
+            }
+            const merged = new Uint8Array(total);
+            let offset = 0;
+            for (const c of chunks) {
+              merged.set(c, offset);
+              offset += c.byteLength;
+            }
+            return merged.buffer;
+          }
+        } catch {}
+
+        // Layer 5: Object URL fetch
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          const objUrl = URL.createObjectURL(blob);
+          try {
+            const res = await fetch(objUrl);
+            if (res.ok) {
+              return await res.arrayBuffer();
+            }
+          } finally {
+            URL.revokeObjectURL(objUrl);
+          }
+        }
+        throw err1;
+      }
+    }
+  }
+}
+
+function buildNotReadablePolicyError(fileName: string): Error & { code?: string; isPolicyError?: boolean } {
+  return createPolicyError(
+    pickActiveLang(
+      'Không thể tải lên "{name}" vì trình duyệt không lấy được dữ liệu tệp từ thiết bị (ví dụ tệp đang nằm trong file .zip chưa giải nén, thư mục đám mây OneDrive/Drive chưa tải xuống, hoặc bị ứng dụng khác khóa). Hãy giải nén/lưu tệp ra thư mục thông thường trên máy rồi chọn lại.',
+      'Unable to upload "{name}" because the browser could not access the file bytes on disk (e.g., inside an unextracted .zip archive, cloud-only OneDrive/Drive folder, or locked by another app). Extract or save a local copy to a normal folder and try again.',
+      '无法上传“{name}”，因为浏览器无法从磁盘读取文件数据（例如文件位于未解压的 .zip 压缩包内、云盘仅在线目录，或被其他程序占用）。请将其解压或保存到本地普通文件夹后重试。'
+    ).replace('{name}', fileName),
+    'FILE_NOT_READABLE'
+  );
+}
+
+/**
+ * Attempts to read & materialize <= 85MB files into an immutable in-memory File
+ * (or probes > 85MB files) WITHOUT blocking upload if the browser only allows
+ * native FormData/XHR streaming.
+ */
+export async function tryMaterializeReadableFileSnapshot(
+  rawFile: File
+): Promise<{ file: File; readable: boolean }> {
+  if (!rawFile || rawFile.size <= 0) {
+    return { file: rawFile, readable: true };
+  }
+
+  const attemptMaterialize = async (): Promise<File> => {
+    if (rawFile.size <= MAX_READABLE_SNAPSHOT_BYTES) {
+      const buf = await readBlobBytesWithFallback(rawFile);
+      return new File([buf], rawFile.name, {
+        type: rawFile.type || 'application/octet-stream',
+        lastModified: rawFile.lastModified || Date.now(),
+      });
+    }
+    const probeLen = Math.min(16384, rawFile.size);
+    await readBlobBytesWithFallback(rawFile.slice(0, probeLen));
+    return rawFile;
+  };
+
+  try {
+    return { file: await attemptMaterialize(), readable: true };
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    try {
+      return { file: await attemptMaterialize(), readable: true };
+    } catch {
+      return { file: rawFile, readable: false };
+    }
+  }
+}
+
+export async function ensureReadableFileSnapshot(rawFile: File): Promise<File> {
+  const res = await tryMaterializeReadableFileSnapshot(rawFile);
+  return res.file;
+}
+
 function putPresignedXhr(
   url: string,
   body: Blob,
@@ -982,8 +1115,11 @@ export async function uploadFileToServer(
     );
   }
 
+  // Try to materialize an immutable in-memory snapshot; if JS arrayBuffer is restricted, still proceed via direct FormData/XHR
+  const { file: readableRawFile, readable: isJsReadable } = await tryMaterializeReadableFileSnapshot(rawFile);
+
   // Fast client-side image optimization for heavy photos (> 3.5MB)
-  const file = await smartOptimizeImage(rawFile);
+  const file = await smartOptimizeImage(readableRawFile);
   const userId = getActiveSessionUserId(options?.userId);
   const isTemporary = Boolean(options?.isTemporary);
   const mimeType = file.type || 'application/octet-stream';
@@ -994,14 +1130,18 @@ export async function uploadFileToServer(
     if (onProgress) onProgress(Math.min(99, Math.max(2, Math.round(realPct))));
   };
 
-  // Compute streaming O(1)-RAM SHA-256 fingerprint (progress 2% -> 8%)
+  // Compute streaming O(1)-RAM SHA-256 fingerprint (progress 2% -> 8%) when JS can read file bytes
   let sha256 = '';
-  try {
-    sha256 = await calculateFullFileSha256(file, (hashPct) => {
-      reportProgress(2 + Math.round(hashPct * 0.06));
-    });
-  } catch (hashErr) {
-    console.warn('[Upload] SHA-256 calculation notice:', hashErr);
+  if (isJsReadable) {
+    try {
+      sha256 = await calculateFullFileSha256(file, (hashPct) => {
+        reportProgress(2 + Math.round(hashPct * 0.06));
+      });
+    } catch (hashErr) {
+      if (!isNotReadableDomError(hashErr)) {
+        console.warn('[Upload] SHA-256 calculation notice:', hashErr);
+      }
+    }
   }
 
   // -------------------------------------------------------------
@@ -1376,6 +1516,10 @@ export async function uploadFileToServer(
       storageType: 'local_disk',
       sha256: sha256 || undefined,
     });
+  }
+
+  if (!isJsReadable) {
+    throw buildNotReadablePolicyError(file.name);
   }
 
   throw new Error(

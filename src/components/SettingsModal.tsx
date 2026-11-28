@@ -977,9 +977,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {pick(
-                            'Chặn tệp và yêu cầu gửi từ tài khoản Khách ẩn danh (luôn tự động lọc .exe/.apk nguy hiểm)',
-                            'Block transfers from anonymous Guest accounts (dangerous .exe/.apk files are always blocked)',
-                            '屏蔽匿名访客账号的传输请求（始终自动拦截危险 .exe/.apk 文件）'
+                            'Chặn tệp và yêu cầu gửi từ tài khoản Khách ẩn danh',
+                            'Block transfers from anonymous Guest accounts',
+                            '屏蔽匿名访客账号的传输请求'
                           )}
                         </div>
                       </div>

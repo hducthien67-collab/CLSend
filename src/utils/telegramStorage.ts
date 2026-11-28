@@ -1370,3 +1370,92 @@ export function updateBotsTokens(tokens: { [idOrIndex: string]: string } | strin
   }
   saveAllBotsConfig(all);
 }
+
+const directTelegramUrlCache = new Map<string, { directUrl: string; filePath: string; fileSize?: number; isLikelyManifest: boolean; expiresAt: number }>();
+
+/**
+ * Extracts Telegram fileId and botToken from a `/api/telegram/download?...` proxy URL (relative or absolute).
+ */
+export function extractTelegramParamsFromUrl(rawUrl: string): { fileId: string; botToken: string } | null {
+  if (!rawUrl || !rawUrl.includes('/api/telegram/download')) return null;
+  try {
+    const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+    const u = new URL(rawUrl, baseOrigin);
+    if (!u.pathname.includes('/api/telegram/download')) return null;
+
+    const fileId = (u.searchParams.get('fileId') || u.searchParams.get('file_id') || '').trim();
+    if (!fileId) return null;
+
+    let botToken = (u.searchParams.get('botToken') || u.searchParams.get('token') || '').trim();
+    const botId = (u.searchParams.get('botId') || '').trim();
+    if (!botToken && botId) {
+      const matched = getAllBotsConfig().find((b) => b.id === botId) || MASTER_BOTS_CLUSTER.find((b) => b.id === botId);
+      if (matched?.botToken) botToken = matched.botToken.trim();
+    }
+    if (!botToken) {
+      botToken = getTelegramConfig().botToken.trim();
+    }
+    if (!botToken) return null;
+
+    return { fileId, botToken };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a Telegram fileId + botToken directly via Bot API `getFile` to a temporary CDN URL
+ * (`https://api.telegram.org/file/bot<token>/<file_path>`) for fallback rendering/downloading
+ * when the app origin's `/api/telegram/download` proxy is blocked (e.g. preview gateway HTTP 403).
+ */
+export async function resolveDirectTelegramFileUrl(
+  fileId: string,
+  botToken: string
+): Promise<{ directUrl: string; filePath: string; fileSize?: number; isLikelyManifest: boolean } | null> {
+  const cleanFileId = (fileId || '').trim();
+  const cleanToken = (botToken || '').trim();
+  if (!cleanFileId || !cleanToken) return null;
+
+  const cacheKey = `${cleanToken}:${cleanFileId}`;
+  const cached = directTelegramUrlCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${encodeURIComponent(cleanToken)}/getFile?file_id=${encodeURIComponent(cleanFileId)}`,
+      {
+        method: 'GET',
+        signal: controller?.signal
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const filePath = String(data?.result?.file_path || '').trim();
+    if (!data?.ok || !filePath) return null;
+
+    const fileSize = typeof data?.result?.file_size === 'number' ? data.result.file_size : undefined;
+    const isLikelyManifest = /\.(json|manifest)(\?|$)/i.test(filePath);
+    const encodedPath = filePath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    const entry = {
+      directUrl: `https://api.telegram.org/file/bot${cleanToken}/${encodedPath}`,
+      filePath,
+      fileSize,
+      isLikelyManifest,
+      expiresAt: Date.now() + 25 * 60 * 1000
+    };
+    directTelegramUrlCache.set(cacheKey, entry);
+    return entry;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+

@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Image as ImageIcon, RefreshCw, Download, Film } from 'lucide-react';
 import { useLanguage, pickLang } from '../context/LanguageContext';
+import { resolveMediaFallbackUrl } from '../utils/fileDownload';
+
+function isExternalHttpUrl(url?: string): boolean {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  if (typeof window === 'undefined') return true;
+  return !url.startsWith(window.location.origin);
+}
 
 interface ChatMediaImageProps {
   src: string;
@@ -62,6 +69,19 @@ const ChatMediaImageComponent: React.FC<ChatMediaImageProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const triedFallbackRef = useRef(false);
+  const fallbackBlobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (fallbackBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(fallbackBlobUrlRef.current);
+        } catch {}
+        fallbackBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (prevSrcRef.current === src) {
@@ -72,6 +92,13 @@ const ChatMediaImageComponent: React.FC<ChatMediaImageProps> = ({
       return;
     }
     prevSrcRef.current = src;
+    if (fallbackBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(fallbackBlobUrlRef.current);
+      } catch {}
+      fallbackBlobUrlRef.current = null;
+    }
+    triedFallbackRef.current = false;
     setActiveSrc(src);
     setTriedBackup(false);
     setRetryCount(0);
@@ -132,19 +159,39 @@ const ChatMediaImageComponent: React.FC<ChatMediaImageProps> = ({
       return;
     }
 
+    if (!triedFallbackRef.current && activeSrc && !activeSrc.startsWith('data:image/')) {
+      triedFallbackRef.current = true;
+      const fb = await resolveMediaFallbackUrl(activeSrc);
+      if (fb?.url && fb.url !== activeSrc) {
+        if (fallbackBlobUrlRef.current) {
+          try {
+            URL.revokeObjectURL(fallbackBlobUrlRef.current);
+          } catch {}
+          fallbackBlobUrlRef.current = null;
+        }
+        if (fb.revoke) {
+          fallbackBlobUrlRef.current = fb.url;
+        }
+        setActiveSrc(fb.url);
+        return;
+      }
+    }
+
     if (isGif && !renderAsVideo && activeSrc && !activeSrc.startsWith('data:image/')) {
       try {
         const headRes = await fetch(activeSrc, { method: 'HEAD' });
         const ct = (headRes.headers.get('content-type') || '').toLowerCase();
-        if (ct.startsWith('video/')) {
+        if (headRes.ok && ct.startsWith('video/')) {
           setRenderAsVideo(true);
           setHasError(false);
           return;
         }
       } catch {
-        setRenderAsVideo(true);
-        setHasError(false);
-        return;
+        if (isExternalHttpUrl(activeSrc) && !activeSrc.includes('api.telegram.org/')) {
+          setRenderAsVideo(true);
+          setHasError(false);
+          return;
+        }
       }
     }
 
@@ -167,6 +214,13 @@ const ChatMediaImageComponent: React.FC<ChatMediaImageProps> = ({
           <button
             type="button"
             onClick={() => {
+              if (fallbackBlobUrlRef.current) {
+                try {
+                  URL.revokeObjectURL(fallbackBlobUrlRef.current);
+                } catch {}
+                fallbackBlobUrlRef.current = null;
+              }
+              triedFallbackRef.current = false;
               setHasError(false);
               setRenderAsVideo(false);
               setTriedBackup(false);
@@ -243,7 +297,7 @@ const ChatMediaImageComponent: React.FC<ChatMediaImageProps> = ({
           alt={alt}
           loading="lazy"
           decoding="async"
-          referrerPolicy="no-referrer"
+          referrerPolicy={isExternalHttpUrl(activeSrc) ? 'no-referrer' : undefined}
           style={hideOffscreenAnimatedGif ? { visibility: 'hidden' } : undefined}
           onLoad={() => {
             setIsLoaded(true);

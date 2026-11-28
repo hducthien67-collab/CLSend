@@ -25,7 +25,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage, LanguageCode, pickLang } from '../context/LanguageContext';
 import AllInOneVideoPlayer from './AllInOneVideoPlayer';
-import { downloadFileSafely, registerDownloadToast } from '../utils/fileDownload';
+import { downloadFileSafely, registerDownloadToast, resolveMediaFallbackUrl } from '../utils/fileDownload';
 import { formatFileSize, isGifFile } from '../utils/fileUpload';
 import { subscribeUserCloudFiles } from '../utils/cloudSync';
 import { doc, getDoc } from 'firebase/firestore';
@@ -55,6 +55,55 @@ interface VideoPlayerPageProps {
 
 const isImageFileExt = (nameOrSrc: string) =>
   /\.(jpg|jpeg|png|webp|gif|svg|bmp|heic|heif|avif)([?#&]|$)/i.test(nameOrSrc);
+
+function getExternalReferrerPolicy(url?: string): 'no-referrer' | undefined {
+  if (!url || !/^https?:\/\//i.test(url)) return undefined;
+  if (typeof window !== 'undefined' && url.startsWith(window.location.origin)) return undefined;
+  return 'no-referrer';
+}
+
+const RailThumbnailImg: React.FC<{
+  src: string;
+  alt: string;
+  itemId?: string;
+  className?: string;
+}> = React.memo(({ src, alt, itemId, className = '' }) => {
+  const [resolvedSrc, setResolvedSrc] = useState(src);
+  const triedRef = useRef(false);
+  const blobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    triedRef.current = false;
+    setResolvedSrc(src);
+    return () => {
+      if (blobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(blobUrlRef.current);
+        } catch {}
+        blobUrlRef.current = null;
+      }
+    };
+  }, [src]);
+
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy={getExternalReferrerPolicy(resolvedSrc)}
+      onError={async () => {
+        if (triedRef.current) return;
+        triedRef.current = true;
+        const fb = await resolveMediaFallbackUrl(resolvedSrc, itemId);
+        if (fb?.url && fb.url !== resolvedSrc) {
+          if (fb.revoke) blobUrlRef.current = fb.url;
+          setResolvedSrc(fb.url);
+        }
+      }}
+      className={className}
+    />
+  );
+});
 
 function getDateGroupInfo(iso: string | undefined, lang: LanguageCode): { key: string; label: string } {
   const prevLabel = pickLang(lang, 'Trước đó', 'Earlier', '更早');
@@ -142,6 +191,9 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
   const [imageError, setImageError] = useState(false);
   const [renderGifAsVideo, setRenderGifAsVideo] = useState(false);
   const [imageRetrySeed, setImageRetrySeed] = useState(0);
+  const [stageFallbackSrc, setStageFallbackSrc] = useState<string | null>(null);
+  const stageTriedFallbackRef = useRef(false);
+  const stageFallbackBlobRef = useRef<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -530,6 +582,14 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
   }, [activeItem?.id, activeItem?.src, isSidebarVisible, isMobileRailOpen, mediaFilter]);
 
   useEffect(() => {
+    if (stageFallbackBlobRef.current) {
+      try {
+        URL.revokeObjectURL(stageFallbackBlobRef.current);
+      } catch {}
+      stageFallbackBlobRef.current = null;
+    }
+    stageTriedFallbackRef.current = false;
+    setStageFallbackSrc(null);
     setZoomScale(1.0);
     setRotation(0);
     setPanPos({ x: 0, y: 0 });
@@ -538,6 +598,17 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
     setRenderGifAsVideo(false);
     setImageRetrySeed(0);
   }, [activeItem?.id, activeItem?.src]);
+
+  useEffect(() => {
+    return () => {
+      if (stageFallbackBlobRef.current) {
+        try {
+          URL.revokeObjectURL(stageFallbackBlobRef.current);
+        } catch {}
+        stageFallbackBlobRef.current = null;
+      }
+    };
+  }, []);
 
   const filteredMediaList = useMemo(() => {
     return allMediaItems.filter((item) => {
@@ -899,6 +970,7 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
 
   const currentLangInfo = languages.find((l) => l.code === currentLang) || languages[0];
   const isActiveGif = activeItem ? isGifFile(activeItem.name || activeItem.src, activeItem.mimeType) : false;
+  const effectiveStageImageSrc = stageFallbackSrc || activeItem?.src || '';
 
   const ownerLabel = activeItem?.senderName || userProfile?.displayName || activeItem?.name || t('player.media_viewer');
   const ownerInitial = (ownerLabel.trim().charAt(0) || 'C').toUpperCase();
@@ -926,11 +998,10 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
         }`}
       >
         {thumbSrc ? (
-          <img
+          <RailThumbnailImg
             src={thumbSrc}
             alt={item.name}
-            loading="lazy"
-            referrerPolicy="no-referrer"
+            itemId={item.id}
             className="w-full h-full object-cover"
           />
         ) : (
@@ -1118,6 +1189,14 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          if (stageFallbackBlobRef.current) {
+                            try {
+                              URL.revokeObjectURL(stageFallbackBlobRef.current);
+                            } catch {}
+                            stageFallbackBlobRef.current = null;
+                          }
+                          stageTriedFallbackRef.current = false;
+                          setStageFallbackSrc(null);
                           setImageError(false);
                           setRenderGifAsVideo(false);
                           setImageRetrySeed((s) => s + 1);
@@ -1139,8 +1218,8 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
                   </div>
                 ) : renderGifAsVideo ? (
                   <video
-                    key={`gifvid_${activeItem.src}_${imageRetrySeed}`}
-                    src={activeItem.src}
+                    key={`gifvid_${effectiveStageImageSrc}_${imageRetrySeed}`}
+                    src={effectiveStageImageSrc}
                     autoPlay
                     loop
                     muted
@@ -1160,10 +1239,10 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
                   />
                 ) : (
                   <img
-                    key={`${activeItem.src}_${imageRetrySeed}`}
-                    src={activeItem.src}
+                    key={`${effectiveStageImageSrc}_${imageRetrySeed}`}
+                    src={effectiveStageImageSrc}
                     alt={activeItem.name}
-                    referrerPolicy="no-referrer"
+                    referrerPolicy={getExternalReferrerPolicy(effectiveStageImageSrc)}
                     className="max-h-full max-w-full object-contain transition-transform duration-150 select-none pointer-events-none"
                     style={{
                       transform: `translate(${panPos.x}px, ${panPos.y}px) scale(${zoomScale}) rotate(${rotation}deg)`
@@ -1173,8 +1252,25 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
                       const img = e.currentTarget;
                       setImageLoadedDimensions({ width: img.naturalWidth, height: img.naturalHeight });
                     }}
-                    onError={() => {
-                      if (isActiveGif && !renderGifAsVideo) {
+                    onError={async () => {
+                      if (!stageTriedFallbackRef.current && effectiveStageImageSrc) {
+                        stageTriedFallbackRef.current = true;
+                        const fb = await resolveMediaFallbackUrl(effectiveStageImageSrc, activeItem.id);
+                        if (fb?.url && fb.url !== effectiveStageImageSrc) {
+                          if (stageFallbackBlobRef.current) {
+                            try {
+                              URL.revokeObjectURL(stageFallbackBlobRef.current);
+                            } catch {}
+                            stageFallbackBlobRef.current = null;
+                          }
+                          if (fb.revoke) {
+                            stageFallbackBlobRef.current = fb.url;
+                          }
+                          setStageFallbackSrc(fb.url);
+                          return;
+                        }
+                      }
+                      if (isActiveGif && !renderGifAsVideo && !effectiveStageImageSrc.includes('api.telegram.org/')) {
                         setRenderGifAsVideo(true);
                       } else {
                         setImageError(true);
@@ -1331,11 +1427,10 @@ export const VideoPlayerPage: React.FC<VideoPlayerPageProps> = ({
                         }`}
                       >
                         {thumbSrc ? (
-                          <img
+                          <RailThumbnailImg
                             src={thumbSrc}
                             alt={item.name}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
+                            itemId={item.id}
                             className="w-full h-full object-cover pointer-events-none"
                           />
                         ) : (

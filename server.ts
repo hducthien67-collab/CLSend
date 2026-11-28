@@ -4766,25 +4766,40 @@ exit
     return res.send(`google-site-verification: ${filename}`);
   });
 
+  const applyDistStaticCacheHeaders = (res: express.Response, filePath: string) => {
+    const baseName = path.basename(filePath);
+    if (
+      filePath.endsWith('.html') ||
+      baseName === 'sw.js' ||
+      baseName === 'registerSW.js' ||
+      baseName === 'manifest.webmanifest' ||
+      baseName === 'manifest.json' ||
+      /^workbox-.*\.js$/i.test(baseName)
+    ) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+    }
+  };
+
   // Vite middleware in development vs Static SPA in production
   if (isProduction) {
     app.use(express.static(distPath, {
-      maxAge: '1y',
-      immutable: true,
+      maxAge: 0,
       index: false,
-      setHeaders: (res, filePath) => {
-        if (filePath.endsWith('.html') || filePath.endsWith('manifest.webmanifest')) {
-          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
-        } else {
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        }
-      }
+      setHeaders: applyDistStaticCacheHeaders
     }));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api')) {
         return next();
       }
-      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       return res.sendFile(distIndex);
     });
   } else {
@@ -4806,7 +4821,10 @@ exit
           template = await vite.transformIndexHtml(req.originalUrl, template);
           const suppressor = `<script>(function(){var orig=console.error;console.error=function(){var s=Array.prototype.slice.call(arguments).map(function(a){return (a&&(a.stack||a.message))||String(a);}).join(' ');if(s.indexOf('WebSocket')!==-1||s.indexOf('closed without opened')!==-1||s.indexOf('@vite/client')!==-1)return;orig.apply(console,arguments);};})();</script>`;
           template = template.replace(/<head\b[^>]*>/i, m => m + suppressor);
-          res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+          res.status(200).set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }).end(template);
         } catch (e) {
           vite.ssrFixStacktrace(e as Error);
           next(e);
@@ -4815,10 +4833,17 @@ exit
     } catch (viteErr) {
       console.warn('Vite dev middleware failed to load, fallback to static serve:', viteErr);
       if (fs.existsSync(distPath)) {
-        app.use(express.static(distPath));
+        app.use(express.static(distPath, {
+          maxAge: 0,
+          index: false,
+          setHeaders: applyDistStaticCacheHeaders
+        }));
       }
       app.get('*', (req, res, next) => {
         if (req.path.startsWith('/api')) return next();
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
         if (fs.existsSync(distIndex)) {
           return res.sendFile(distIndex);
         }

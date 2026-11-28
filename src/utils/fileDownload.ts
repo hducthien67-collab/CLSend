@@ -11,6 +11,7 @@
 import { isSafeDownloadUrl, sanitizeFilename } from './fileSecurity';
 import { getFileBlobLocally, storeFileBlobLocally } from './idbStorage';
 import { pickActiveLang } from '../context/LanguageContext';
+import { extractTelegramParamsFromUrl, resolveDirectTelegramFileUrl } from './telegramStorage';
 
 // Global toast listener registry for download feedback
 type DownloadToastCallback = (msg: { text: string; type: 'info' | 'success' | 'error' }) => void;
@@ -246,6 +247,74 @@ function normalizeDownloadSourceUrl(source: string, safeFileName: string): {
     : resolvedSource;
 
   return { fetchUrl, telegramOriginalUrl, cacheKey };
+}
+
+/**
+ * Resolves a client-side fallback source URL when an inline `<img>` or `<video>` fails to load
+ * (e.g. HTTP 403 from a preview gateway on `/api/telegram/download`).
+ * Checks IndexedDB cache first, then storage `?proxy=1`, then Telegram direct `getFile` CDN URL.
+ */
+export async function resolveMediaFallbackUrl(
+  srcUrl: string,
+  itemId?: string
+): Promise<{ url: string; revoke?: boolean } | null> {
+  if (!srcUrl || srcUrl.startsWith('data:') || srcUrl.startsWith('blob:')) return null;
+
+  const candidateKeys: string[] = [];
+  if (itemId) candidateKeys.push(itemId);
+
+  try {
+    const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+    const u = new URL(srcUrl, baseOrigin);
+    const tgFileId = u.searchParams.get('fileId') || u.searchParams.get('file_id');
+    if (tgFileId) candidateKeys.push(tgFileId);
+
+    if (u.pathname.includes('/api/files/view/')) {
+      const id = u.pathname.split('/api/files/view/')[1];
+      if (id) candidateKeys.push(id);
+    } else if (u.pathname.includes('/api/files/download/')) {
+      const id = u.pathname.split('/api/files/download/')[1];
+      if (id) candidateKeys.push(id);
+    } else if (u.pathname.includes('/api/storage/view/')) {
+      const id = u.pathname.split('/api/storage/view/')[1];
+      if (id) candidateKeys.push(id);
+    } else if (u.pathname.includes('/api/storage/download/')) {
+      const id = u.pathname.split('/api/storage/download/')[1];
+      if (id) candidateKeys.push(id);
+    }
+  } catch {}
+
+  for (const key of Array.from(new Set(candidateKeys.filter(Boolean)))) {
+    try {
+      const cachedBlob = await getFileBlobLocally(key);
+      if (cachedBlob && cachedBlob.size > 0) {
+        const probe = await inspectDownloadedPayload(cachedBlob, '');
+        if (probe.kind === 'valid') {
+          return { url: URL.createObjectURL(cachedBlob), revoke: true };
+        }
+      }
+    } catch {}
+  }
+
+  if (
+    (srcUrl.includes('/api/storage/view/') || srcUrl.includes('/api/files/view/')) &&
+    !srcUrl.includes('proxy=1')
+  ) {
+    return {
+      url: `${srcUrl}${srcUrl.includes('?') ? '&' : '?'}proxy=1`,
+      revoke: false
+    };
+  }
+
+  const tgParams = extractTelegramParamsFromUrl(srcUrl);
+  if (tgParams) {
+    const resolved = await resolveDirectTelegramFileUrl(tgParams.fileId, tgParams.botToken);
+    if (resolved && resolved.directUrl && !resolved.isLikelyManifest) {
+      return { url: resolved.directUrl, revoke: false };
+    }
+  }
+
+  return null;
 }
 
 async function fetchWithTimeout(
@@ -1055,6 +1124,21 @@ export async function downloadFileSafely(
           'success'
         );
         return true;
+      }
+
+      // If `/api/telegram/download?fileId=...&botToken=...` failed (e.g. preview proxy HTTP 403), resolve direct Telegram CDN URL via getFile
+      const tgParams = extractTelegramParamsFromUrl(fetchUrl);
+      if (tgParams) {
+        const resolved = await resolveDirectTelegramFileUrl(tgParams.fileId, tgParams.botToken);
+        if (resolved && resolved.directUrl && !resolved.isLikelyManifest) {
+          triggerBrowserSaveHref(resolved.directUrl, safeFileName, 0);
+          if (onProgress) onProgress('completed');
+          notifyDownload(
+            pickActiveLang('Đang tải về "{name}" trực tiếp từ Telegram!', 'Downloading "{name}" directly from Telegram!', '正在从 Telegram 直接下载“{name}”！').replace('{name}', safeFileName),
+            'success'
+          );
+          return true;
+        }
       }
 
       throw fetchErr;

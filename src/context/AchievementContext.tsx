@@ -18,7 +18,9 @@ import {
   syncRetroactiveAchievements,
 } from '../utils/achievements';
 import {
+  AchievementLevelInfo,
   AchievementProgressOverride,
+  computeAchievementLevel,
   resolveAchievements100,
 } from '../data/achievements100';
 import { isDevUser } from '../utils/devModeration';
@@ -35,6 +37,8 @@ interface AchievementContextType {
   achievementStats: AchievementStats;
   achievements100Progress: Record<string, AchievementProgressOverride>;
   unlocked100Count: number;
+  earned100Xp: number;
+  achievementLevel: AchievementLevelInfo;
   isWebAdmin: boolean;
   isVerified: boolean;
   isDev: boolean;
@@ -192,8 +196,21 @@ export const AchievementProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return merged;
   }, [liveUserDoc?.achievements100Progress, liveUserDoc?.achievements100Version, userProfile?.achievements100Progress, (userProfile as any)?.achievements100Version]);
 
-  const unlocked100Count = useMemo(() => {
-    return resolveAchievements100(achievements100Progress).filter((a) => a.isUnlocked).length;
+  const { unlocked100Count, earned100Xp, achievementLevel } = useMemo(() => {
+    const list = resolveAchievements100(achievements100Progress);
+    let unlocked = 0;
+    let xp = 0;
+    for (const item of list) {
+      if (item.isUnlocked) {
+        unlocked += 1;
+        xp += item.xp;
+      }
+    }
+    return {
+      unlocked100Count: unlocked,
+      earned100Xp: xp,
+      achievementLevel: computeAchievementLevel(xp),
+    };
   }, [achievements100Progress]);
 
   // Listen to local activity unlock events immediately
@@ -337,6 +354,8 @@ export const AchievementProvider: React.FC<{ children: React.ReactNode }> = ({ c
       achievementStats,
       achievements100Progress,
       unlocked100Count,
+      earned100Xp,
+      achievementLevel,
       isWebAdmin,
       isVerified,
       isDev,
@@ -344,7 +363,7 @@ export const AchievementProvider: React.FC<{ children: React.ReactNode }> = ({ c
       dismissToast,
       equipFromToast,
     }),
-    [unlockedBadgeIds, achievementStats, achievements100Progress, unlocked100Count, isWebAdmin, isVerified, isDev, toastQueue, dismissToast, equipFromToast]
+    [unlockedBadgeIds, achievementStats, achievements100Progress, unlocked100Count, earned100Xp, achievementLevel, isWebAdmin, isVerified, isDev, toastQueue, dismissToast, equipFromToast]
   );
 
   return <AchievementContext.Provider value={value}>{children}</AchievementContext.Provider>;
@@ -358,6 +377,8 @@ export const useAchievements = (): AchievementContextType => {
       achievementStats: {},
       achievements100Progress: {},
       unlocked100Count: 0,
+      earned100Xp: 0,
+      achievementLevel: computeAchievementLevel(0),
       isWebAdmin: false,
       isVerified: false,
       isDev: false,

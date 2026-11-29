@@ -67,6 +67,7 @@ import {
   requestSingleAnnouncementTranslation,
 } from './utils/announcements';
 import { readChatUserPreferences } from './utils/chatPreferences';
+import { subscribeUserFriendships } from './utils/friends';
 import { getPageSegments, pushPageRoute, replacePageRoute } from './utils/urlRoute';
 import { AchievementCategory, CATEGORY_ORDER_100 } from './data/achievements100';
 
@@ -587,7 +588,12 @@ function MainApp() {
     const sessionStartTime = Date.now();
     const roomUnsubMap = new Map<string, () => void>();
     const initialRoomMsgIds = new Map<string, string | null>();
+    let acceptedFriendUids = new Set<string>();
     let cancelled = false;
+
+    const unsubFriends = subscribeUserFriendships(db, currentUser.uid, (fState) => {
+      acceptedFriendUids = fState.acceptedFriendUids;
+    });
 
     const clearAllRoomWatchers = () => {
       roomUnsubMap.forEach((unsub) => {
@@ -701,6 +707,22 @@ function MainApp() {
                 const currentPrefs = readChatUserPreferences(currentUser.uid);
                 if (currentPrefs.mutedRoomIds?.includes(room.id)) return;
 
+                // Non-friend DMs go silently to "Chờ" without floating notification bubbles or lag
+                if (room.isDirect) {
+                  const dmPeerUid =
+                    (Array.isArray((room as any).dmParticipantIds)
+                      ? (room as any).dmParticipantIds.find((id: string) => id && id !== currentUser.uid)
+                      : '') ||
+                    (Array.isArray(room.members)
+                      ? room.members.find((m: any) => m.uid && m.uid !== currentUser.uid)?.uid
+                      : '') ||
+                    msg.senderId ||
+                    '';
+                  if (!dmPeerUid || !acceptedFriendUids.has(dmPeerUid)) {
+                    return;
+                  }
+                }
+
                 const isWindowFocused =
                   typeof document !== 'undefined' &&
                   !document.hidden &&
@@ -772,6 +794,7 @@ function MainApp() {
 
     return () => {
       cancelled = true;
+      unsubFriends();
       unsubscribeRooms();
       clearAllRoomWatchers();
     };

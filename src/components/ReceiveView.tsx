@@ -1130,7 +1130,7 @@ const ReceiveViewComponent: React.FC = () => {
                         )}
                         {isUnsafeFile && (
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/40 font-semibold flex items-center gap-1">
-                            <ShieldAlert className="w-3 h-3" /> {pick('Bị chặn (.exe/.apk)', 'Unsafe blocked', '已拦截危险文件')}
+                            <ShieldAlert className="w-3 h-3" /> {pick('Tệp không hợp lệ', 'Unsafe blocked', '已拦截危险文件')}
                           </span>
                         )}
                       </div>

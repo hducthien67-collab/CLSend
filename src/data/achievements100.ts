@@ -239,3 +239,83 @@ export function resolveAchievements100(
     };
   });
 }
+
+export interface AchievementLevelInfo {
+  level: number;
+  rankTier: AchievementTier;
+  titleVi: string;
+  titleEn: string;
+  titleZh: string;
+  totalEarnedXp: number;
+  currentLevelXp: number;
+  xpForNextLevel: number;
+  xpRemaining: number;
+  percentToNext: number;
+  cumulativeXpAtLevelStart: number;
+  nextLevelTotalXp: number;
+}
+
+/**
+ * Escalating RPG-style XP curve so early achievements give steady progress
+ * while higher levels require progressively more XP and don't spike too fast.
+ * Lv.1 -> Lv.2: 120 XP, Lv.2 -> Lv.3: 240 XP, Lv.10 -> Lv.11: 2,230 XP, all 100 (~63,750 XP) -> Lv.22.
+ */
+export function getXpRequiredForNextLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  return Math.round((120 + (safeLevel - 1) * 90 + Math.pow(safeLevel - 1, 1.78) * 26) / 10) * 10;
+}
+
+export function getLevelRankMeta(level: number): {
+  rankTier: AchievementTier;
+  titleVi: string;
+  titleEn: string;
+  titleZh: string;
+} {
+  if (level >= 18) {
+    return { rankTier: 'diamond', titleVi: 'Huyền thoại Kim Cương', titleEn: 'Diamond Legend', titleZh: '钻石传奇' };
+  }
+  if (level >= 13) {
+    return { rankTier: 'platinum', titleVi: 'Bậc thầy Bạch Kim', titleEn: 'Platinum Master', titleZh: '铂金大师' };
+  }
+  if (level >= 9) {
+    return { rankTier: 'gold', titleVi: 'Tinh anh Vàng', titleEn: 'Gold Elite', titleZh: '黄金精英' };
+  }
+  if (level >= 5) {
+    return { rankTier: 'silver', titleVi: 'Chuyên gia Bạc', titleEn: 'Silver Specialist', titleZh: '白银专家' };
+  }
+  return { rankTier: 'bronze', titleVi: 'Tân binh Đồng', titleEn: 'Bronze Explorer', titleZh: '青铜新星' };
+}
+
+export function computeAchievementLevel(totalEarnedXp: number): AchievementLevelInfo {
+  const safeXp = Math.max(0, Math.floor(totalEarnedXp || 0));
+  let level = 1;
+  let cumulative = 0;
+  let req = getXpRequiredForNextLevel(level);
+
+  while (safeXp >= cumulative + req && level < 99) {
+    cumulative += req;
+    level += 1;
+    req = getXpRequiredForNextLevel(level);
+  }
+
+  const currentLevelXp = safeXp - cumulative;
+  const xpRemaining = Math.max(0, req - currentLevelXp);
+  const percentToNext = req > 0 ? Math.min(100, Math.round((currentLevelXp / req) * 100)) : 100;
+  const rank = getLevelRankMeta(level);
+
+  return {
+    level,
+    rankTier: rank.rankTier,
+    titleVi: rank.titleVi,
+    titleEn: rank.titleEn,
+    titleZh: rank.titleZh,
+    totalEarnedXp: safeXp,
+    currentLevelXp,
+    xpForNextLevel: req,
+    xpRemaining,
+    percentToNext,
+    cumulativeXpAtLevelStart: cumulative,
+    nextLevelTotalXp: cumulative + req,
+  };
+}
+

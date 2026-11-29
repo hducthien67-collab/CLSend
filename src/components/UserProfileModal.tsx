@@ -24,6 +24,8 @@ import {
   AlertTriangle,
   Link2,
   MessageCircle,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -41,6 +43,12 @@ import {
 } from '../utils/devModeration';
 import { UserBadgeTag } from '../utils/badges';
 import { setUserWebAdminRole } from '../utils/achievements';
+import {
+  acceptFriendRequest,
+  getFriendshipDocId,
+  sendFriendRequest,
+  type FriendshipRecord,
+} from '../utils/friends';
 
 interface ProfileUserInput {
   uid?: string;
@@ -137,6 +145,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
   const [isSubmittingMod, setIsSubmittingMod] = useState(false);
   const [isUpdatingWebAdmin, setIsUpdatingWebAdmin] = useState(false);
   const [modFeedback, setModFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [friendshipDoc, setFriendshipDoc] = useState<FriendshipRecord | null>(null);
+  const [isUpdatingFriend, setIsUpdatingFriend] = useState(false);
 
   const isCurrentDev = isDevUser(currentUser?.email);
   const targetUid = (user?.uid || user?.id || '').trim();
@@ -153,7 +163,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
     setConfirmPendingAction(null);
     setBanReason('');
     setModFeedback(null);
+    setFriendshipDoc(null);
   }, [targetUid]);
+
+  useEffect(() => {
+    if (!shouldRender || !currentUser?.uid || !targetUid) return;
+    const pairId = getFriendshipDocId(currentUser.uid, targetUid);
+    const unsubFriend = onSnapshot(
+      doc(db, 'friendships', pairId),
+      (snap) => {
+        if (snap.exists()) {
+          setFriendshipDoc({ id: snap.id, ...(snap.data() as any) });
+        } else {
+          setFriendshipDoc(null);
+        }
+      },
+      () => {}
+    );
+    return () => unsubFriend();
+  }, [shouldRender, currentUser?.uid, targetUid]);
 
   // 1. Live Firestore subscription for user profile + presence
   useEffect(() => {
@@ -1072,6 +1100,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {currentUser?.uid && targetUid && (() => {
+                const isFriend = friendshipDoc?.status === 'accepted';
+                const isIncoming = friendshipDoc?.status === 'pending' && friendshipDoc.recipientId === currentUser.uid;
+                const isOutgoing = friendshipDoc?.status === 'pending' && friendshipDoc.requesterId === currentUser.uid;
+                if (isFriend) {
+                  return (
+                    <span className="px-2.5 py-1.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold text-xs rounded-lg flex items-center gap-1 whitespace-nowrap">
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>{pick('Bạn bè', 'Friends', '好友')}</span>
+                    </span>
+                  );
+                }
+                if (isIncoming) {
+                  return (
+                    <button
+                      type="button"
+                      disabled={isUpdatingFriend}
+                      onClick={async () => {
+                        setIsUpdatingFriend(true);
+                        try {
+                          await acceptFriendRequest(db, currentUser.uid, targetUid);
+                        } finally {
+                          setIsUpdatingFriend(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold text-xs rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>{pick('Chấp nhận', 'Accept', '同意')}</span>
+                    </button>
+                  );
+                }
+                if (isOutgoing) {
+                  return (
+                    <span className="px-2.5 py-1.5 bg-slate-800 text-slate-300 border border-slate-700 font-semibold text-xs rounded-lg whitespace-nowrap">
+                      {pick('Đã gửi mời', 'Requested', '已发送')}
+                    </span>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    disabled={isUpdatingFriend}
+                    onClick={async () => {
+                      setIsUpdatingFriend(true);
+                      try {
+                        await sendFriendRequest(db, currentUser.uid, targetUid, friendshipDoc);
+                      } finally {
+                        setIsUpdatingFriend(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold text-xs rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>{pick('Kết bạn', 'Add Friend', '加好友')}</span>
+                  </button>
+                );
+              })()}
               {onStartDirectMessage && targetUid && (
                 <button
                   type="button"

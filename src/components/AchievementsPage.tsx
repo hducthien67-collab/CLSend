@@ -20,7 +20,7 @@ export const AchievementsPage: React.FC<AchievementsPageProps> = ({
   onCategoryChange,
 }) => {
   const { currentLang } = useLanguage();
-  const { unlocked100Count } = useAchievements();
+  const { unlocked100Count, achievementLevel } = useAchievements();
   const pick = (vi: string, en: string, zh: string) => pickLang(currentLang, vi, en, zh);
 
   const externalHref =
@@ -60,7 +60,8 @@ export const AchievementsPage: React.FC<AchievementsPageProps> = ({
                 <span className="font-bold text-sm text-white truncate">{ACHIEVEMENTS_APP_TITLE}</span>
               </div>
               <p className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
-                {unlocked100Count}/{ACHIEVEMENTS_TOTAL_COUNT} {pick('đã mở khóa', 'unlocked', '已解锁')}
+                Lv.{achievementLevel.level} · {unlocked100Count}/{ACHIEVEMENTS_TOTAL_COUNT}{' '}
+                {pick('đã mở khóa', 'unlocked', '已解锁')}
               </p>
             </div>
           </div>

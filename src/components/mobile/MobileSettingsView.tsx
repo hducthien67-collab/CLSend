@@ -136,7 +136,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     [languages, messageLang]
   );
   const isDev = isDevUser(currentUser?.email);
-  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count } = useAchievements();
+  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count, achievementLevel } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
   const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
 
@@ -1078,7 +1078,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                         <div className="text-sm font-semibold text-white flex items-center gap-2">
                           <span>{pick('Thành tựu', 'Achievements', '成就')}</span>
                           <span className="text-xs font-mono text-amber-300 tabular-nums">
-                            {unlocked100Count}/100
+                            Lv.{achievementLevel.level} · {unlocked100Count}/100
                           </span>
                         </div>
                         <div className="text-xs text-slate-400 truncate">

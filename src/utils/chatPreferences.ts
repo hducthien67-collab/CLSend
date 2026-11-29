@@ -367,6 +367,7 @@ export function resolveDirectPeer(
 export interface DirectPeerInput {
   uid: string;
   displayName: string;
+  username?: string;
   email?: string;
   avatarUrl?: string;
   avatarColor?: string;

@@ -71,8 +71,10 @@ import {
   BellOff,
   EyeOff,
   UserPlus,
+  UserCheck,
   Shield,
-  Bell
+  Bell,
+  Clock
 } from 'lucide-react';
 import { CloudDrivePickerModal } from '../CloudDrivePickerModal';
 import { CloudDriveFile } from '../../types';
@@ -123,8 +125,20 @@ import {
   useChatUserPreferences,
   resolveDirectPeer,
   openOrCreateDirectRoom,
+  writeChatUserPreferences,
   DirectPeerInput,
 } from '../../utils/chatPreferences';
+import {
+  subscribeUserFriendships,
+  sendFriendRequest,
+  acceptFriendRequest,
+  declineOrCancelFriendship,
+  getDirectRoomPeerUid,
+  isWaitingDirectRoom,
+  type FriendshipRecord,
+  type FriendshipSnapshotState,
+} from '../../utils/friends';
+import { CreateRoomInviteModal } from '../CreateRoomInviteModal';
 import { triggerIncomingChatMessageNotification } from '../../utils/tabNotification';
 import {
   sendDesktopMessageNotification,
@@ -136,8 +150,6 @@ import {
   DESKTOP_NOTIFY_CHANGE_EVENT,
   DesktopNotificationPermissionState,
 } from '../../utils/desktopNotification';
-
-const ROOM_PRESET_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#6366f1'];
 
 const mobileTextMessageCleanCache = new Map<string, string>();
 function getCachedCleanMessageText(rawText: string, shouldCensor = true): string {
@@ -236,6 +248,8 @@ interface MobileChatMessageFeedProps {
   onDeleteMessage: (msgId: string) => void;
   onReportMessage: (msg: ChatMessage) => void;
   onOpenUserProfile: (profileUser: any) => void;
+  dmFriendship?: FriendshipRecord | null;
+  isDmFriend?: boolean;
 }
 
 interface MobileChatMessageItemProps {
@@ -747,12 +761,66 @@ const MobileChatMessageFeed = React.memo<MobileChatMessageFeedProps>(({
   onDeleteMessage,
   onReportMessage,
   onOpenUserProfile,
+  dmFriendship,
+  isDmFriend = false,
 }) => {
   const pick = <T = string,>(vi: T, en: T, zh?: T): T => pickLang(currentLang, vi, en, zh);
   const isCurrentUserDev = isDevUser(currentUserEmail);
   const isCurrentWebAdmin = Boolean(userProfileIsWebAdmin && !isCurrentUserDev);
   const isPublicRoomFeed = Boolean(activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true));
   const selfDisplayName = memberNamesMap[currentUserUid || ''] || userProfileDisplayName || currentUserDisplayName || settingsDeviceName || pick('Bạn', 'You', '你');
+
+  const getMsgMs = (m: ChatMessage) => {
+    if (typeof m.timestamp === 'number' && m.timestamp > 0) return m.timestamp;
+    if (m.createdAt) {
+      const parsed = new Date(m.createdAt).getTime();
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+    return 0;
+  };
+
+  const isDirectDm = Boolean(activeRoom?.isDirect);
+  const dmAcceptedAtMs =
+    isDirectDm && dmFriendship?.status === 'accepted' && dmFriendship.acceptedAt
+      ? new Date(dmFriendship.acceptedAt).getTime()
+      : 0;
+  const dmRoomCreatedMs = activeRoom?.createdAt ? new Date(activeRoom.createdAt).getTime() : 0;
+  const hasPreAcceptMessages =
+    dmAcceptedAtMs > 0 &&
+    visibleMessages.some((m) => {
+      const tMs = getMsgMs(m);
+      return tMs > 0 && tMs <= dmAcceptedAtMs;
+    });
+  const showWaitingFriendDivider =
+    isDirectDm &&
+    (!isDmFriend ||
+      hasPreAcceptMessages ||
+      (dmAcceptedAtMs > 0 && (dmRoomCreatedMs === 0 || dmAcceptedAtMs >= dmRoomCreatedMs - 2000)));
+  const showAcceptedFriendDivider = isDirectDm && isDmFriend;
+
+  let acceptedDividerInsertIndex = 0;
+  if (showAcceptedFriendDivider && visibleMessages.length > 0) {
+    if (dmAcceptedAtMs > 0) {
+      const idx = visibleMessages.findIndex((m) => getMsgMs(m) > dmAcceptedAtMs);
+      acceptedDividerInsertIndex = idx === -1 ? visibleMessages.length : idx;
+    } else {
+      acceptedDividerInsertIndex = 0;
+    }
+  }
+
+  const waitingFriendDividerEl = showWaitingFriendDivider ? (
+    <div className="py-2 text-center text-[11px] text-amber-300/90 font-medium select-none border-b border-slate-800/60 mb-2 flex items-center justify-center gap-1.5">
+      <Clock className="w-3 h-3 text-amber-400" />
+      <span>{pick('Chờ kết bạn', 'Waiting for friend acceptance', '等待好友确认')}</span>
+    </div>
+  ) : null;
+
+  const acceptedFriendDividerEl = showAcceptedFriendDivider ? (
+    <div className="py-2 text-center text-[11px] text-emerald-400/90 font-medium select-none border-b border-slate-800/60 mb-2 flex items-center justify-center gap-1.5">
+      <UserCheck className="w-3 h-3 text-emerald-400" />
+      <span>{pick('Đã kết bạn', 'Connected as friends', '已成为好友')}</span>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -783,6 +851,9 @@ const MobileChatMessageFeed = React.memo<MobileChatMessageFeedProps>(({
           <span>{t('chat.reached_beginning')}</span>
         </div>
       ) : null}
+
+      {waitingFriendDividerEl}
+      {showAcceptedFriendDivider && visibleMessages.length === 0 && acceptedFriendDividerEl}
 
       {/* Shimmer Skeleton on Uncached Room Initial Fetch */}
       {isInitialLoadingMessages && visibleMessages.length === 0 ? (
@@ -827,38 +898,44 @@ const MobileChatMessageFeed = React.memo<MobileChatMessageFeedProps>(({
         const senderMappedName = memberNamesMap[msg.senderId] || memberNamesMap[msg.senderDevice];
 
         return (
-          <MobileChatMessageItem
-            key={msg.id || `m_${index}`}
-            msg={msg}
-            showDateHeader={showDateHeader}
-            activeRoomId={activeRoomId}
-            roomOwnerId={activeRoom?.ownerId}
-            roomCreatedBy={activeRoom?.createdBy}
-            currentUserUid={currentUserUid}
-            currentUserPhotoURL={currentUserPhotoURL}
-            selfDisplayName={selfDisplayName}
-            userProfileAvatarUrl={userProfileAvatarUrl}
-            userProfileAvatarColor={userProfileAvatarColor}
-            userProfileEquippedBadgeId={userProfileEquippedBadgeId}
-            settingsAvatarUrl={settingsAvatarUrl}
-            settingsAvatarColor={settingsAvatarColor}
-            settingsEquippedBadgeId={settingsEquippedBadgeId}
-            senderMeta={senderMeta}
-            senderMappedName={senderMappedName}
-            isCurrentUserDev={isCurrentUserDev}
-            isCurrentWebAdmin={isCurrentWebAdmin}
-            isPublicRoomFeed={isPublicRoomFeed}
-            blockExternalShare={Boolean(activeRoom?.blockExternalShare)}
-            roomMediaGalleryRef={roomMediaGalleryRef}
-            currentLang={currentLang}
-            roomTranslationEnabled={roomTranslationEnabled}
-            roomTranslationLang={roomTranslationLang}
-            onDeleteMessage={onDeleteMessage}
-            onReportMessage={onReportMessage}
-            onOpenUserProfile={onOpenUserProfile}
-          />
+          <React.Fragment key={msg.id || `m_${index}`}>
+            {showAcceptedFriendDivider && acceptedDividerInsertIndex === index && acceptedFriendDividerEl}
+            <MobileChatMessageItem
+              msg={msg}
+              showDateHeader={showDateHeader}
+              activeRoomId={activeRoomId}
+              roomOwnerId={activeRoom?.ownerId}
+              roomCreatedBy={activeRoom?.createdBy}
+              currentUserUid={currentUserUid}
+              currentUserPhotoURL={currentUserPhotoURL}
+              selfDisplayName={selfDisplayName}
+              userProfileAvatarUrl={userProfileAvatarUrl}
+              userProfileAvatarColor={userProfileAvatarColor}
+              userProfileEquippedBadgeId={userProfileEquippedBadgeId}
+              settingsAvatarUrl={settingsAvatarUrl}
+              settingsAvatarColor={settingsAvatarColor}
+              settingsEquippedBadgeId={settingsEquippedBadgeId}
+              senderMeta={senderMeta}
+              senderMappedName={senderMappedName}
+              isCurrentUserDev={isCurrentUserDev}
+              isCurrentWebAdmin={isCurrentWebAdmin}
+              isPublicRoomFeed={isPublicRoomFeed}
+              blockExternalShare={Boolean(activeRoom?.blockExternalShare)}
+              roomMediaGalleryRef={roomMediaGalleryRef}
+              currentLang={currentLang}
+              roomTranslationEnabled={roomTranslationEnabled}
+              roomTranslationLang={roomTranslationLang}
+              onDeleteMessage={onDeleteMessage}
+              onReportMessage={onReportMessage}
+              onOpenUserProfile={onOpenUserProfile}
+            />
+          </React.Fragment>
         );
       })}
+      {showAcceptedFriendDivider &&
+        visibleMessages.length > 0 &&
+        acceptedDividerInsertIndex >= visibleMessages.length &&
+        acceptedFriendDividerEl}
     </>
   );
 });
@@ -968,7 +1045,18 @@ export const MobileChatView: React.FC = () => {
   const { prefs: chatPrefs } = useChatUserPreferences(currentUser?.uid);
   const mutedRoomIdsRef = useRef<string[]>([]);
   mutedRoomIdsRef.current = chatPrefs.mutedRoomIds;
-  const [sidebarFilter, setSidebarFilter] = useState<'all' | 'groups' | 'direct'>('all');
+  const [friendshipState, setFriendshipState] = useState<FriendshipSnapshotState>({
+    friendships: [],
+    acceptedFriendUids: new Set(),
+    incomingPending: [],
+    incomingPendingUids: new Set(),
+    outgoingPendingUids: new Set(),
+    byPeerUid: {},
+  });
+  const acceptedFriendUidsRef = useRef<Set<string>>(new Set());
+  acceptedFriendUidsRef.current = friendshipState.acceptedFriendUids;
+  const [friendBusyUid, setFriendBusyUid] = useState<string | null>(null);
+  const [sidebarFilter, setSidebarFilter] = useState<'all' | 'groups' | 'direct' | 'waiting'>('all');
   const [showHiddenRooms, setShowHiddenRooms] = useState(false);
   const [showNewDmModal, setShowNewDmModal] = useState(false);
   const [dmDirectorySearch, setDmDirectorySearch] = useState('');
@@ -989,12 +1077,6 @@ export const MobileChatView: React.FC = () => {
 
   // Room Create & Join state
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newRoomName, setNewRoomName] = useState('');
-  const [newRoomMode, setNewRoomMode] = useState<'public' | 'private'>('public');
-  const [newRoomAvatar, setNewRoomAvatar] = useState('');
-  const [newRoomColor, setNewRoomColor] = useState('#10b981');
-  const [showJoinModal, setShowJoinModal] = useState(false);
-  const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [roomSearchQuery, setRoomSearchQuery] = useState('');
   const [isCloudPickerOpen, setIsCloudPickerOpen] = useState(false);
@@ -1005,7 +1087,6 @@ export const MobileChatView: React.FC = () => {
   const feedContentRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
-  const avatarInputRef = useRef<HTMLInputElement>(null);
   const isFirstLoadRef = useRef(true);
 
   const activeRoom = useMemo(() => {
@@ -1269,6 +1350,7 @@ export const MobileChatView: React.FC = () => {
           directory.push({
             uid,
             displayName,
+            username: data.username || '',
             email: data.email || '',
             avatarUrl,
             avatarColor,
@@ -1290,6 +1372,11 @@ export const MobileChatView: React.FC = () => {
       unsubUsers();
     };
   }, [rebuildMemberMaps]);
+
+  useEffect(() => {
+    const unsub = subscribeUserFriendships(db, currentUser?.uid, setFriendshipState);
+    return () => unsub();
+  }, [currentUser?.uid]);
 
   // Listen to available chat rooms
   useEffect(() => {
@@ -1648,41 +1735,52 @@ export const MobileChatView: React.FC = () => {
         );
 
         if (externalCount > 0 && !mutedRoomIdsRef.current.includes(targetRoomId)) {
-          if (soundEnabledRef.current) {
-            playReceiveSound();
-          }
-          if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
-            triggerIncomingChatMessageNotification(externalCount);
-            if (latestExternalMsg) {
-              const extMsg = latestExternalMsg as ChatMessage;
-              const targetRoom = roomsRef.current.find((r) => r.id === targetRoomId);
-              const isProtectedRoom = Boolean(targetRoom?.blockExternalShare);
-              const senderLabel =
-                (extMsg.senderId && memberNamesMapRef.current[extMsg.senderId]) ||
-                extMsg.senderName ||
-                pick('Người dùng', 'User', '用户');
-              const roomTitle =
-                targetRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID
-                  ? getAnnouncementRoomTitle(currentLang)
-                  : targetRoom?.isDirect
-                  ? undefined
-                  : targetRoom?.name;
-              let previewBody = '';
-              if (isProtectedRoom) {
-                previewBody = pick('Đã gửi một tin nhắn mới', 'Sent a new message', '发送了一条新消息');
-              } else if (extMsg.text) {
-                previewBody = unwrapSecureBase64Message(extMsg.text);
-              } else if (extMsg.attachments && extMsg.attachments.length > 0) {
-                previewBody = pick('Đã gửi {count} tệp đính kèm', 'Sent {count} attachment(s)', '发送了 {count} 个附件').replace('{count}', String(extMsg.attachments.length));
+          const targetRoomForNotify = roomsRef.current.find((r) => r.id === targetRoomId);
+          const isUnacceptedDirect = Boolean(
+            targetRoomForNotify?.isDirect &&
+              (() => {
+                const peerUid = getDirectRoomPeerUid(targetRoomForNotify, currentUser?.uid);
+                return !peerUid || !acceptedFriendUidsRef.current.has(peerUid);
+              })()
+          );
+
+          if (!isUnacceptedDirect) {
+            if (soundEnabledRef.current) {
+              playReceiveSound();
+            }
+            if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
+              triggerIncomingChatMessageNotification(externalCount);
+              if (latestExternalMsg) {
+                const extMsg = latestExternalMsg as ChatMessage;
+                const targetRoom = targetRoomForNotify;
+                const isProtectedRoom = Boolean(targetRoom?.blockExternalShare);
+                const senderLabel =
+                  (extMsg.senderId && memberNamesMapRef.current[extMsg.senderId]) ||
+                  extMsg.senderName ||
+                  pick('Người dùng', 'User', '用户');
+                const roomTitle =
+                  targetRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID
+                    ? getAnnouncementRoomTitle(currentLang)
+                    : targetRoom?.isDirect
+                    ? undefined
+                    : targetRoom?.name;
+                let previewBody = '';
+                if (isProtectedRoom) {
+                  previewBody = pick('Đã gửi một tin nhắn mới', 'Sent a new message', '发送了一条新消息');
+                } else if (extMsg.text) {
+                  previewBody = unwrapSecureBase64Message(extMsg.text);
+                } else if (extMsg.attachments && extMsg.attachments.length > 0) {
+                  previewBody = pick('Đã gửi {count} tệp đính kèm', 'Sent {count} attachment(s)', '发送了 {count} 个附件').replace('{count}', String(extMsg.attachments.length));
+                }
+                sendDesktopMessageNotification({
+                  senderName: senderLabel,
+                  text: previewBody,
+                  roomName: roomTitle,
+                  roomId: targetRoomId,
+                  messageId: extMsg.id,
+                  isDirect: Boolean(targetRoom?.isDirect),
+                });
               }
-              sendDesktopMessageNotification({
-                senderName: senderLabel,
-                text: previewBody,
-                roomName: roomTitle,
-                roomId: targetRoomId,
-                messageId: extMsg.id,
-                isDirect: Boolean(targetRoom?.isDirect),
-              });
             }
           }
         }
@@ -1903,6 +2001,12 @@ export const MobileChatView: React.FC = () => {
       });
 
       const docRef = await addDoc(collection(db, 'rooms', activeRoomId, 'messages'), payload);
+      if (activeRoom?.isDirect) {
+        updateDoc(doc(db, 'rooms', activeRoomId), {
+          lastMessageSenderId: currentUser.uid,
+          lastMessageAt: nowIso,
+        }).catch(() => {});
+      }
 
       trackAchievementActivity(currentUser.uid, 'message', 1, {
         isDev,
@@ -2268,6 +2372,12 @@ export const MobileChatView: React.FC = () => {
         serverTimestamp: serverTimestamp(),
       });
       await addDoc(collection(db, 'rooms', activeRoomId, 'messages'), payload);
+      if (activeRoom?.isDirect) {
+        updateDoc(doc(db, 'rooms', activeRoomId), {
+          lastMessageSenderId: currentUser.uid,
+          lastMessageAt: nowIso,
+        }).catch(() => {});
+      }
       trackAchievementActivity(currentUser.uid, 'gif', 1, {
         isDev,
         isWebAdmin: myIsWebAdmin,
@@ -2340,69 +2450,10 @@ export const MobileChatView: React.FC = () => {
     }
   };
 
-  const handleCreateRoom = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser || !newRoomName.trim()) return;
-
-    const isPrivate = true;
-    const randomCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const roomId = `room-${Date.now()}`;
-
-    const isCreatorDev = isDevUser(currentUser.email);
-    const isCreatorWebAdmin = !isCreatorDev && Boolean(userProfile?.isWebAdmin);
-    const creatorMember: RoomMember = {
-      uid: currentUser.uid,
-      displayName: userProfile?.displayName || currentUser.displayName || pick('Trưởng phòng', 'Room Owner', '房主'),
-      deviceName: settings.deviceName,
-      avatarColor: settings.avatarColor || '#10b981',
-      role: 'owner',
-      joinedAt: new Date().toISOString(),
-      email: currentUser.email || '',
-      isDev: isCreatorDev,
-      isWebAdmin: isCreatorWebAdmin,
-    };
-
-    try {
-      const roomPayload: ChatRoom = {
-        id: roomId,
-        name: newRoomName.trim(),
-        code: randomCode,
-        isPrivate: isPrivate,
-        createdBy: currentUser.uid,
-        createdByName: userProfile?.displayName || pick('Người dùng', 'User', '用户'),
-        ownerId: currentUser.uid,
-        ownerName: userProfile?.displayName || currentUser.displayName || pick('Trưởng phòng', 'Room Owner', '房主'),
-        avatar: newRoomAvatar || '',
-        avatarColor: newRoomColor || '#10b981',
-        createdAt: new Date().toISOString(),
-        description: isPrivate 
-          ? pick('Phòng riêng tư (Nhập mã ID để vào)', 'Private room (Enter ID code to join)', '私密房间（输入 ID 代码加入）')
-          : pick('Phòng cộng đồng (Tự do tham gia)', 'Community room (Open to join)', '社区房间（自由加入）'),
-        members: [creatorMember],
-        membersCount: 1
-      };
-
-      await setDoc(doc(db, 'rooms', roomId), cleanFirestoreObject(roomPayload));
-      trackAchievementActivity(currentUser.uid, 'room_join_or_create', 1, {
-        isDev: isCreatorDev,
-        isWebAdmin: isCreatorWebAdmin,
-      }).catch(() => {});
-      selectRoom(roomId);
-      setViewMode('chat_feed');
-      setShowCreateModal(false);
-      setNewRoomName('');
-      setNewRoomAvatar('');
-      setNewRoomColor('#10b981');
-    } catch (err) {
-      console.error('Create room error:', err);
-    }
-  };
-
-  const handleJoinByCode = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleJoinRoomByCode = async (rawCode: string, clearSearch = true): Promise<boolean> => {
     setJoinError(null);
-    const code = joinCodeInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    if (!code) return;
+    const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!code) return false;
 
     let found = rooms.find(r => r.code?.toUpperCase() === code || r.id === code);
 
@@ -2454,11 +2505,12 @@ export const MobileChatView: React.FC = () => {
 
       selectRoom(found.id);
       setViewMode('chat_feed');
-      setShowJoinModal(false);
-      setJoinCodeInput('');
-    } else {
-      setJoinError(pick('Không tìm thấy phòng với mã ID này. Vui lòng kiểm tra lại!', 'No room found with this ID code. Please check again!', '未找到对应 ID 代码的房间，请重新检查！'));
+      if (clearSearch) setRoomSearchQuery('');
+      return true;
     }
+
+    setJoinError(pick('Không tìm thấy phòng với mã này.', 'No room found with this code.', '未找到该代码的房间。'));
+    return false;
   };
 
   const handleMobileUserInteraction = (deltaY?: number) => {
@@ -2565,7 +2617,7 @@ export const MobileChatView: React.FC = () => {
     [currentUser, userProfile, settings, rooms, selectRoom]
   );
 
-  const { visibleRooms, hiddenAccessibleCount } = useMemo(() => {
+  const { visibleRooms, hiddenAccessibleCount, waitingRoomsCount, waitingDmPeerUids } = useMemo(() => {
     const accessible = rooms.filter((room) => {
       if (room.isDirect) {
         if (!currentUser?.uid) return false;
@@ -2586,13 +2638,40 @@ export const MobileChatView: React.FC = () => {
       (r) => r.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && hiddenSet.has(r.id)
     ).length;
 
+    const waitingSet = new Set<string>();
+    const waitingPeerUids = new Set<string>();
+    accessible.forEach((r) => {
+      if (
+        isWaitingDirectRoom({
+          room: r,
+          currentUserUid: currentUser?.uid,
+          acceptedFriendUids: friendshipState.acceptedFriendUids,
+          byPeerUid: friendshipState.byPeerUid,
+        })
+      ) {
+        waitingSet.add(r.id);
+        const pUid = getDirectRoomPeerUid(r, currentUser?.uid);
+        if (pUid) waitingPeerUids.add(pUid);
+      }
+    });
+
+    const visibleWaitingCount = accessible.filter(
+      (r) => waitingSet.has(r.id) && !hiddenSet.has(r.id)
+    ).length;
+
     const q = roomSearchQuery.trim().toLowerCase();
     const filtered = accessible.filter((room) => {
       if (!showHiddenRooms && room.id !== PUBLIC_ANNOUNCEMENT_ROOM_ID && hiddenSet.has(room.id)) {
         return false;
       }
-      if (sidebarFilter === 'direct' && !room.isDirect) return false;
-      if (sidebarFilter === 'groups' && room.isDirect) return false;
+      const isWaiting = waitingSet.has(room.id);
+      if (sidebarFilter === 'waiting') {
+        if (!isWaiting) return false;
+      } else {
+        if (isWaiting) return false;
+        if (sidebarFilter === 'direct' && !room.isDirect) return false;
+        if (sidebarFilter === 'groups' && room.isDirect) return false;
+      }
       if (q) {
         const dmPeer = room.isDirect
           ? resolveDirectPeer(room, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames)
@@ -2618,7 +2697,12 @@ export const MobileChatView: React.FC = () => {
       return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     });
 
-    return { visibleRooms: filtered, hiddenAccessibleCount: hiddenCount };
+    return {
+      visibleRooms: filtered,
+      hiddenAccessibleCount: hiddenCount,
+      waitingRoomsCount: visibleWaitingCount,
+      waitingDmPeerUids: waitingPeerUids,
+    };
   }, [
     rooms,
     currentUser?.uid,
@@ -2631,7 +2715,40 @@ export const MobileChatView: React.FC = () => {
     sidebarFilter,
     memberMetaMap,
     memberNamesMap,
+    friendshipState.acceptedFriendUids,
+    friendshipState.byPeerUid,
   ]);
+
+  const unlinkedIncomingRequests = useMemo(
+    () => friendshipState.incomingPending.filter((req) => !waitingDmPeerUids.has(req.requesterId)),
+    [friendshipState.incomingPending, waitingDmPeerUids]
+  );
+
+  const totalWaitingBadgeCount = waitingRoomsCount + unlinkedIncomingRequests.length;
+
+  const unifiedSearchUsers = useMemo(() => {
+    const raw = roomSearchQuery.trim();
+    if (!raw) return [];
+    const q = raw.toLowerCase();
+    const qClean = q.replace(/^@+/, '');
+    return knownUsersDirectory
+      .filter((u) => u.uid && u.uid !== currentUser?.uid)
+      .filter((u) => {
+        const nickname = (chatPrefs.dmNicknames[u.uid] || '').toLowerCase();
+        const displayName = (memberMetaMap[u.uid]?.displayName || u.displayName || '').toLowerCase();
+        const username = (u.username || '').toLowerCase().replace(/^@+/, '');
+        const uid = u.uid.toLowerCase();
+        const email = (u.email || '').toLowerCase();
+        return (
+          displayName.includes(q) ||
+          nickname.includes(q) ||
+          (qClean && username.includes(qClean)) ||
+          uid.includes(q) ||
+          email.includes(q)
+        );
+      })
+      .slice(0, 6);
+  }, [roomSearchQuery, knownUsersDirectory, currentUser?.uid, chatPrefs.dmNicknames, memberMetaMap]);
 
   const activeDmPeer = useMemo(
     () =>
@@ -2639,6 +2756,26 @@ export const MobileChatView: React.FC = () => {
         ? resolveDirectPeer(activeRoom, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames)
         : null,
     [activeRoom, currentUser?.uid, memberMetaMap, memberNamesMap, chatPrefs.dmNicknames]
+  );
+
+  const activeDmPeerUid = useMemo(
+    () => (activeRoom?.isDirect ? getDirectRoomPeerUid(activeRoom, currentUser?.uid) : ''),
+    [activeRoom, currentUser?.uid]
+  );
+
+  const isActiveRoomWaitingDM = useMemo(
+    () =>
+      Boolean(
+        activeRoom?.isDirect &&
+          activeDmPeerUid &&
+          isWaitingDirectRoom({
+            room: activeRoom,
+            currentUserUid: currentUser?.uid,
+            acceptedFriendUids: friendshipState.acceptedFriendUids,
+            byPeerUid: friendshipState.byPeerUid,
+          })
+      ),
+    [activeRoom, activeDmPeerUid, currentUser?.uid, friendshipState.acceptedFriendUids, friendshipState.byPeerUid]
   );
 
   const { visibleMessages, effectiveHasMoreOlder } = useMemo(() => {
@@ -2708,15 +2845,6 @@ export const MobileChatView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setShowJoinModal(true)}
-              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 border border-slate-700 active:scale-95 transition-all"
-              title={pick("Nhập mã phòng", "Enter Room Code", "输入房间代码")}
-            >
-              <Key className="w-3 h-3 text-amber-400" />
-              <span>{pick("Nhập mã", "Join Code", "输入代码")}</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setShowCreateModal(true)}
               className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 shadow-sm active:scale-95 transition-all"
               title={pick("Tạo phòng mới", "Create Room", "创建房间")}
@@ -2727,48 +2855,249 @@ export const MobileChatView: React.FC = () => {
           </div>
         </div>
 
-        {/* Search Bar + Filter Tabs */}
+        {/* Unified Search Bar (Room Code + Add Friend + Search Chats) + Filter Tabs */}
         <div className="px-3 py-2 bg-slate-900/40 border-b border-slate-800/80 space-y-1.5">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (roomSearchQuery.trim()) {
+                handleJoinRoomByCode(roomSearchQuery);
+              }
+            }}
+            className="relative"
+          >
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
             <input
               type="text"
               value={roomSearchQuery}
-              onChange={(e) => setRoomSearchQuery(e.target.value)}
-              placeholder={pick("Tìm kiếm hội thoại, người dùng, mã...", "Search chats, users or ID code...", "按名称、用户或 ID 代码搜索...")}
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+              onChange={(e) => {
+                setRoomSearchQuery(e.target.value);
+                if (joinError) setJoinError(null);
+              }}
+              placeholder={pick("Tìm bạn bè, nhập mã phòng...", "Search friends or room code...", "搜索好友或输入房间码...")}
+              className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
             />
-          </div>
-          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-[10px] font-semibold">
+            {roomSearchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRoomSearchQuery('');
+                  setJoinError(null);
+                }}
+                className="absolute right-2 top-1.5 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </form>
+          {joinError && <p className="text-[11px] text-rose-400">{joinError}</p>}
+
+          <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-[10px] font-semibold">
             {(
               [
-                { id: 'all', label: pick('Tất cả', 'All', '全部') },
-                { id: 'groups', label: pick('Nhóm', 'Groups', '群聊') },
-                { id: 'direct', label: pick('Cá nhân', 'Direct', '私聊') },
+                { id: 'all', label: pick('Tất cả', 'All', '全部'), count: 0 },
+                { id: 'groups', label: pick('Nhóm', 'Groups', '群聊'), count: 0 },
+                { id: 'direct', label: pick('Cá nhân', 'Direct', '私聊'), count: 0 },
+                { id: 'waiting', label: pick('Chờ', 'Waiting', '待确认'), count: totalWaitingBadgeCount },
               ] as const
             ).map((tabItem) => (
               <button
                 key={tabItem.id}
                 type="button"
                 onClick={() => setSidebarFilter(tabItem.id)}
-                className={`py-1 rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`py-1 px-1 rounded-md transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1 ${
                   sidebarFilter === tabItem.id
                     ? 'bg-slate-800 text-white'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {tabItem.label}
+                <span>{tabItem.label}</span>
+                {tabItem.count > 0 && (
+                  <span className="px-1 min-w-[14px] h-3.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9px] font-bold inline-flex items-center justify-center tabular-nums">
+                    {tabItem.count}
+                  </span>
+                )}
               </button>
             ))}
           </div>
         </div>
 
-        {/* Rooms Scroll List - Compact cards with full readable text */}
+        {/* Rooms Scroll List & Unified Search Results */}
         <div className="flex-1 overflow-y-auto no-scrollbar p-2 space-y-1.5">
-          {visibleRooms.length === 0 ? (
+          {roomSearchQuery.trim() && (() => {
+            const cleanedCode = roomSearchQuery.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            const looksLikeRoomCode = cleanedCode.length >= 4 && cleanedCode.length <= 20 && !roomSearchQuery.trim().includes(' ');
+            if (!looksLikeRoomCode && unifiedSearchUsers.length === 0) return null;
+
+            return (
+              <div className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5 mb-2">
+                {looksLikeRoomCode && (
+                  <button
+                    type="button"
+                    onClick={() => handleJoinRoomByCode(cleanedCode)}
+                    className="w-full px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <Key className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="text-[11px] text-slate-200 truncate">
+                        {pick('Vào mã phòng', 'Join code', '加入代码')}{' '}
+                        <strong className="font-mono text-amber-300">{cleanedCode}</strong>
+                      </span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold shrink-0">
+                      {pick('Vào', 'Join', '加入')}
+                    </span>
+                  </button>
+                )}
+
+                {unifiedSearchUsers.map((peer) => {
+                  const isFriend = friendshipState.acceptedFriendUids.has(peer.uid);
+                  const isIncoming = friendshipState.incomingPendingUids.has(peer.uid);
+                  const isOutgoing = friendshipState.outgoingPendingUids.has(peer.uid);
+                  const liveMeta = memberMetaMap[peer.uid];
+                  const peerName = chatPrefs.dmNicknames[peer.uid] || liveMeta?.displayName || peer.displayName;
+                  const peerAvatar = liveMeta?.avatarUrl || peer.avatarUrl;
+                  const peerColor = liveMeta?.avatarColor || peer.avatarColor || '#10b981';
+
+                  return (
+                    <div
+                      key={peer.uid}
+                      className="px-2 py-1.5 rounded-lg bg-slate-950/60 flex items-center justify-between gap-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleStartDirectMessage(peer)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <div
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-white font-bold text-[11px] shrink-0 overflow-hidden"
+                          style={{ backgroundColor: peerColor }}
+                        >
+                          {peerAvatar ? (
+                            <img src={peerAvatar} alt={peerName} className="w-full h-full object-cover" />
+                          ) : (
+                            <span>{(peerName || 'U').charAt(0).toUpperCase()}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-white truncate">{peerName}</p>
+                          {peer.username && (
+                            <p className="text-[9.5px] text-slate-400 font-mono truncate">@{peer.username.replace(/^@+/, '')}</p>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="shrink-0">
+                        {isFriend ? (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                            <UserCheck className="w-3 h-3" />
+                            {pick('Bạn bè', 'Friend', '好友')}
+                          </span>
+                        ) : isIncoming ? (
+                          <button
+                            type="button"
+                            disabled={friendBusyUid === peer.uid}
+                            onClick={async () => {
+                              if (!currentUser?.uid) return;
+                              setFriendBusyUid(peer.uid);
+                              try {
+                                await acceptFriendRequest(db, currentUser.uid, peer.uid);
+                              } finally {
+                                setFriendBusyUid(null);
+                              }
+                            }}
+                            className="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            {pick('Chấp nhận', 'Accept', '同意')}
+                          </button>
+                        ) : isOutgoing ? (
+                          <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] font-medium">
+                            {pick('Đã gửi', 'Sent', '已发送')}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={friendBusyUid === peer.uid}
+                            onClick={async () => {
+                              if (!currentUser?.uid) return;
+                              setFriendBusyUid(peer.uid);
+                              try {
+                                await sendFriendRequest(db, currentUser.uid, peer.uid, friendshipState.byPeerUid[peer.uid]);
+                              } finally {
+                                setFriendBusyUid(null);
+                              }
+                            }}
+                            className="px-2 py-1 rounded bg-sky-600 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            <span>{pick('Kết bạn', 'Add', '加好友')}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {sidebarFilter === 'waiting' && unlinkedIncomingRequests.length > 0 && (
+            <div className="space-y-1.5 mb-2">
+              {unlinkedIncomingRequests.map((req) => {
+                const peerUid = req.requesterId;
+                const peerMeta = memberMetaMap[peerUid];
+                const peerDir = knownUsersDirectory.find((u) => u.uid === peerUid);
+                const peerName = chatPrefs.dmNicknames[peerUid] || peerMeta?.displayName || peerDir?.displayName || pick('Người dùng', 'User', '用户');
+                const peerAvatar = peerMeta?.avatarUrl || peerDir?.avatarUrl;
+                const peerColor = peerMeta?.avatarColor || peerDir?.avatarColor || '#10b981';
+
+                return (
+                  <div
+                    key={req.id}
+                    className="p-2 rounded-xl bg-slate-900/75 border border-amber-500/25 flex items-center gap-2.5"
+                  >
+                    <div
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0 overflow-hidden"
+                      style={{ backgroundColor: peerColor }}
+                    >
+                      {peerAvatar ? (
+                        <img src={peerAvatar} alt={peerName} className="w-full h-full object-cover" />
+                      ) : (
+                        <span>{peerName.charAt(0).toUpperCase()}</span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white truncate">{peerName}</p>
+                      <p className="text-[10px] text-amber-300/90 truncate">{pick('Lời mời kết bạn', 'Friend request', '好友请求')}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => currentUser?.uid && acceptFriendRequest(db, currentUser.uid, peerUid)}
+                        className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        {pick('Kết bạn', 'Accept', '同意')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => currentUser?.uid && declineOrCancelFriendship(db, currentUser.uid, peerUid)}
+                        className="p-1 rounded-lg bg-slate-800 text-slate-400 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {visibleRooms.length === 0 && !(sidebarFilter === 'waiting' && unlinkedIncomingRequests.length > 0) ? (
             <div className="py-10 text-center space-y-2 text-xs text-slate-500">
               <p>
-                {sidebarFilter === 'direct'
+                {sidebarFilter === 'waiting'
+                  ? pick('Không có tin nhắn hay lời mời chờ nào.', 'No pending requests.', '暂无待确认消息或请求。')
+                  : sidebarFilter === 'direct'
                   ? pick('Chưa có cuộc trò chuyện riêng nào.', 'No direct conversations yet.', '暂无私聊会话。')
                   : pick('Không tìm thấy hội thoại phù hợp.', 'No matching conversations.', '未找到匹配的会话。')}
               </p>
@@ -2930,162 +3259,24 @@ export const MobileChatView: React.FC = () => {
           )}
         </div>
 
-        {/* Modal Tạo phòng mới */}
-        {/* Modal Tạo phòng mới */}
-        {showCreateModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in duration-150">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 w-full max-w-md shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <MessagesSquare className="w-5 h-5 text-emerald-400" />
-                  {pick('Tạo phòng chat mới', 'Create new chat room', '创建新聊天室')}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-xl"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateRoom} className="space-y-4">
-                {/* Avatar Preview */}
-                <div className="flex items-center gap-3 p-3 rounded-2xl bg-slate-950/60 border border-slate-800">
-                  <div 
-                    className="w-14 h-14 rounded-2xl flex items-center justify-center text-white font-bold text-xl shadow-md shrink-0 border border-white/10 overflow-hidden"
-                    style={{ backgroundColor: newRoomColor }}
-                  >
-                    {newRoomAvatar ? (
-                      <img src={newRoomAvatar} alt="Avatar" className="w-full h-full object-cover" />
-                    ) : (
-                      <span>{(newRoomName.trim() || 'R').charAt(0).toUpperCase()}</span>
-                    )}
-                  </div>
-
-                  <div className="flex-1 space-y-2">
-                    <label className="cursor-pointer px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white border border-slate-700 inline-flex items-center gap-1.5">
-                      <Camera className="w-3.5 h-3.5" />
-                      {pick('Tải ảnh đại diện', 'Upload photo', '上传头像')}
-                      <input 
-                        type="file" 
-                        accept="image/*" 
-                        ref={avatarInputRef}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = (ev) => {
-                            setNewRoomAvatar(ev.target?.result as string);
-                          };
-                          reader.readAsDataURL(file);
-                        }} 
-                        className="hidden" 
-                      />
-                    </label>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] text-slate-400">{pick('Màu nền:', 'Background:', '背景色：')}</span>
-                      {ROOM_PRESET_COLORS.map((col) => (
-                        <button
-                          key={col}
-                          type="button"
-                          onClick={() => setNewRoomColor(col)}
-                          className={`w-5 h-5 rounded-full transition-transform ${
-                            newRoomColor === col ? 'scale-125 ring-2 ring-white' : ''
-                          }`}
-                          style={{ backgroundColor: col }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
-                    {pick('Tên phòng', 'ROW 1: ROOM NAME', '房间名称')}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newRoomName}
-                    onChange={(e) => setNewRoomName(e.target.value)}
-                    placeholder={pick('Nhập tên phòng...', 'e.g. Project Team, Best Friends...', '例如：项目组、好友群...')}
-                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div>
-                  <div className="p-3 rounded-2xl bg-purple-950/40 border border-purple-800/60 text-xs text-purple-200 flex items-start gap-2.5">
-                    <Lock className="w-4 h-4 text-purple-400 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-bold text-white flex items-center gap-1.5">
-                        <span>{pick('Phòng Riêng Tư Bảo Mật', 'Private Secure Room (Private Room)', '私密安全房间')}</span>
-                        <span className="px-1.5 py-0.2 bg-purple-500/20 text-purple-300 text-[10px] rounded border border-purple-500/30">{pick('Mặc định', 'Default', '默认')}</span>
-                      </p>
-                      <p className="text-[11px] text-purple-300/80 mt-0.5 leading-snug">
-                        {pick('Tự động tạo mã truy cập 6 ký tự. Chỉ thành viên có mã mới vào được phòng.', 'The system will generate a unique 6-digit access code. Others can only join when you share this code.', '系统将自动生成 6 位访问代码，仅持有该代码的成员方可加入。')}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!newRoomName.trim()}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs shadow-md"
-                >
-                  {pick('Tạo phòng ngay', 'Create room now', '立即创建房间')}
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* Modal Nhập mã phòng */}
-        {showJoinModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-in fade-in duration-150">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Key className="w-5 h-5 text-amber-400" />
-                  {pick('Nhập mã ID phòng', 'Enter Room ID Code', '输入房间 ID 代码')}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowJoinModal(false)}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-xl"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleJoinByCode} className="space-y-4">
-                <div>
-                  <input
-                    type="text"
-                    required
-                    value={joinCodeInput}
-                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                    placeholder={pick('Nhập mã 6 ký tự (VD: ABCD12)...', 'Enter 6-character code (e.g. ABCD12)...', '输入 6 位代码（如 ABCD12）...')}
-                    className="w-full px-3.5 py-3 text-center font-mono uppercase tracking-widest text-base font-bold bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-none focus:border-amber-500"
-                  />
-                  {joinError && (
-                    <p className="text-xs text-rose-400 mt-1.5 font-medium">{joinError}</p>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!joinCodeInput.trim()}
-                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-xs shadow-md"
-                >
-                  {pick('Tham gia phòng', 'Join Room', '加入房间')}
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
+        {/* 2-Step Create Room & Invite Friends/Users Modal */}
+        <CreateRoomInviteModal
+          isOpen={showCreateModal}
+          onClose={() => setShowCreateModal(false)}
+          db={db}
+          currentUser={currentUser}
+          userProfile={userProfile}
+          settings={settings}
+          isCurrentUserDev={isDevUser(currentUser?.email)}
+          knownUsersDirectory={knownUsersDirectory}
+          acceptedFriendUids={friendshipState.acceptedFriendUids}
+          dmNicknames={chatPrefs.dmNicknames}
+          memberMetaMap={memberMetaMap}
+          onRoomReady={(roomId) => {
+            selectRoom(roomId);
+            setViewMode('chat_feed');
+          }}
+        />
       </div>
     );
   }
@@ -3274,41 +3465,103 @@ export const MobileChatView: React.FC = () => {
         onTouchMove={() => handleMobileUserInteraction()}
         className="flex-1 chat-scroll-container no-scrollbar p-2"
       >
-        <div ref={feedContentRef} className={`space-y-1.5 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
-          <MobileChatMessageFeed
-            visibleMessages={visibleMessages}
-            isLoadingOlder={isLoadingOlder}
-            hasMoreOlder={effectiveHasMoreOlder}
-            isInitialLoadingMessages={isInitialLoadingMessages}
-            activeRoomId={activeRoomId}
-            activeRoom={activeRoom}
-            currentUserUid={currentUser?.uid}
-            currentUserDisplayName={currentUser?.displayName}
-            currentUserEmail={currentUser?.email}
-            currentUserPhotoURL={currentUser?.photoURL}
-            userProfileDisplayName={userProfile?.displayName}
-            userProfileAvatarUrl={userProfile?.customAvatarUrl}
-            userProfileAvatarColor={userProfile?.avatarColor}
-            userProfileIsWebAdmin={userProfile?.isWebAdmin}
-            userProfileEquippedBadgeId={userProfile?.equippedBadgeId}
-            settingsDeviceName={settings?.deviceName}
-            settingsAvatarUrl={settings?.customAvatarUrl}
-            settingsAvatarColor={settings?.avatarColor}
-            settingsEquippedBadgeId={settings?.equippedBadgeId}
-            memberMetaMap={memberMetaMap}
-            memberNamesMap={memberNamesMap}
-            roomMediaGalleryRef={roomMediaGalleryRef}
-            currentLang={currentLang}
-            roomTranslationEnabled={Boolean(chatPrefs.roomTranslationByRoom?.[activeRoomId]?.enabled)}
-            roomTranslationLang={normalizeLanguageCode(chatPrefs.roomTranslationByRoom?.[activeRoomId]?.targetLang || messageLang)}
-            t={t}
-            onLoadOlder={onLoadOlderStable}
-            onDeleteMessage={onDeleteMessageStable}
-            onReportMessage={onReportMessageStable}
-            onOpenUserProfile={onOpenUserProfileStable}
-          />
-          <div ref={messagesEndRef} />
-        </div>
+        {isActiveRoomWaitingDM && activeDmPeerUid ? (
+          <div className="h-full min-h-[240px] flex items-center justify-center p-4">
+            <div className="w-full max-w-sm rounded-3xl bg-slate-900/90 border border-slate-800 p-5 text-center space-y-3.5 shadow-xl">
+              <div
+                className="w-14 h-14 mx-auto rounded-full flex items-center justify-center text-white font-bold text-lg border border-white/10 overflow-hidden"
+                style={{ backgroundColor: activeDmPeer?.avatarColor || '#10b981' }}
+              >
+                {activeDmPeer?.avatarUrl ? (
+                  <img src={activeDmPeer.avatarUrl} alt={activeDmPeer.displayName} className="w-full h-full object-cover" />
+                ) : (
+                  <span>{(activeDmPeer?.displayName || 'U').charAt(0).toUpperCase()}</span>
+                )}
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white">
+                  {activeDmPeer?.displayName || pick('Người dùng mới', 'New user', '新用户')}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {pick('Kết bạn để hiển thị tin nhắn.', 'Accept friendship to show messages.', '成为好友后即可显示消息。')}
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentUser?.uid) return;
+                    declineOrCancelFriendship(db, currentUser.uid, activeDmPeerUid);
+                    writeChatUserPreferences(currentUser.uid, (prev) => ({
+                      ...prev,
+                      hiddenRoomIds: prev.hiddenRoomIds.includes(activeRoomId)
+                        ? prev.hiddenRoomIds
+                        : [...prev.hiddenRoomIds, activeRoomId],
+                    }));
+                    setActiveRoomId(PUBLIC_ANNOUNCEMENT_ROOM_ID);
+                    setViewMode('rooms_list');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold cursor-pointer"
+                >
+                  {pick('Bỏ qua', 'Ignore', '忽略')}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!currentUser?.uid) return;
+                    await acceptFriendRequest(db, currentUser.uid, activeDmPeerUid);
+                    writeChatUserPreferences(currentUser.uid, (prev) => ({
+                      ...prev,
+                      hiddenRoomIds: prev.hiddenRoomIds.filter((id) => id !== activeRoomId),
+                    }));
+                  }}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-md inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{pick('Kết bạn', 'Add Friend', '同意好友')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div ref={feedContentRef} className={`space-y-1.5 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
+            <MobileChatMessageFeed
+              visibleMessages={visibleMessages}
+              isLoadingOlder={isLoadingOlder}
+              hasMoreOlder={effectiveHasMoreOlder}
+              isInitialLoadingMessages={isInitialLoadingMessages}
+              activeRoomId={activeRoomId}
+              activeRoom={activeRoom}
+              currentUserUid={currentUser?.uid}
+              currentUserDisplayName={currentUser?.displayName}
+              currentUserEmail={currentUser?.email}
+              currentUserPhotoURL={currentUser?.photoURL}
+              userProfileDisplayName={userProfile?.displayName}
+              userProfileAvatarUrl={userProfile?.customAvatarUrl}
+              userProfileAvatarColor={userProfile?.avatarColor}
+              userProfileIsWebAdmin={userProfile?.isWebAdmin}
+              userProfileEquippedBadgeId={userProfile?.equippedBadgeId}
+              settingsDeviceName={settings?.deviceName}
+              settingsAvatarUrl={settings?.customAvatarUrl}
+              settingsAvatarColor={settings?.avatarColor}
+              settingsEquippedBadgeId={settings?.equippedBadgeId}
+              memberMetaMap={memberMetaMap}
+              memberNamesMap={memberNamesMap}
+              roomMediaGalleryRef={roomMediaGalleryRef}
+              currentLang={currentLang}
+              roomTranslationEnabled={Boolean(chatPrefs.roomTranslationByRoom?.[activeRoomId]?.enabled)}
+              roomTranslationLang={normalizeLanguageCode(chatPrefs.roomTranslationByRoom?.[activeRoomId]?.targetLang || messageLang)}
+              t={t}
+              onLoadOlder={onLoadOlderStable}
+              onDeleteMessage={onDeleteMessageStable}
+              onReportMessage={onReportMessageStable}
+              onOpenUserProfile={onOpenUserProfileStable}
+              dmFriendship={activeDmPeerUid ? friendshipState.byPeerUid[activeDmPeerUid] || null : null}
+              isDmFriend={Boolean(activeDmPeerUid && friendshipState.acceptedFriendUids.has(activeDmPeerUid))}
+            />
+            <div ref={messagesEndRef} />
+          </div>
+        )}
       </div>
 
       {/* Floating Scroll to Bottom / New Message Pill */}

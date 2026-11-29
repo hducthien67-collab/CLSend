@@ -133,6 +133,8 @@ export interface ChatRoom {
   autoWeeklyReset?: boolean;
   autoDeleteSeconds?: number | null;
   blockExternalShare?: boolean;
+  lastMessageSenderId?: string;
+  lastMessageAt?: string;
 }
 
 export interface ChatAttachment {

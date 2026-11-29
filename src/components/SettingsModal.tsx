@@ -150,7 +150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     [languages, messageLang]
   );
   const isDev = isDevUser(currentUser?.email);
-  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count } = useAchievements();
+  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count, achievementLevel } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
   const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
 
@@ -800,7 +800,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className={`text-[11px] font-mono tabular-nums shrink-0 ${
                   activeTab === 'achievements' ? 'text-emerald-100' : 'text-slate-500'
                 }`}>
-                  {unlocked100Count}/100
+                  Lv.{achievementLevel.level} · {unlocked100Count}/100
                 </span>
               </button>
 

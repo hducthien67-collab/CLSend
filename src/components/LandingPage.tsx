@@ -65,9 +65,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             onClick={onEnterApp}
             className="flex items-center gap-2.5 cursor-pointer group"
           >
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-200">
-              <CloudSendLogo className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
-            </div>
+            <CloudSendLogo size={38} className="w-9 h-9 sm:w-10 sm:h-10 shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-200" />
             <div className="flex items-center gap-1.5">
               <span className="text-xl sm:text-2xl font-black tracking-tight bg-gradient-to-r from-emerald-400 via-teal-300 to-white bg-clip-text text-transparent">
                 ClSend
@@ -81,14 +79,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* Clean Trimmed-Down Navigation Links */}
           <nav className="flex items-center gap-3.5 sm:gap-6 text-xs sm:text-sm font-semibold">
             {onOpenRules && (
-              <button
-                type="button"
-                onClick={onOpenRules}
+              <a
+                href="/?page=rules"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenRules();
+                }}
                 className="text-slate-300 hover:text-emerald-400 tracking-wide transition-colors uppercase cursor-pointer hidden sm:inline-flex items-center gap-1.5"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{pick('Điều Khoản & Bảo Mật', 'Terms & Privacy', '条款与隐私')}</span>
-              </button>
+                <span>{pick('Chính Sách Bảo Mật & Điều Khoản', 'Privacy Policy & Terms', '隐私政策与条款')}</span>
+              </a>
             )}
 
             {/* Quick Install button in header */}
@@ -196,14 +197,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <ArrowRight className="w-3 h-3" />
                     </button>
                     {onOpenRules && (
-                      <button
-                        type="button"
-                        onClick={onOpenRules}
+                      <a
+                        href="/?page=rules"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenRules();
+                        }}
                         className="text-xs text-emerald-400/90 hover:text-emerald-300 transition-colors cursor-pointer inline-flex items-center gap-1 sm:hidden"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{pick('Điều khoản & Bảo mật', 'Terms & Privacy', '条款与隐私')}</span>
-                      </button>
+                        <span>{pick('Chính sách bảo mật & Điều khoản', 'Privacy Policy & Terms', '隐私政策与条款')}</span>
+                      </a>
                     )}
                   </div>
                 </div>
@@ -341,18 +345,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             '© 2012 - 2026 ClSend 出品 - '
           )}
           {onOpenRules ? (
-            <button
-              type="button"
-              onClick={onOpenRules}
+            <a
+              href="/?page=rules"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenRules();
+              }}
               className="text-emerald-400 hover:underline cursor-pointer font-medium"
             >
-              {pickLang(currentLang, 'Điều khoản & Bảo mật', 'Terms & Privacy', '条款与隐私')}
-            </button>
+              {pickLang(currentLang, 'Chính sách Bảo mật & Điều khoản sử dụng', 'Privacy Policy & Terms of Service', '隐私政策与服务条款')}
+            </a>
           ) : (
-            <span className="text-emerald-400">
-              {pickLang(currentLang, 'Điều khoản & Bảo mật', 'Terms & Privacy', '条款与隐私')}
-            </span>
+            <a href="/?page=rules" className="text-emerald-400 hover:underline font-medium">
+              {pickLang(currentLang, 'Chính sách Bảo mật & Điều khoản sử dụng', 'Privacy Policy & Terms of Service', '隐私政策与服务条款')}
+            </a>
           )}
+          <span className="mx-2 text-slate-700">•</span>
+          <a href="/privacy.html" className="text-slate-400 hover:text-emerald-400 hover:underline font-medium">
+            Privacy Policy (HTML)
+          </a>
         </p>
       </footer>
     </div>

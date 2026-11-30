@@ -12,12 +12,10 @@ interface CloudSendLogoProps {
 }
 
 /**
- * Logo chính thức của CLSend (Phiên bản Nâng Cấp Tinh Tế & Hiện Đại):
- * - Thiết kế khí động học siêu tốc kết hợp cánh origami công nghệ cao (Supersonic Aero Wing)
- * - Tông màu Ngọc Lục Bảo (Emerald) phối Lam Ngọc Điện Quang (Teal/Cyan) và Bạc Hà (Mint)
- * - Hiệu ứng phản chiếu ánh sáng lụa (Silk Luster Sheen) cùng viền thủy tinh mờ (Cyber Glassmorphism)
- * - Nền mây chìm đa tầng biểu trưng cho hạ tầng Cloud phân tán bảo mật cao
- * - Hỗ trợ nhấn chuột phải để tải về dưới dạng PNG 1024x1024 (bo góc / vuông nền kín) hoặc SVG Vector gốc
+ * Logo chính thức của ClSend (Cloud & High-Speed Lightning Bolt):
+ * - Biểu tượng đám mây cách điệu kết hợp tia sét truyền tải siêu tốc xuyên tâm
+ * - Thiết kế độc bản cho thương hiệu ClSend, sắc nét trên mọi kích thước
+ * - Hỗ trợ nhấn chuột phải để tải PNG (1024x1024 / vuông nền kín) hoặc SVG Vector gốc
  */
 export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
   className = 'w-10 h-10',
@@ -36,11 +34,10 @@ export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
 
   const ids = {
     bg: `csl-bg-${uid}`,
-    silk: `csl-silk-${uid}`,
-    wingMain: `csl-wing-main-${uid}`,
-    wingDepth: `csl-wing-depth-${uid}`,
-    wingShadow: `csl-wing-shadow-${uid}`,
-    planeShadow: `csl-plane-shadow-${uid}`,
+    aura: `csl-aura-${uid}`,
+    cloud: `csl-cloud-${uid}`,
+    bolt: `csl-bolt-${uid}`,
+    glow: `csl-glow-${uid}`,
   };
 
   useEffect(() => {
@@ -169,7 +166,7 @@ export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
       }
     } catch {
       triggerDownload(
-        square ? '/maskable-icon-512x512.png' : '/pwa-512x512.png',
+        square ? '/clsend-oauth-logo.png' : '/pwa-512x512.png',
         square ? 'clsend-icon-square-512x512.png' : 'clsend-icon-512x512.png',
         false
       );
@@ -199,8 +196,8 @@ export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
     e.preventDefault();
     e.stopPropagation();
 
-    const menuWidth = 264;
-    const menuHeight = 232;
+    const menuWidth = 276;
+    const menuHeight = 272;
     const margin = 12;
     const maxX = Math.max(margin, window.innerWidth - menuWidth - margin);
     const maxY = Math.max(margin, window.innerHeight - menuHeight - margin);
@@ -228,10 +225,8 @@ export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
         }
         className={`relative group flex items-center justify-center rounded-2xl select-none shrink-0 isolate overflow-hidden ${className}`}
       >
-        {/* 1. Vòng hào quang đa sắc phía sau (Glow Aura) */}
-        <div className="absolute -inset-1 rounded-2xl bg-gradient-to-tr from-emerald-500 via-teal-400 to-cyan-400 blur-sm opacity-50 group-hover:opacity-90 group-hover:blur-md transition-all duration-300 pointer-events-none" />
+        <div className="absolute -inset-1 rounded-2xl bg-gradient-to-tr from-emerald-500 via-teal-400 to-cyan-400 blur-sm opacity-45 group-hover:opacity-85 group-hover:blur-md transition-all duration-300 pointer-events-none" />
 
-        {/* 2. Thân Vector SVG Sắc Nét 100% không bị vỡ ảnh ở mọi kích thước */}
         <svg
           ref={svgRef}
           viewBox="0 0 64 64"
@@ -240,99 +235,87 @@ export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
           xmlns="http://www.w3.org/2000/svg"
         >
           <defs>
-            {/* Nền Gradient ngọc lục bảo và lam ngọc */}
-            <linearGradient id={ids.bg} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+            <linearGradient id={ids.bg} x1="6" y1="2" x2="58" y2="62" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#059669" />
-              <stop offset="45%" stopColor="#0d9488" />
-              <stop offset="100%" stopColor="#0e7490" />
+              <stop offset="42%" stopColor="#065f46" />
+              <stop offset="78%" stopColor="#042f2e" />
+              <stop offset="100%" stopColor="#020617" />
             </linearGradient>
 
-            {/* Dải sáng phản chiếu lụa (Silk Sheen) */}
-            <linearGradient id={ids.silk} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.45" />
-              <stop offset="30%" stopColor="#ffffff" stopOpacity="0.1" />
-              <stop offset="70%" stopColor="#34d399" stopOpacity="0.05" />
-              <stop offset="100%" stopColor="#059669" stopOpacity="0.5" />
-            </linearGradient>
+            <radialGradient id={ids.aura} cx="34" cy="31" r="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#34d399" stopOpacity="0.38" />
+              <stop offset="100%" stopColor="#042f2e" stopOpacity="0" />
+            </radialGradient>
 
-            {/* Gradient Cánh Máy Bay Thân Phải */}
-            <linearGradient id={ids.wingMain} x1="16" y1="12" x2="52" y2="48" gradientUnits="userSpaceOnUse">
+            <linearGradient id={ids.cloud} x1="12" y1="18" x2="52" y2="48" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="60%" stopColor="#f0fdf4" />
-              <stop offset="100%" stopColor="#ccfbf1" />
+              <stop offset="65%" stopColor="#ecfdf5" />
+              <stop offset="100%" stopColor="#a7f3d0" />
             </linearGradient>
 
-            {/* Gradient Cánh Gấp Phản Quang 3D */}
-            <linearGradient id={ids.wingDepth} x1="26" y1="36" x2="42" y2="48" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#99f6e4" />
-              <stop offset="50%" stopColor="#5eead4" />
-              <stop offset="100%" stopColor="#14b8a6" />
+            <linearGradient id={ids.bolt} x1="22" y1="48" x2="46" y2="14" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="50%" stopColor="#d1fae5" />
+              <stop offset="100%" stopColor="#ffffff" />
             </linearGradient>
 
-            {/* Gradient Cạnh Dưới Đậm */}
-            <linearGradient id={ids.wingShadow} x1="24" y1="38" x2="32" y2="46" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#0f766e" />
-              <stop offset="100%" stopColor="#115e59" />
+            <linearGradient id={`${ids.bolt}-fill`} x1="24" y1="46" x2="46" y2="16" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#0d9488" stopOpacity="0.55" />
+              <stop offset="55%" stopColor="#2dd4bf" stopOpacity="0.7" />
+              <stop offset="100%" stopColor="#99f6e4" stopOpacity="0.85" />
             </linearGradient>
 
-            {/* Bóng đổ cánh */}
-            <filter id={ids.planeShadow} x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="2.5" stdDeviation="3" floodColor="#022c22" floodOpacity="0.5" />
+            <filter id={ids.glow} x="-25%" y="-25%" width="150%" height="150%">
+              <feDropShadow dx="0" dy="0" stdDeviation="2.2" floodColor="#34d399" floodOpacity="0.58" />
             </filter>
           </defs>
 
-          {/* Khối nền bo góc mềm mại */}
           <rect width="64" height="64" rx="18" fill={`url(#${ids.bg})`} />
-
-          {/* Đường viền ánh kim cyber mạ bạc */}
+          <rect width="64" height="64" rx="18" fill={`url(#${ids.aura})`} />
           <rect
-            x="0.75"
-            y="0.75"
-            width="62.5"
-            height="62.5"
-            rx="17.25"
-            stroke="#ffffff"
+            x="1.25"
+            y="1.25"
+            width="61.5"
+            height="61.5"
+            rx="16.75"
+            stroke="#6ee7b7"
             strokeOpacity="0.35"
             strokeWidth="1.5"
           />
 
-          {/* Vệt ánh sáng lụa uốn lượn chéo góc */}
-          <path d="M-8 26 Q32 10 72 38 L72 0 L-8 0 Z" fill={`url(#${ids.silk})`} opacity="0.6" />
-
-          {/* Vòm Đám Mây Mạ Bạc Tinh Tế ở Chân Logo */}
-          <path
-            d="M12 49 C14 43 21 42 24 46 C27 42 37 42 40 47 C43 44 50 45 52 50 C52 51 48 54 44 54 L18 54 C14 54 11 51 12 49 Z"
-            fill="#ffffff"
-            fillOpacity="0.16"
-          />
-
-          {/* Biểu tượng Máy Bay Truyền Tệp Tốc Độ Cao 3D Origami */}
-          <g filter={`url(#${ids.planeShadow})`}>
-            {/* Thân Cánh Chính Bay Vút */}
+          <g filter={`url(#${ids.glow})`}>
             <path
-              d="M51 13 L17 32.5 C15.4 33.3 15.6 35.4 17.2 36 L28 40 L44 23 L32 41.5 L36 49.5 C36.8 51 38.8 50.8 39.5 49.2 L52.8 15.2 C53.4 13.8 52.2 12.5 51 13 Z"
-              fill={`url(#${ids.wingMain})`}
+              d="M22 45.5 H19 C13.5 45.5 9.5 41.2 9.5 36 C9.5 31.3 12.9 27.4 17.5 26.7 C18.8 21.1 23.9 17 30 17 C33.9 17 37.3 18.7 39.6 21.4"
+              stroke={`url(#${ids.cloud})`}
+              strokeWidth="3.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-
-            {/* Nếp Gấp Mặt Trong Tạo Độ Nổi Khối */}
-            <path d="M28 40 L44 23 L32 41.5 Z" fill={`url(#${ids.wingDepth})`} opacity="0.9" />
-
-            {/* Nếp Đuôi Cánh Thấp */}
             <path
-              d="M28 40 L32 41.5 L30 47 C29.5 48 28.2 47.8 28 46.8 L28 40 Z"
-              fill={`url(#${ids.wingShadow})`}
+              d="M44.6 30 C49.6 30 53.6 33.6 53.6 38 C53.6 42.2 49.9 45.5 45 45.5 H32.5"
+              stroke={`url(#${ids.cloud})`}
+              strokeWidth="3.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-
-            {/* Đèn Định Vị / Tín Hiệu Relay Xanh Ngọc phát sáng ở đầu mũi */}
-            <circle cx="51.5" cy="13.5" r="2.2" fill="#34d399" />
-            <circle cx="51.5" cy="13.5" r="4" fill="#a7f3d0" opacity="0.4" />
           </g>
 
-          {/* Chấm sáng kim cương tinh tế góc trên trái */}
-          <circle cx="10" cy="10" r="1.5" fill="#ffffff" opacity="0.8" />
+          <path d="M13.8 38.5 C12.8 34.8 14.5 31.4 17.6 30.2" stroke="#5eead4" strokeWidth="1.5" strokeLinecap="round" opacity="0.85" />
+          <path d="M23.5 22.8 C26.2 20.6 30.2 20.3 33.4 21.8" stroke="#5eead4" strokeWidth="1.5" strokeLinecap="round" opacity="0.85" />
+          <path d="M46.8 33.6 C49.1 34.6 50.1 37.4 48.8 39.9" stroke="#5eead4" strokeWidth="1.5" strokeLinecap="round" opacity="0.85" />
+
+          <g filter={`url(#${ids.glow})`}>
+            <path
+              d="M47.8 13.0 L24.5 34.0 H32.4 L23.5 51.0 L42.5 29.5 H34.6 L47.8 13.0 Z"
+              fill={`url(#${ids.bolt}-fill)`}
+              stroke={`url(#${ids.bolt})`}
+              strokeWidth="2.6"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          </g>
         </svg>
 
-        {/* 3. Huy hiệu bảo mật góc dưới khi được yêu cầu */}
         {showVerifiedShield && (
           <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-emerald-400 rounded-full flex items-center justify-center shadow-md ring-2 ring-slate-950 z-20">
             <ShieldCheck className="w-2.5 h-2.5 text-slate-950 stroke-[3]" />
@@ -367,26 +350,39 @@ export const CloudSendLogo: React.FC<CloudSendLogoProps> = ({
 
             <button
               type="button"
-              onClick={() => handleDownloadPng(false, 1024)}
+              onClick={() => handleDownloadPng(true, 120)}
+              disabled={isExporting !== null}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-medium text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 hover:text-emerald-100 transition-colors disabled:opacity-50"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="flex-1 truncate">
+                {pickActiveLang('Tải Logo Google OAuth (120×120)', 'Google OAuth Logo (120×120 PNG)', '下载 Google OAuth 图标 (120×120)')}
+              </span>
+              <Download className="w-3.5 h-3.5 opacity-70 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadPng(false, 512)}
               disabled={isExporting !== null}
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-medium text-slate-100 hover:bg-emerald-500/15 hover:text-emerald-300 transition-colors disabled:opacity-50"
             >
               <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="flex-1 truncate">
-                {pickActiveLang('Tải PNG (1024×1024 Bo góc)', 'Download PNG (1024×1024)', '下载 PNG (1024×1024 圆角)')}
+                {pickActiveLang('Tải PNG (512×512 Bo góc)', 'Download PNG (512×512)', '下载 PNG (512×512 圆角)')}
               </span>
               <Download className="w-3.5 h-3.5 opacity-60 shrink-0" />
             </button>
 
             <button
               type="button"
-              onClick={() => handleDownloadPng(true, 1024)}
+              onClick={() => handleDownloadPng(true, 512)}
               disabled={isExporting !== null}
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-medium text-slate-100 hover:bg-teal-500/15 hover:text-teal-300 transition-colors disabled:opacity-50"
             >
               <Square className="w-4 h-4 text-teal-400 shrink-0" />
               <span className="flex-1 truncate">
-                {pickActiveLang('Tải PNG Vuông (1024×1024)', 'Download Square PNG (1024px)', '下载方形 PNG (1024×1024)')}
+                {pickActiveLang('Tải PNG Vuông (512×512)', 'Download Square PNG (512px)', '下载方形 PNG (512×512)')}
               </span>
               <Download className="w-3.5 h-3.5 opacity-60 shrink-0" />
             </button>

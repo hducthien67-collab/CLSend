@@ -66,7 +66,7 @@
     <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com" />
     <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin />
     <link rel="dns-prefetch" href="https://securetoken.googleapis.com" />
-    <link rel="canonical" href="https://clsend.app/" />
+    <link rel="canonical" href="https://clsend.vercel.app/" />
 
     <!-- Mobile Web App Capable -->
     <meta name="mobile-web-app-capable" content="yes" />
@@ -78,7 +78,7 @@
     <!-- Open Graph / Facebook Social Cards -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="ClSend" />
-    <meta property="og:url" content="https://clsend.app/" />
+    <meta property="og:url" content="https://clsend.vercel.app/" />
     <meta property="og:title" content="ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến" />
     <meta property="og:description" content="Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
     <meta property="og:locale" content="vi_VN" />
@@ -95,19 +95,19 @@
       "@graph": [
         {
           "@type": "WebSite",
-          "@id": "https://clsend.app/#website",
+          "@id": "https://clsend.vercel.app/#website",
           "name": "ClSend",
           "alternateName": ["ClSend Transfer", "ClSend Relay", "ClSend Web"],
-          "url": "https://clsend.app/",
+          "url": "https://clsend.vercel.app/",
           "description": "Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao.",
           "inLanguage": "vi"
         },
         {
           "@type": "WebApplication",
-          "@id": "https://clsend.app/#webapp",
+          "@id": "https://clsend.vercel.app/#webapp",
           "name": "ClSend",
           "alternateName": ["ClSend Transfer", "ClSend Relay"],
-          "url": "https://clsend.app/",
+          "url": "https://clsend.vercel.app/",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "All, Android, iOS, Windows, macOS, Linux",
           "description": "Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị.",
@@ -130,6 +130,18 @@
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased overflow-x-hidden w-full min-h-screen">
     <div id="root"></div>
+    <noscript>
+      <div style="max-width:760px;margin:40px auto;padding:24px;font-family:sans-serif;color:#e2e8f0">
+        <h1>ClSend - Truyền Tệp Siêu Tốc &amp; Phòng Chat Trực Tuyến</h1>
+        <p>
+          ClSend là nền tảng chia sẻ tệp tin và trò chuyện đa thiết bị. Khi đăng nhập bằng Google, ClSend chỉ thu thập tên hiển thị, email và ảnh đại diện để xác thực tài khoản và đồng bộ phòng chat/tệp tin theo yêu cầu của bạn, không bán hoặc chia sẻ dữ liệu cho bên thứ ba.
+        </p>
+        <p>
+          <a href="/?page=rules" style="color:#34d399">Chính sách Bảo mật &amp; Điều khoản Sử dụng (?page=rules)</a> |
+          <a href="/privacy.html" style="color:#34d399">Privacy Policy (HTML)</a>
+        </p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -171,21 +171,35 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.permission;
 }
 
-function showWebOrSwNotification(
+async function showWebOrSwNotification(
   title: string,
   body: string,
   tag: string,
   onClick?: () => void
 ) {
   const icon = '/pwa-192x192.png';
-  const options: NotificationOptions & { renotify?: boolean } = {
+  const options: NotificationOptions & { renotify?: boolean; vibrate?: number[] } = {
     body,
     icon,
     badge: '/pwa-192x192.png',
     tag,
     renotify: true,
     silent: false,
+    vibrate: [160, 70, 160],
+    data: { url: typeof window !== 'undefined' ? window.location.href : '/' },
   };
+
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.active) {
+        await reg.showNotification(title, options);
+        return;
+      }
+    } catch {
+      // Fallback to Notification constructor below
+    }
+  }
 
   try {
     const notification = new Notification(title, options);
@@ -201,10 +215,17 @@ function showWebOrSwNotification(
       notification.close();
     };
   } catch {
-    // Some mobile/PWA environments disallow `new Notification(...)` and require ServiceWorkerRegistration.showNotification
+    // Final fallback if Notification constructor is blocked on mobile browser
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.ready
-        .then((reg) => reg.showNotification(title, options))
+      Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ])
+        .then((reg) => {
+          if (reg && 'showNotification' in reg) {
+            return reg.showNotification(title, options);
+          }
+        })
         .catch((swErr) => console.warn('ServiceWorker notification fallback error:', swErr));
     }
   }

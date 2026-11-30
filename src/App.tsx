@@ -176,7 +176,7 @@ function MainApp() {
       const params = new URLSearchParams(window.location.search);
       const seg0 = getPageSegments()[0] || '';
       const tab = params.get('tab');
-      return seg0 === 'rules' || seg0 === 'terms' || seg0 === 'dieu-khoan' || tab === 'rules' || tab === 'terms' || window.location.hash === '#rules' || window.location.hash === '#terms';
+      return seg0 === 'rules' || seg0 === 'terms' || seg0 === 'privacy' || seg0 === 'chinh-sach-bao-mat' || seg0 === 'dieu-khoan' || tab === 'rules' || tab === 'terms' || tab === 'privacy' || window.location.pathname === '/privacy' || window.location.hash === '#rules' || window.location.hash === '#terms' || window.location.hash === '#privacy';
     }
     return false;
   });
@@ -244,6 +244,8 @@ function MainApp() {
         seg0 !== 'datastore' &&
         seg0 !== 'rules' &&
         seg0 !== 'terms' &&
+        seg0 !== 'privacy' &&
+        seg0 !== 'chinh-sach-bao-mat' &&
         seg0 !== 'dieu-khoan' &&
         seg0 !== 'player' &&
         seg0 !== 'watch' &&
@@ -1017,7 +1019,7 @@ function MainApp() {
         window.location.hash === '#player' || window.location.hash === '#watch';
       setIsPlayerPage(nextIsPlayer);
 
-      if (seg0 === 'rules' || seg0 === 'terms' || seg0 === 'dieu-khoan' || window.location.hash === '#rules' || window.location.hash === '#terms') {
+      if (seg0 === 'rules' || seg0 === 'terms' || seg0 === 'privacy' || seg0 === 'chinh-sach-bao-mat' || seg0 === 'dieu-khoan' || window.location.pathname === '/privacy' || window.location.hash === '#rules' || window.location.hash === '#terms' || window.location.hash === '#privacy') {
         setIsRulesPage(true);
         setIsAchievementsPage(false);
         setIsLandingTab(false);
@@ -1467,6 +1469,184 @@ function MainApp() {
 
   const isDev = isDevUser(currentUser.email);
 
+  const renderIncomingTransferNoticeCard = (compactMobile: boolean) => {
+    if (!incomingTransferNotice || activeTab === 'receive') return null;
+    return (
+      <div
+        className={`pointer-events-auto w-full bg-slate-900/95 border-2 border-emerald-500/70 rounded-2xl shadow-2xl shadow-emerald-950/50 backdrop-blur-xl flex flex-col gap-2.5 ${
+          compactMobile
+            ? 'p-3 animate-in slide-in-from-top-4 fade-in duration-200'
+            : 'p-4 animate-in slide-in-from-bottom-5 fade-in duration-200'
+        }`}
+      >
+        <div className="flex items-start gap-2.5 sm:gap-3">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/40">
+            {incomingTransferNotice.textContent ? (
+              <MessageSquareText className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse text-emerald-300" />
+            ) : (
+              <Download className="w-4 h-4 sm:w-5 sm:h-5 animate-bounce" />
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-bold text-white truncate">
+                  {incomingTransferNotice.senderName}
+                </span>
+                <span className="text-[10px] text-slate-400 truncate">
+                  ({incomingTransferNotice.senderDevice})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIncomingTransferNotice(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
+                title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                {incomingTransferNotice.textContent
+                  ? pick('Tin nhắn từ tab Gửi', 'Message from Send tab', '来自发送页的消息')
+                  : pick('Tệp tin từ tab Gửi', 'File from Send tab', '来自发送页的文件')}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {incomingTransferNotice.textContent && (
+          <div
+            className={`p-2.5 sm:p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed overflow-y-auto scrollbar-thin select-text ${
+              compactMobile ? 'max-h-20' : 'max-h-36'
+            }`}
+          >
+            {renderClickableText(
+              incomingTransferNotice.textContent,
+              false,
+              'text-emerald-400 underline font-semibold hover:text-emerald-300 inline-flex items-center gap-1'
+            )}
+          </div>
+        )}
+
+        {incomingTransferNotice.fileName && (
+          <div className="p-2 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200 truncate flex items-center justify-between gap-2">
+            <span className="font-semibold text-white truncate">{incomingTransferNotice.fileName}</span>
+            {incomingTransferNotice.fileSize && (
+              <span className="text-[11px] text-slate-400 shrink-0 font-mono tabular-nums">
+                {formatFileSize(incomingTransferNotice.fileSize)}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 sm:gap-2 pt-0.5">
+          {incomingTransferNotice.textContent && (
+            <button
+              type="button"
+              onClick={() => {
+                if (incomingTransferNotice.textContent) {
+                  navigator.clipboard.writeText(incomingTransferNotice.textContent);
+                  setCopiedNoticeText(true);
+                  setTimeout(() => setCopiedNoticeText(false), 2000);
+                }
+              }}
+              className="py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
+              title={pick('Sao chép toàn bộ nội dung tin nhắn vào bộ nhớ tạm', 'Copy full message content to clipboard', '复制全部消息内容到剪贴板')}
+            >
+              {copiedNoticeText ? (
+                <>
+                  <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-emerald-300">{pick('Đã chép!', 'Copied!', '已复制！')}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{pick('Sao chép', 'Copy', '复制')}</span>
+                </>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await updateDoc(doc(db, 'transfers', incomingTransferNotice.id), { status: 'completed' });
+              } catch (e) {
+                console.warn('Mark read error:', e);
+              }
+              setIncomingTransferNotice(null);
+            }}
+            className="py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>{incomingTransferNotice.textContent ? pick('Đã xem', 'Mark seen', '已查看') : pick('Nhận tệp', 'Receive file', '接收文件')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              handleTabChange('receive');
+              setIncomingTransferNotice(null);
+            }}
+            className="flex-1 py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 text-xs font-medium text-center transition-all cursor-pointer truncate"
+          >
+            {pick('Xem trong tab Nhận →', 'View in Receive tab →', '在接收页查看 →')}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderChatNotificationCard = (compactMobile: boolean) => {
+    if (!chatNotification || activeTab === 'chat') return null;
+    return (
+      <div
+        className={`pointer-events-auto w-full bg-slate-900/95 border border-emerald-500/50 rounded-2xl shadow-2xl backdrop-blur-xl flex items-start gap-3 ${
+          compactMobile
+            ? 'p-3 animate-in slide-in-from-top-3 fade-in duration-200'
+            : 'p-3.5 animate-in slide-in-from-bottom-4 fade-in duration-200'
+        }`}
+      >
+        <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
+          <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5 animate-bounce" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-emerald-300 truncate">
+              {pick('{name} vừa nhắn:', '{name} sent a message:', '{name} 发来消息：').replace('{name}', chatNotification.senderName)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setChatNotification(null)}
+              className="text-slate-400 hover:text-white p-0.5 rounded-lg cursor-pointer shrink-0"
+              title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-200 truncate mt-0.5 font-medium">
+            {chatNotification.text}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              handleTabChange('chat');
+              setChatNotification(null);
+            }}
+            className="mt-1.5 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+          >
+            <span>{pick('Mở phòng chat xem ngay →', 'Open chat room now →', '立即打开聊天室 →')}</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   // Render Dedicated Mobile Native Layout if in Mobile mode
   if (isMobileMode) {
     return (
@@ -1565,44 +1745,52 @@ function MainApp() {
           />
         )}
 
-        {activeToast && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[100] w-[92%] max-w-md pointer-events-none">
-            <div
-              className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl border backdrop-blur-xl shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200 ${
-                activeToast.type === 'error'
-                  ? 'bg-rose-950/90 border-rose-500/40 text-rose-100'
-                  : activeToast.type === 'info'
-                  ? 'bg-slate-900/95 border-sky-500/40 text-sky-100'
-                  : 'bg-slate-900/95 border-emerald-500/40 text-emerald-100'
-              }`}
-            >
+        {/* Mobile Top Notification Bar (Heads-up Alerts for Chat Bubbles, Incoming Transfers, & Toast) */}
+        {(activeToast || (chatNotification && activeTab !== 'chat') || (incomingTransferNotice && activeTab !== 'receive')) && (
+          <div
+            className="fixed top-2 left-2.5 right-2.5 z-[999999] flex flex-col gap-2 pointer-events-none max-w-md mx-auto"
+            style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+          >
+            {activeToast && (
               <div
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border backdrop-blur-xl shadow-2xl animate-in fade-in slide-in-from-top-4 duration-200 ${
                   activeToast.type === 'error'
-                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                    ? 'bg-rose-950/95 border-rose-500/50 text-rose-100'
                     : activeToast.type === 'info'
-                    ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                    ? 'bg-slate-900/95 border-sky-500/50 text-sky-100'
+                    : 'bg-slate-900/95 border-emerald-500/50 text-emerald-100'
                 }`}
               >
-                {activeToast.type === 'error' ? (
-                  <ShieldAlert className="w-4 h-4" />
-                ) : (
-                  <Check className="w-4 h-4 stroke-[2.5]" />
-                )}
+                <div
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                    activeToast.type === 'error'
+                      ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                      : activeToast.type === 'info'
+                      ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
+                      : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                  }`}
+                >
+                  {activeToast.type === 'error' ? (
+                    <ShieldAlert className="w-4 h-4" />
+                  ) : (
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                  )}
+                </div>
+                <p className="text-xs font-semibold truncate flex-1 leading-snug">
+                  {activeToast.text}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveToast(null)}
+                  className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800/60 cursor-pointer shrink-0"
+                  title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <p className="text-xs font-semibold truncate flex-1 leading-snug">
-                {activeToast.text}
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveToast(null)}
-                className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800/60 cursor-pointer shrink-0"
-                title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            )}
+            {renderChatNotificationCard(true)}
+            {renderIncomingTransferNoticeCard(true)}
           </div>
         )}
 
@@ -1629,157 +1817,49 @@ function MainApp() {
         unreadMessagesCount={unreadMessagesCount}
       />
 
-      {/* Thông Báo Tin Nhắn / Tệp Tin Gửi Tới Ở Góc Màn Hình (Chỉ dành riêng cho tab Gửi/Transfers) */}
-      {incomingTransferNotice && activeTab !== 'receive' && (
-        <div className="fixed bottom-6 right-4 sm:right-6 z-50 max-w-sm sm:max-w-md w-full bg-slate-900/95 border-2 border-emerald-500/70 rounded-2xl p-4 shadow-2xl shadow-emerald-950/50 backdrop-blur-md animate-in slide-in-from-bottom-5 fade-in duration-200 flex flex-col gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/40">
-              {incomingTransferNotice.textContent ? (
-                <MessageSquareText className="w-5 h-5 animate-pulse text-emerald-300" />
-              ) : (
-                <Download className="w-5 h-5 animate-bounce" />
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-xs font-bold text-white truncate">
-                    {incomingTransferNotice.senderName}
-                  </span>
-                  <span className="text-[10px] text-slate-400 truncate">
-                    ({incomingTransferNotice.senderDevice})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIncomingTransferNotice(null)}
-                  className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
-                  title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold inline-flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                  {incomingTransferNotice.textContent ? pick('Tin nhắn từ tab Gửi', 'Message from Send tab', '来自发送页的消息') : pick('Tệp tin từ tab Gửi', 'File from Send tab', '来自发送页的文件')}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Nội dung tin nhắn văn bản gửi tới */}
-          {incomingTransferNotice.textContent && (
-            <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed max-h-36 overflow-y-auto scrollbar-thin select-text">
-              {renderClickableText(incomingTransferNotice.textContent, false, "text-emerald-400 underline font-semibold hover:text-emerald-300 inline-flex items-center gap-1")}
-            </div>
-          )}
-
-          {/* Tệp tin đính kèm nếu có */}
-          {incomingTransferNotice.fileName && (
-            <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200 truncate flex items-center justify-between gap-2">
-              <span className="font-semibold text-white truncate">{incomingTransferNotice.fileName}</span>
-              {incomingTransferNotice.fileSize && (
-                <span className="text-[11px] text-slate-400 shrink-0 font-mono">
-                  {formatFileSize(incomingTransferNotice.fileSize)}
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* Thanh nút thao tác nhanh ở góc màn hình */}
-          <div className="flex items-center gap-2 pt-1">
-            {incomingTransferNotice.textContent && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (incomingTransferNotice.textContent) {
-                    navigator.clipboard.writeText(incomingTransferNotice.textContent);
-                    setCopiedNoticeText(true);
-                    setTimeout(() => setCopiedNoticeText(false), 2000);
-                  }
-                }}
-                className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
-                title={pick('Sao chép toàn bộ nội dung tin nhắn vào bộ nhớ tạm', 'Copy full message content to clipboard', '复制全部消息内容到剪贴板')}
+      {/* Desktop Bottom-Left Notification Dock: Floating Chat Bubble, Incoming Transfers & Toast */}
+      {(activeToast || (chatNotification && activeTab !== 'chat') || (incomingTransferNotice && activeTab !== 'receive')) && (
+        <div className="fixed bottom-20 md:bottom-5 left-4 sm:left-6 z-[999999] flex flex-col gap-3 w-[calc(100vw-2rem)] max-w-sm sm:max-w-md pointer-events-none">
+          {renderChatNotificationCard(false)}
+          {renderIncomingTransferNoticeCard(false)}
+          {activeToast && (
+            <div
+              className={`pointer-events-auto shadow-2xl rounded-2xl px-4 py-3 flex items-center gap-3 backdrop-blur-xl transition-all border animate-in fade-in slide-in-from-bottom-4 duration-200 ${
+                activeToast.type === 'error'
+                  ? 'bg-[#180a10]/95 border-rose-500/60 text-rose-100 shadow-rose-950/60'
+                  : activeToast.type === 'info'
+                  ? 'bg-[#0a1424]/95 border-sky-500/60 text-sky-100 shadow-sky-950/60'
+                  : 'bg-[#08121a]/95 border-emerald-500/60 text-emerald-100 shadow-emerald-950/60'
+              }`}
+            >
+              <div
+                className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                  activeToast.type === 'error'
+                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                    : activeToast.type === 'info'
+                    ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+                }`}
               >
-                {copiedNoticeText ? (
-                  <>
-                    <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-emerald-300">{pick('Đã chép!', 'Copied!', '已复制！')}</span>
-                  </>
+                {activeToast.type === 'error' ? (
+                  <ShieldAlert className="w-4 h-4" />
                 ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{pick('Sao chép', 'Copy', '复制')}</span>
-                  </>
+                  <Check className="w-4 h-4 stroke-[2.5]" />
                 )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await updateDoc(doc(db, 'transfers', incomingTransferNotice.id), { status: 'completed' });
-                } catch (e) {
-                  console.warn('Mark read error:', e);
-                }
-                setIncomingTransferNotice(null);
-              }}
-              className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>{incomingTransferNotice.textContent ? pick('Đã xem', 'Mark seen', '已查看') : pick('Nhận tệp', 'Receive file', '接收文件')}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                handleTabChange('receive');
-                setIncomingTransferNotice(null);
-              }}
-              className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 text-xs font-medium text-center transition-all cursor-pointer truncate"
-            >
-              {pick('Xem trong tab Nhận →', 'View in Receive tab →', '在接收页查看 →')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Global Floating Chat Notification Banner */}
-      {chatNotification && activeTab !== 'chat' && (
-        <div className="fixed top-20 right-4 sm:right-6 z-50 max-w-sm w-full bg-slate-900/95 border border-emerald-500/40 rounded-2xl p-3.5 shadow-2xl backdrop-blur-md animate-in slide-in-from-top-3 fade-in duration-200 flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-            <MessageSquare className="w-5 h-5 animate-bounce" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-emerald-300 truncate">
-                {pick('{name} vừa nhắn:', '{name} sent a message:', '{name} 发来消息：').replace('{name}', chatNotification.senderName)}
-              </span>
+              </div>
+              <p className="text-xs sm:text-sm font-semibold truncate flex-1 leading-snug">
+                {activeToast.text}
+              </p>
               <button
                 type="button"
-                onClick={() => setChatNotification(null)}
-                className="text-slate-400 hover:text-white p-0.5 rounded-lg"
+                onClick={() => setActiveToast(null)}
+                className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800/60 cursor-pointer shrink-0"
+                title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-200 truncate mt-0.5 font-medium">
-              {chatNotification.text}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                handleTabChange('chat');
-                setChatNotification(null);
-              }}
-              className="mt-2 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
-            >
-              <span>{pick('Mở phòng chat xem ngay →', 'Open chat room now →', '立即打开聊天室 →')}</span>
-            </button>
-          </div>
+          )}
         </div>
       )}
 
@@ -1944,47 +2024,7 @@ function MainApp() {
         />
       )}
 
-      {/* Global Floating Toast Notification (Persistent across tabs, always on top layer z-[999999], auto-hides in 3s) */}
-      {activeToast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[999999] pointer-events-none w-full max-w-md px-4 flex justify-center animate-in fade-in slide-in-from-top-4 zoom-in-95 duration-300">
-          <div
-            className={`pointer-events-auto shadow-2xl rounded-2xl px-4 py-3 flex items-center gap-3 backdrop-blur-xl transition-all border ${
-              activeToast.type === 'error'
-                ? 'bg-[#180a10]/95 border-rose-500/60 text-rose-100 shadow-rose-950/60'
-                : activeToast.type === 'info'
-                ? 'bg-[#0a1424]/95 border-sky-500/60 text-sky-100 shadow-sky-950/60'
-                : 'bg-[#08121a]/95 border-emerald-500/60 text-emerald-100 shadow-emerald-950/60'
-            }`}
-          >
-            <div
-              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                activeToast.type === 'error'
-                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
-                  : activeToast.type === 'info'
-                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                  : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-              }`}
-            >
-              {activeToast.type === 'error' ? (
-                <ShieldAlert className="w-4 h-4" />
-              ) : (
-                <Check className="w-4 h-4 stroke-[2.5]" />
-              )}
-            </div>
-            <p className="text-xs sm:text-sm font-semibold truncate flex-1 leading-snug">
-              {activeToast.text}
-            </p>
-            <button
-              type="button"
-              onClick={() => setActiveToast(null)}
-              className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800/60 cursor-pointer shrink-0"
-              title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Toast notifications are rendered in the bottom-left dock above */}
       {/* Desktop App Center (.exe & PWA 1-Click Install) */}
       {isDesktopModalOpen && (
         <DesktopInstallModal

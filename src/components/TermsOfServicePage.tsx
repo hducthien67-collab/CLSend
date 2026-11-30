@@ -240,7 +240,7 @@ export const TermsOfServicePage: React.FC<TermsOfServicePageProps> = ({ onBack }
               )}
             </p>
 
-            {/* Quick Metrics */}
+            {/* Quick Metrics & Anchor Navigation */}
             <div className="pt-2 flex flex-wrap items-center gap-3 sm:gap-6 text-xs text-slate-400">
               <div className="flex items-center gap-1.5 font-semibold text-slate-200">
                 <span className="w-2 h-2 rounded-full bg-emerald-400" />
@@ -255,15 +255,180 @@ export const TermsOfServicePage: React.FC<TermsOfServicePageProps> = ({ onBack }
                 <span>{pick('Cơ chế kháng cáo công bằng 48h', 'Fair 48h Appeal Mechanism', '48 小时公正申诉机制')}</span>
               </div>
             </div>
+
+            <div className="pt-2 flex flex-wrap items-center gap-2">
+              <a
+                href="#privacy-policy"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-bold transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{pick('Chính Sách Bảo Mật Dữ Liệu (Privacy Policy)', 'Privacy Policy & Google Data Disclosure', '隐私政策与 Google 数据声明')}</span>
+              </a>
+              <a
+                href="#terms-rules"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5 text-slate-400" />
+                <span>{pick('Bộ Luật & Điều Khoản Sử Dụng', 'Terms of Service & Community Rules', '服务条款与社区规则')}</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
 
       {/* Main Body */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-4 sm:py-6 space-y-6">
-        
+
+        {/* Official Privacy Policy & Google User Data Policy Section (Required for Google OAuth Verification) */}
+        <section
+          id="privacy-policy"
+          className="rounded-3xl bg-slate-900/85 border border-emerald-500/30 shadow-2xl overflow-hidden backdrop-blur-md"
+        >
+          <div className="px-6 py-5 bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-950 border-b border-emerald-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-300 uppercase tracking-wider">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>{pick('Chính Sách Bảo Mật Chính Thức • Privacy Policy', 'Official Privacy Policy & Data Disclosure', '官方隐私政策与数据保护声明')}</span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+                {pick(
+                  'Chính Sách Thu Thập, Sử Dụng & Bảo Vệ Dữ Liệu Người Dùng ClSend',
+                  'ClSend Privacy Policy: Data Collection, Usage, Storage & Protection',
+                  'ClSend 用户数据收集、使用与保护隐私政策'
+                )}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {pick(
+                  'Cập nhật gần nhất: 2026 • Áp dụng cho website https://clsend.vercel.app và ứng dụng ClSend Web / PWA.',
+                  'Last Updated: 2026 • Applies to https://clsend.vercel.app and ClSend Web / PWA applications.',
+                  '最后更新：2026 年 • 适用于 https://clsend.vercel.app 及 ClSend Web / PWA 应用。'
+                )}
+              </p>
+            </div>
+            <a
+              href="/privacy.html"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-emerald-300 shrink-0 self-start sm:self-center"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>{pick('Bản HTML tĩnh', 'Standalone Privacy Page', '独立隐私页面')}</span>
+            </a>
+          </div>
+
+          <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm text-slate-300 leading-relaxed">
+            <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+              <h3 className="font-bold text-white text-sm sm:text-base">
+                {pick('1. Dữ liệu chúng tôi thu thập (Information We Collect)', '1. Information We Collect', '1. 我们收集的信息')}
+              </h3>
+              <ul className="space-y-1.5 text-xs text-slate-300 list-disc pl-4">
+                <li>
+                  <strong className="text-emerald-300">{pick('Dữ liệu Tài khoản Google (Google Sign-In): ', 'Google Account Data: ', 'Google 账号数据：')}</strong>
+                  {pick(
+                    'Khi bạn đăng nhập bằng Google, ClSend chỉ yêu cầu các thông tin cơ bản gồm: Họ tên hiển thị (Name), Địa chỉ Email (Email address), Ảnh đại diện (Profile photo URL) và Mã định danh duy nhất (UID).',
+                    'When you sign in with Google, ClSend collects only basic profile information: your display name, email address, profile avatar URL, and unique user identifier (UID).',
+                    '当您使用 Google 登录时，ClSend 仅收集基本资料信息：显示名称、电子邮箱、头像 URL 和唯一用户 ID (UID)。'
+                  )}
+                </li>
+                <li>
+                  <strong className="text-emerald-300">{pick('Nội dung & Tệp tin do bạn chủ động gửi: ', 'User-Provided Content & Files: ', '用户主动发送的内容与文件：')}</strong>
+                  {pick(
+                    'Tin nhắn phòng chat, ảnh, video và tệp tin mà bạn tự chọn tải lên để truyền qua P2P Relay hoặc lưu trong Kho Cloud Drive cá nhân.',
+                    'Chat messages, photos, videos, and files you explicitly choose to upload for P2P/Relay transfer or save to your personal Cloud Drive.',
+                    '您主动选择上传以通过 P2P/中继传输或保存到个人云盘的聊天消息、图片、视频及文件。'
+                  )}
+                </li>
+                <li>
+                  <strong className="text-emerald-300">{pick('Thông tin thiết bị & kết nối: ', 'Device & Presence Metadata: ', '设备与在线状态信息：')}</strong>
+                  {pick(
+                    'Tên thiết bị hiển thị (ví dụ: Windows PC, Android), trạng thái trực tuyến và tùy chọn ngôn ngữ để kết nối đúng thiết bị nhận tệp.',
+                    'Device display name/type, online relay status, and language preference solely to discover and pair your devices.',
+                    '设备名称/类型、在线中继状态和语言偏好，仅用于发现和配对您的设备。'
+                  )}
+                </li>
+              </ul>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+              <h3 className="font-bold text-white text-sm sm:text-base">
+                {pick('2. Mục đích sử dụng dữ liệu (How We Use Data)', '2. How We Use Collected Data', '2. 我们如何使用收集的数据')}
+              </h3>
+              <ul className="space-y-1.5 text-xs text-slate-300 list-disc pl-4">
+                <li>
+                  {pick(
+                    'Xác thực danh tính, tạo phiên đăng nhập an toàn và hiển thị tên/ảnh đại diện của bạn trong phòng chat hoặc thiết bị nhận tệp.',
+                    'Authenticate your identity, maintain secure login sessions, and display your name/avatar to peers in chat rooms or file transfers.',
+                    '验证您的身份、维护安全登录会话，并在聊天室或文件传输中向对端展示您的名称与头像。'
+                  )}
+                </li>
+                <li>
+                  {pick(
+                    'Thực hiện truyền tải tệp tin theo thời gian thực, đồng bộ lịch sử phòng trò chuyện, danh sách bạn bè và kho lưu trữ cá nhân của bạn.',
+                    'Deliver real-time file transfers, synchronize your chat rooms, friend connections, and personal cloud storage across your devices.',
+                    '实现实时文件传输，并在您的设备间同步聊天室、好友关系与个人云盘文件。'
+                  )}
+                </li>
+                <li>
+                  {pick(
+                    'Ngăn chặn thư rác, phần mềm độc hại và xử lý vi phạm theo Điều khoản Sử dụng để bảo vệ an toàn cộng đồng.',
+                    'Prevent spam, malware distribution, and abuse in accordance with our Terms of Service.',
+                    '依据服务条款防范垃圾信息、恶意软件及滥用行为，保障社区安全。'
+                  )}
+                </li>
+              </ul>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+              <h3 className="font-bold text-white text-sm sm:text-base">
+                {pick('3. Chia sẻ dữ liệu & Tuân thủ Chính sách Google API', '3. Data Sharing & Google API Limited Use Compliance', '3. 数据共享与 Google API 限制使用合规')}
+              </h3>
+              <p className="text-xs text-slate-300">
+                {pick(
+                  'ClSend cam kết KHÔNG bán, KHÔNG cho thuê và KHÔNG chia sẻ dữ liệu cá nhân hay dữ liệu tài khoản Google của bạn cho bất kỳ bên thứ ba nào phục vụ quảng cáo hoặc tiếp thị.',
+                  'ClSend does NOT sell, rent, or share your personal data or Google user data with third-party advertisers, data brokers, or marketing networks.',
+                  'ClSend 承诺绝不向任何第三方广告商、数据经纪商或营销网络出售、出租或共享您的个人数据或 Google 用户数据。'
+                )}
+              </p>
+              <p className="text-xs text-emerald-200/90 bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-2.5">
+                {pick(
+                  'Việc sử dụng và truyền thông tin nhận được từ Google API của ClSend hoàn toàn tuân thủ Chính sách Dữ liệu Người dùng Dịch vụ API của Google (Google API Services User Data Policy), bao gồm các yêu cầu về Giới hạn Sử dụng (Limited Use).',
+                  "ClSend's use and transfer to any other app of information received from Google APIs strictly adheres to the Google API Services User Data Policy, including the Limited Use requirements.",
+                  'ClSend 对来自 Google API 的任何信息的使用和传输均严格遵守《Google API 服务用户数据政策》，包括“限制使用”(Limited Use) 要求。'
+                )}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+              <h3 className="font-bold text-white text-sm sm:text-base">
+                {pick('4. Lưu trữ, Bảo mật & Quyền Xóa Dữ Liệu', '4. Storage, Retention & Data Deletion Rights', '4. 存储、安全与数据删除权利')}
+              </h3>
+              <ul className="space-y-1.5 text-xs text-slate-300 list-disc pl-4">
+                <li>
+                  {pick(
+                    'Toàn bộ dữ liệu truyền tải đều được mã hóa qua kết nối HTTPS/TLS và lưu trữ trên hạ tầng bảo mật Google Cloud / Firebase Firestore.',
+                    'All communications are encrypted in transit via HTTPS/TLS and stored securely on Google Cloud / Firebase infrastructure with strict access controls.',
+                    '所有通信均通过 HTTPS/TLS 加密传输，并安全存储在配备严格访问控制的 Google Cloud / Firebase 基础设施上。'
+                  )}
+                </li>
+                <li>
+                  {pick(
+                    'Tệp tin truyền trực tiếp tạm thời (Relay) tự động hết hạn và bị xóa khỏi bộ nhớ đệm sau khi hoàn tất hoặc hết thời gian chờ.',
+                    'Transient P2P/Relay file transfers expire automatically after completion or timeout.',
+                    '临时 P2P/中继传输文件在传输完成或超时后会自动过期并清理。'
+                  )}
+                </li>
+                <li>
+                  {pick(
+                    'Bạn có quyền xóa tin nhắn, xóa tệp Cloud Drive bất cứ lúc nào trong ứng dụng, hoặc gửi yêu cầu xóa toàn bộ tài khoản & dữ liệu về email hducthien67@gmail.com / support@clsend.app (xử lý trong 24–48 giờ).',
+                    'You may delete your messages or Cloud Drive files directly in the app at any time, or request complete account and data deletion by emailing hducthien67@gmail.com or support@clsend.app (completed within 24–48 hours).',
+                    '您随时可在应用内删除消息或云盘文件，也可发送邮件至 hducthien67@gmail.com 或 support@clsend.app 申请彻底删除账号与全部个人数据（24–48 小时内处理完成）。'
+                  )}
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
         {/* Search & Quick Category Filters */}
-        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-lg space-y-3">
+        <div id="terms-rules" className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-lg space-y-3">
           <div className="relative w-full">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input

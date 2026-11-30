@@ -144,6 +144,10 @@ export interface ChatAttachment {
   data: string; // base64 thumbnail or data
   url?: string; // direct download/stream URL for heavy files
   aiVerifiedSafe?: boolean; // client-side transient flag indicating AI image check passed
+  clientId?: string; // client-side transient id for live upload tracking
+  uploadProgress?: number; // client-side transient upload percentage 0-100
+  isUploading?: boolean; // client-side transient flag while upload is in flight
+  uploadError?: string; // client-side transient upload error message
 }
 
 export interface ChatMessage {
@@ -175,6 +179,8 @@ export interface ChatMessage {
   timestamp?: number;
   serverTimestamp?: any;
   clientTempId?: string;
+  isUploading?: boolean; // client-side transient flag while attached files are uploading
+  uploadProgress?: number; // client-side transient overall progress 0-100
   isSelfDestruct?: boolean;
   selfDestructDuration?: number; // 0 for view-once, > 0 for seconds (e.g. 10, 30)
   viewedBy?: string[];

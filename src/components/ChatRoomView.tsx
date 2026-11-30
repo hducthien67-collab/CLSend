@@ -682,16 +682,18 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                     : '';
                   const isGif = isGifFile(img.name || img.url || '', img.type);
                   const imgSrc = isGif
-                    ? (viewUrl || img.url || (img.data?.startsWith('data:image/gif') ? img.data : '') || img.data || '')
+                    ? (viewUrl || img.url || (img.data?.startsWith('data:image/gif') || img.data?.startsWith('blob:') ? img.data : '') || img.data || '')
                     : (img.data || viewUrl || img.url || '');
                   const backupSrc = img.data && img.data !== imgSrc ? img.data : (viewUrl && viewUrl !== imgSrc ? viewUrl : undefined);
                   const zoomUrl = viewUrl || imgSrc;
                   const imgDownload = img.url || img.data;
+                  const isAttUploading = Boolean(img.isUploading);
+                  const attPct = Math.max(0, Math.min(100, Math.round(img.uploadProgress ?? 0)));
                   return (
                     <div
-                      key={img.url || `${img.name}_${idx}`}
+                      key={img.clientId || img.url || `${img.name}_${idx}`}
                       onClick={() => {
-                        if (!zoomUrl) return;
+                        if (isAttUploading || !zoomUrl) return;
                         openMediaInLargeViewer({
                           source: 'chat',
                           roomId: activeRoomId,
@@ -714,36 +716,61 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                           },
                         });
                       }}
-                      className="relative group/img rounded-xl overflow-hidden bg-black/40 border border-white/10 cursor-pointer"
+                      className={`relative group/img rounded-xl overflow-hidden bg-black/40 border border-white/10 ${isAttUploading ? 'cursor-default' : 'cursor-pointer'}`}
                     >
-                      <ChatMediaImage
-                        src={imgSrc}
-                        backupSrc={backupSrc}
-                        alt={img.name}
-                        isGif={isGif}
-                        minHeightClass={imageAttachments.length === 1 ? 'min-h-[120px] min-w-[180px]' : 'h-32 sm:h-36'}
-                        className={`w-full ${imageAttachments.length === 1 ? 'max-h-56 sm:max-h-64' : 'h-32 sm:h-36'} object-cover cursor-pointer`}
-                        onDownload={(e) => {
-                          e.stopPropagation();
-                          downloadFileSafely(imgDownload, img.name);
-                        }}
-                      />
+                      {imgSrc ? (
+                        <ChatMediaImage
+                          src={imgSrc}
+                          backupSrc={backupSrc}
+                          alt={img.name}
+                          isGif={isGif}
+                          minHeightClass={imageAttachments.length === 1 ? 'min-h-[120px] min-w-[180px]' : 'h-32 sm:h-36'}
+                          className={`w-full ${imageAttachments.length === 1 ? 'max-h-56 sm:max-h-64' : 'h-32 sm:h-36'} object-cover ${isAttUploading ? 'opacity-70' : 'cursor-pointer'}`}
+                          onDownload={(e) => {
+                            e.stopPropagation();
+                            if (!isAttUploading && imgDownload) downloadFileSafely(imgDownload, img.name);
+                          }}
+                        />
+                      ) : (
+                        <div className="w-full min-h-[120px] min-w-[200px] flex flex-col items-center justify-center gap-2 p-4 bg-slate-900/90 text-slate-300">
+                          <ImageIcon className="w-7 h-7 text-emerald-400" />
+                          <span className="text-[11px] font-medium truncate max-w-[180px]">{img.name}</span>
+                        </div>
+                      )}
                       {isGif && (
                         <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-bold text-emerald-300 border border-emerald-500/40 pointer-events-none z-10">
                           GIF
                         </span>
                       )}
-                      <button
-                        type="button"
-                        className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/65 hover:bg-emerald-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer z-10 shadow"
-                        title={pick("Tải ảnh về máy", "Download image", "下载图片")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          downloadFileSafely(imgDownload, img.name);
-                        }}
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
+                      {isAttUploading ? (
+                        <div className="absolute inset-x-0 bottom-0 p-2 bg-slate-950/85 backdrop-blur-sm border-t border-white/10 z-20 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-emerald-300">
+                            <span className="flex items-center gap-1 truncate">
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              <span className="truncate">{pick('Đang tải ảnh...', 'Uploading...', '正在上传...')}</span>
+                            </span>
+                            <span className="font-mono tabular-nums shrink-0">{attPct}%</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full w-full bg-emerald-400 origin-left transition-transform duration-150 ease-out"
+                              style={{ transform: `scaleX(${Math.max(0.03, attPct / 100)})` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/65 hover:bg-emerald-600 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer z-10 shadow"
+                          title={pick("Tải ảnh về máy", "Download image", "下载图片")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            downloadFileSafely(imgDownload, img.name);
+                          }}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -754,6 +781,8 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
           {videoAttachments.length > 0 && (
             <div className="space-y-2 mt-1.5">
               {videoAttachments.map((vid, idx) => {
+                const isVidUploading = Boolean(vid.isUploading);
+                const vidPct = Math.max(0, Math.min(100, Math.round(vid.uploadProgress ?? 0)));
                 const viewUrl = vid.url
                   ? (vid.url.includes('/api/telegram/download')
                       ? (vid.url.includes('inline=true') ? vid.url : `${vid.url}${vid.url.includes('?') ? '&' : '?'}inline=true`)
@@ -767,6 +796,37 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
                 const vidDownload = vid.url
                   ? vid.url.replace('/api/files/view/', '/api/files/download/').replace(/[?&]inline=true/g, '')
                   : vidSrc;
+                if (isVidUploading || !vidSrc) {
+                  return (
+                    <div
+                      key={vid.clientId || `${vid.name}_${idx}`}
+                      className={`rounded-xl px-3 py-2.5 space-y-2 ${
+                        isMe ? 'bg-emerald-700/60 border border-emerald-500/30' : 'bg-slate-900/90 border border-slate-700/80'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="min-w-0 flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-lg bg-black/30 flex items-center justify-center shrink-0 text-emerald-300">
+                            <Film className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate text-white">{vid.name || 'Video'}</p>
+                            <p className="text-[10px] text-white/75 font-mono tabular-nums">
+                              {formatFileSize(vid.size)} · {isVidUploading ? `${pick('Đang tải', 'Uploading', '上传中')} ${vidPct}%` : pick('Đang xử lý...', 'Processing...', '处理中...')}
+                            </p>
+                          </div>
+                        </div>
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-300 shrink-0" />
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-black/35 overflow-hidden">
+                        <div
+                          className="h-full w-full bg-emerald-300 origin-left transition-transform duration-150 ease-out"
+                          style={{ transform: `scaleX(${Math.max(0.03, vidPct / 100)})` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                }
                 const openVideoPlayer = () => {
                   if (!vidSrc) return;
                   openMediaInLargeViewer({
@@ -807,33 +867,52 @@ const ChatMessageItem = React.memo<ChatMessageItemProps>(({
           )}
 
           {otherAttachments.length > 0 && (
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               {otherAttachments.map((file, idx) => {
                 const fileHref = file.url || file.data;
+                const isFileUploading = Boolean(file.isUploading);
+                const filePct = Math.max(0, Math.min(100, Math.round(file.uploadProgress ?? 0)));
                 return (
                   <div
-                    key={idx}
-                    className={`rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5 ${
+                    key={file.clientId || idx}
+                    className={`rounded-xl px-2.5 py-2 space-y-1.5 ${
                       isMe ? 'bg-emerald-700/60 border border-emerald-500/30' : 'bg-slate-900/90 border border-slate-700/80'
                     }`}
                   >
-                    <div className="min-w-0 flex items-center gap-2">
-                      <FileDocIcon fileName={file.name} mimeType={file.type} size="sm" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold truncate text-white">{file.name}</p>
-                        <p className="text-[10px] text-white/70 font-mono">
-                          {formatFileSize(file.size)}
-                        </p>
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <FileDocIcon fileName={file.name} mimeType={file.type} size="sm" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold truncate text-white">{file.name}</p>
+                          <p className="text-[10px] text-white/75 font-mono tabular-nums">
+                            {formatFileSize(file.size)}
+                            {isFileUploading ? ` · ${pick('Đang tải', 'Uploading', '上传中')} ${filePct}%` : ''}
+                          </p>
+                        </div>
                       </div>
+                      {isFileUploading ? (
+                        <span className="p-1.5 rounded-lg bg-black/25 text-emerald-300 shrink-0">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => downloadFileSafely(fileHref, file.name)}
+                          className="p-1.5 rounded-lg bg-black/25 hover:bg-emerald-600 text-white transition-colors shrink-0 cursor-pointer"
+                          title={pick("Tải tệp", "Download file", "下载文件")}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => downloadFileSafely(fileHref, file.name)}
-                      className="p-1.5 rounded-lg bg-black/25 hover:bg-emerald-600 text-white transition-colors shrink-0 cursor-pointer"
-                      title={pick("Tải tệp", "Download file", "下载文件")}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                    </button>
+                    {isFileUploading && (
+                      <div className="h-1.5 w-full rounded-full bg-black/35 overflow-hidden">
+                        <div
+                          className="h-full w-full bg-emerald-300 origin-left transition-transform duration-150 ease-out"
+                          style={{ transform: `scaleX(${Math.max(0.03, filePct / 100)})` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1287,11 +1366,28 @@ const ChatRoomViewComponent: React.FC = () => {
   const sendTimestampsRef = useRef<number[]>([]);
   const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState(false);
+  const [dragDropZone, setDragDropZone] = useState<'feed' | 'composer' | null>(null);
+  const pendingUploadPromisesRef = useRef<Map<string, Promise<ChatAttachment | null>>>(new Map());
+  const cancelledUploadClientIdsRef = useRef<Set<string>>(new Set());
+  const lastReportedPctRef = useRef<Map<string, number>>(new Map());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const [isCloudPickerOpen, setIsCloudPickerOpen] = useState(false);
   const [isGifPickerOpen, setIsGifPickerOpen] = useState(false);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      setIsDraggingOverChat(false);
+      setDragDropZone(null);
+    };
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, []);
 
   const INITIAL_LIVE_PAGE_SIZE = 20;
   const OLDER_PAGE_CHUNK_SIZE = 20;
@@ -2327,11 +2423,83 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   }, [currentUser, activeRoomId, rooms]);
 
+  // Atomically sync upload progress & completion across BOTH composer preview strip AND optimistic sent bubbles
+  const updateClientAttachmentState = useCallback(
+    (clientId: string, updater: (prevAtt: ChatAttachment) => ChatAttachment | null) => {
+      setAttachments((prev) => {
+        let changed = false;
+        const next: ChatAttachment[] = [];
+        for (const att of prev) {
+          if (att.clientId === clientId) {
+            changed = true;
+            const res = updater(att);
+            if (res) next.push(res);
+          } else {
+            next.push(att);
+          }
+        }
+        return changed ? next : prev;
+      });
+
+      setRecentMessages((prev) => {
+        let changed = false;
+        const nextMsgs: ChatMessage[] = [];
+        for (const msg of prev) {
+          if (!msg.id.startsWith('temp-') || !msg.attachments || !msg.attachments.some((a) => a.clientId === clientId)) {
+            nextMsgs.push(msg);
+            continue;
+          }
+          changed = true;
+          const nextAtts: ChatAttachment[] = [];
+          for (const att of msg.attachments) {
+            if (att.clientId === clientId) {
+              const res = updater(att);
+              if (res) nextAtts.push(res);
+            } else {
+              nextAtts.push(att);
+            }
+          }
+          if (nextAtts.length === 0 && !unwrapSecureBase64Message(msg.text || '').trim()) {
+            continue;
+          }
+          nextMsgs.push({
+            ...msg,
+            attachments: nextAtts,
+            isUploading: nextAtts.some((a) => Boolean(a.isUploading)),
+          });
+        }
+        return changed ? nextMsgs : prev;
+      });
+    },
+    []
+  );
+
+  const reportClientAttachmentProgress = useCallback(
+    (clientId: string, pct: number, extraPatch?: Partial<ChatAttachment>) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      const prevPct = lastReportedPctRef.current.get(clientId);
+      if (prevPct === clamped && !extraPatch) return;
+      lastReportedPctRef.current.set(clientId, clamped);
+      updateClientAttachmentState(clientId, (att) => ({
+        ...att,
+        ...(extraPatch || {}),
+        uploadProgress: clamped,
+      }));
+    },
+    [updateClientAttachmentState]
+  );
+
   // Compress a single image file (keeping animated GIFs untouched) and upload original for GIF/heavy files
-  const compressImage = async (file: File): Promise<ChatAttachment | null> => {
+  const compressImage = async (
+    file: File,
+    onProgress?: (pct: number, thumbPreview?: string) => void
+  ): Promise<ChatAttachment | null> => {
     const isGif = isGifFile(file.name, file.type);
-    // Generate lightweight preview/moderation thumbnail
+    onProgress?.(6);
     const thumb = await generateImageThumbnail(file, 800, 0.75);
+    if (thumb) {
+      onProgress?.(16, isGif ? undefined : thumb);
+    }
 
     const isPublicRoom = activeRoomId === 'public-relay-lounge' || (activeRoom && activeRoom.isPrivate !== true);
     let imageVerified = !isPublicRoom;
@@ -2355,7 +2523,6 @@ const ChatRoomViewComponent: React.FC = () => {
       imageVerified = true;
     }
 
-    // Always upload GIFs (to preserve animation), HEIC/HEIF (for server conversion), or files > 200KB
     let fileUrl: string | undefined = undefined;
     let serverThumb: string | undefined = undefined;
     const isHeic = file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif') || file.type === 'image/heic' || file.type === 'image/heif';
@@ -2363,6 +2530,7 @@ const ChatRoomViewComponent: React.FC = () => {
     if (file.size > 200 * 1024 || isHeic || isGif || !thumb) {
       try {
         const uploaded = await uploadFileToServer(file, (pct) => {
+          onProgress?.(Math.min(98, Math.max(18, pct)));
           setUploadProgressText(
             (isGif
               ? pick('Đang xử lý GIF "{name}" ({pct}%)...', 'Processing GIF "{name}" ({pct}%)...', '正在处理 GIF“{name}”({pct}%)...')
@@ -2381,17 +2549,14 @@ const ChatRoomViewComponent: React.FC = () => {
       }
     }
 
-    // Never shadow an animated GIF with a static single-frame JPEG thumbnail
     let finalData = isGif ? '' : (serverThumb || thumb || '');
     if (isGif && !fileUrl && file.size <= 600 * 1024) {
       finalData = await fileToBase64(file).catch(() => '');
     }
     if (!finalData && !fileUrl) {
-      // Smart direct fallback for mobile photos when server proxy is unavailable
       finalData = isGif ? (thumb || '') : await compressImageForDirectTransfer(file, 1080, 0.8);
     }
 
-    // Ensure HEIC / fallback / server-thumb / filename images in public rooms are ALWAYS AI checked before attaching
     if (isPublicRoom && !imageVerified) {
       setUploadProgressText(
         pick('🛡️ AI đang kiểm tra an toàn ảnh "{name}"...', '🛡️ AI is checking safety of image "{name}"...', '🛡️ AI 正在检查图片“{name}”的安全性...')
@@ -2412,6 +2577,7 @@ const ChatRoomViewComponent: React.FC = () => {
       imageVerified = true;
     }
 
+    onProgress?.(100);
     return {
       name: file.name,
       size: file.size,
@@ -2423,8 +2589,10 @@ const ChatRoomViewComponent: React.FC = () => {
   };
 
   // Convert and upload heavy non-image file with security extension checks + AI video moderation in public rooms
-  const processGeneralFile = async (file: File): Promise<ChatAttachment | null> => {
-    // Security check: block dangerous executables, scripts, and double extensions
+  const processGeneralFile = async (
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<ChatAttachment | null> => {
     const securityCheck = inspectFileSecurity(file);
     if (!securityCheck.isSafe) {
       playShieldAlertSound();
@@ -2451,12 +2619,14 @@ const ChatRoomViewComponent: React.FC = () => {
     let videoVerified = !isPublicRoom || !fileIsVideo;
 
     try {
+      onProgress?.(4);
       setUploadProgressText(
         pick('Đang tải tệp "{name}"...', 'Uploading file "{name}"...', '正在上传文件“{name}”...')
           .replace('{name}', file.name)
       );
 
       const uploadPromise = uploadFileToServer(file, (pct) => {
+        onProgress?.(Math.min(98, Math.max(4, pct)));
         setUploadProgressText(
           pick('Đang tải tệp "{name}" ({pct}%)...', 'Uploading file "{name}" ({pct}%)...', '正在上传文件“{name}”({pct}%)...')
             .replace('{name}', file.name)
@@ -2496,7 +2666,6 @@ const ChatRoomViewComponent: React.FC = () => {
       }
       videoVerified = modResult.verified;
 
-      // Server-side ffmpeg frame check fallback if browser could not seek video frames (e.g. MKV/MOV/>250MB)
       if (isPublicRoom && fileIsVideo && !videoVerified) {
         setUploadProgressText(
           pick('🛡️ AI đang phân tích nội dung video "{name}"...', '🛡️ AI is analyzing video "{name}"...', '🛡️ AI 正在分析视频“{name}”的内容...')
@@ -2517,6 +2686,7 @@ const ChatRoomViewComponent: React.FC = () => {
         videoVerified = true;
       }
 
+      onProgress?.(100);
       return {
         name: file.name,
         size: file.size,
@@ -2532,7 +2702,114 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   };
 
-  // Process multiple incoming files (via file picker, drag drop, or paste) in parallel for high speed
+  // Start non-blocking upload for a file list, returning instant placeholders + live progress sync
+  const startBackgroundUploads = (fileList: FileList | File[]): ChatAttachment[] => {
+    const files = Array.from(fileList).slice(0, 10);
+    if (files.length === 0) return [];
+
+    const initialAttachments: ChatAttachment[] = [];
+
+    for (const rawFile of files) {
+      const sec = inspectFileSecurity(rawFile);
+      if (!sec.isSafe) {
+        playShieldAlertSound();
+        setModerationWarning(
+          `🚫 ${sec.error || pick('Tệp "{name}" không an toàn và đã bị chặn.', 'File "{name}" is unsafe and has been blocked.', '文件“{name}”不安全，已被拦截。').replace('{name}', rawFile.name)}`
+        );
+        setTimeout(() => setModerationWarning(null), 7000);
+        continue;
+      }
+      if (rawFile.size > MAX_FILE_SIZE) {
+        setModerationWarning(
+          pick('⚠️ Tệp "{name}" ({size}) vượt quá giới hạn tối đa {limit}.', '⚠️ File "{name}" ({size}) exceeds the maximum limit of {limit}.', '⚠️ 文件“{name}”({size}) 超出最大限制 {limit}。')
+            .replace('{name}', rawFile.name)
+            .replace('{size}', formatFileSize(rawFile.size))
+            .replace('{limit}', MAX_FILE_SIZE_LABEL)
+        );
+        setTimeout(() => setModerationWarning(null), 5000);
+        continue;
+      }
+
+      const clientId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+      const isImg = isImageFile(rawFile);
+      const previewBlobUrl = isImg ? URL.createObjectURL(rawFile) : '';
+
+      const placeholder: ChatAttachment = {
+        clientId,
+        name: rawFile.name,
+        size: rawFile.size,
+        type: rawFile.type || 'application/octet-stream',
+        data: previewBlobUrl,
+        isUploading: true,
+        uploadProgress: 2,
+      };
+      initialAttachments.push(placeholder);
+      lastReportedPctRef.current.set(clientId, 2);
+
+      const workerPromise = (async (): Promise<ChatAttachment | null> => {
+        try {
+          const readableFile = await ensureReadableFileSnapshot(rawFile);
+          let resolved: ChatAttachment | null = null;
+          if (isImageFile(readableFile)) {
+            resolved = await compressImage(readableFile, (pct, thumbPreview) => {
+              reportClientAttachmentProgress(
+                clientId,
+                pct,
+                thumbPreview ? { data: thumbPreview } : undefined
+              );
+            });
+          } else {
+            resolved = await processGeneralFile(readableFile, (pct) => {
+              reportClientAttachmentProgress(clientId, pct);
+            });
+          }
+
+          if (cancelledUploadClientIdsRef.current.has(clientId)) {
+            if (resolved?.url) deleteServerUploadedFile(resolved.url);
+            updateClientAttachmentState(clientId, () => null);
+            return null;
+          }
+
+          if (!resolved) {
+            updateClientAttachmentState(clientId, () => null);
+            return null;
+          }
+
+          const finalAtt: ChatAttachment = {
+            ...resolved,
+            clientId,
+            isUploading: false,
+            uploadProgress: 100,
+          };
+          updateClientAttachmentState(clientId, () => finalAtt);
+          return finalAtt;
+        } catch (err: any) {
+          console.error('Background upload error:', err);
+          if (err?.isPolicyError && err?.message) {
+            setModerationWarning(err.message);
+            setTimeout(() => setModerationWarning(null), 7000);
+          }
+          updateClientAttachmentState(clientId, () => null);
+          return null;
+        } finally {
+          if (previewBlobUrl) {
+            setTimeout(() => URL.revokeObjectURL(previewBlobUrl), 2500);
+          }
+          pendingUploadPromisesRef.current.delete(clientId);
+          lastReportedPctRef.current.delete(clientId);
+          if (pendingUploadPromisesRef.current.size === 0) {
+            setUploadProgressText(null);
+          }
+        }
+      })();
+
+      pendingUploadPromisesRef.current.set(clientId, workerPromise);
+    }
+
+    return initialAttachments;
+  };
+
+  // Attach picked/pasted/composer-dropped files into the composer bar immediately with live progress bars
   const processAndAttachFiles = async (fileList: FileList | File[]) => {
     if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) {
       setModerationWarning(
@@ -2541,54 +2818,35 @@ const ChatRoomViewComponent: React.FC = () => {
       setTimeout(() => setModerationWarning(null), 4000);
       return;
     }
-    const files = Array.from(fileList);
-    if (files.length === 0) return;
 
-    const MAX_FILES = 10;
-    const itemsToProcess = files.slice(0, MAX_FILES);
+    const placeholders = startBackgroundUploads(fileList);
+    if (placeholders.length === 0) return;
 
-    setIsCompressing(true);
-    setUploadProgressText(pick('Đang đính kèm tệp tin...', 'Attaching files...', '正在附加文件...'));
-    try {
-      const results = await Promise.all(
-        itemsToProcess.map(async (rawFile) => {
-          const file = await ensureReadableFileSnapshot(rawFile);
-          if (isImageFile(file)) {
-            return await compressImage(file);
-          } else {
-            return await processGeneralFile(file);
-          }
-        })
-      );
-
-      const validAttachments = results.filter(Boolean) as ChatAttachment[];
-
-      setAttachments((prev) => {
-        const combined = [...prev];
-        for (const item of validAttachments) {
-          if (!combined.some(c => c.name === item.name && c.size === item.size)) {
-            combined.push(item);
-          }
+    setAttachments((prev) => {
+      const combined = [...prev];
+      for (const item of placeholders) {
+        if (!combined.some((c) => c.name === item.name && c.size === item.size)) {
+          combined.push(item);
+        } else if (item.clientId) {
+          cancelledUploadClientIdsRef.current.add(item.clientId);
         }
-        return combined.slice(0, 10);
-      });
-    } catch (err: any) {
-      console.error('Process files error:', err);
-      if (err?.isPolicyError && err?.message) {
-        setModerationWarning(err.message);
-        setTimeout(() => setModerationWarning(null), 7000);
       }
-    } finally {
-      setIsCompressing(false);
-      setUploadProgressText(null);
-      setTimeout(() => {
-        richInputRef.current?.focus();
-      }, 50);
-    }
+      return combined.slice(0, 10);
+    });
+
+    setTimeout(() => {
+      richInputRef.current?.focus();
+    }, 50);
   };
 
   const handleRemoveAttachment = (indexToRemove: number) => {
-    setAttachments((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    setAttachments((prev) => {
+      const target = prev[indexToRemove];
+      if (target?.clientId) {
+        cancelledUploadClientIdsRef.current.add(target.clientId);
+      }
+      return prev.filter((_, idx) => idx !== indexToRemove);
+    });
   };
 
   // Handle files selected from Cloud Drive (direct attach with AI safety check in public rooms)
@@ -2672,9 +2930,10 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   };
 
-  // Handle drag & drop over chat
+  // Handle drag & drop over chat (triggers dual large drop zones)
   const handleChatDragOver = (e: React.DragEvent) => {
     if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) return;
+    if (e.dataTransfer?.types && !Array.from(e.dataTransfer.types).includes('Files')) return;
     e.preventDefault();
     e.stopPropagation();
     if (!isDraggingOverChat) {
@@ -2687,12 +2946,14 @@ const ChatRoomViewComponent: React.FC = () => {
     e.stopPropagation();
     if (e.currentTarget.contains(e.relatedTarget as Node)) return;
     setIsDraggingOverChat(false);
+    setDragDropZone(null);
   };
 
   const handleChatDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOverChat(false);
+    setDragDropZone(null);
     if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser?.email)) return;
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -2722,9 +2983,18 @@ const ChatRoomViewComponent: React.FC = () => {
     }
   };
 
-  // Send message - Instant 0ms response like Discord / Zalo, with strict public-room 18+ image guard
-  const handleSendMessage = async (e?: React.FormEvent, customText?: string) => {
-    if (e) e.preventDefault();
+  // Core message dispatcher supporting both pre-uploaded attachments & in-progress background uploads (shows progress inside sent bubble)
+  const dispatchMessagePayload = async ({
+    rawTextOriginal,
+    attachmentsDraft,
+    selfDestructSnapshot,
+    clearComposer,
+  }: {
+    rawTextOriginal: string;
+    attachmentsDraft: ChatAttachment[];
+    selfDestructSnapshot: 'off' | 'view_once' | '10s' | '30s';
+    clearComposer: boolean;
+  }) => {
     if (!currentUser) return;
 
     const isAnnouncementRoom = activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID;
@@ -2737,20 +3007,10 @@ const ChatRoomViewComponent: React.FC = () => {
       return;
     }
 
-    const rawTextOriginal = typeof customText === 'string' ? customText : inputText;
-    if (!rawTextOriginal.trim() && attachments.length === 0) return;
+    if (!rawTextOriginal.trim() && attachmentsDraft.length === 0) return;
 
-    const isPublicRoom = isAnnouncementRoom || (activeRoom && activeRoom.isPrivate !== true);
-
-    if (isPublicRoom && isCompressing) {
-      setModerationWarning(pick('⏳ AI đang kiểm tra an toàn hình ảnh trước khi gửi...', '⏳ AI is verifying image safety before sending...', '⏳ AI 正在发送前检查图片安全性...'));
-      setTimeout(() => setModerationWarning(null), 3000);
-      return;
-    }
-
-    // Security & Anti-Flood: Max 5 messages per 3 seconds
     const now = Date.now();
-    sendTimestampsRef.current = sendTimestampsRef.current.filter(t => now - t < 3000);
+    sendTimestampsRef.current = sendTimestampsRef.current.filter((t) => now - t < 3000);
     if (sendTimestampsRef.current.length >= 5) {
       setModerationWarning(pick('⚠️ Bạn đang gửi tin nhắn quá nhanh. Vui lòng chậm lại 1-2 giây.', '⚠️ You are sending messages too fast. Please slow down 1-2 seconds.', '⚠️ 您发送消息过快，请稍等 1-2 秒。'));
       setTimeout(() => setModerationWarning(null), 3000);
@@ -2764,76 +3024,28 @@ const ChatRoomViewComponent: React.FC = () => {
       return;
     }
 
-    // Verify any unverified image or video attachments in public rooms BEFORE posting to Firestore
-    let attachmentsToSend = [...attachments];
-    if (isPublicRoom && attachmentsToSend.some(att => (isImageFile(att) || isVideoFile(att)) && !att.aiVerifiedSafe)) {
-      setIsCompressing(true);
-      setUploadProgressText(pick('🛡️ AI đang kiểm tra ảnh/video 18+/khiêu dâm trước khi gửi...', '🛡️ AI is checking media for 18+/explicit content before sending...', '🛡️ AI 正在发送前检查 18+/色情媒体内容...'));
-      const verifiedAttachments: ChatAttachment[] = [];
-      const blockedNames: string[] = [];
-
+    if (clearComposer) {
+      setInputText('');
+      richInputRef.current?.clear();
+      setAttachments([]);
+      setSelfDestructMode('off');
+      setShowSelfDestructMenu(false);
+      if (draftSaveTimerRef.current !== null) {
+        window.clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
       try {
-        for (const att of attachmentsToSend) {
-          if (isImageFile(att) && !att.aiVerifiedSafe) {
-            const imgMod = await moderateUploadedImage(att.data || att.url || '', att.name);
-            if (!imgMod.safe) {
-              blockedNames.push(att.name);
-              deleteServerUploadedFile(att.url);
-              continue;
-            }
-          } else if (isVideoFile(att) && !att.aiVerifiedSafe) {
-            const vidMod = await moderateUploadedVideo(att.data ? [att.data] : [], att.name, att.url || '');
-            if (!vidMod.safe) {
-              blockedNames.push(att.name);
-              deleteServerUploadedFile(att.url);
-              continue;
-            }
-          }
-          verifiedAttachments.push({ ...att, aiVerifiedSafe: true });
-        }
-      } finally {
-        setIsCompressing(false);
-        setUploadProgressText(null);
-      }
-
-      if (blockedNames.length > 0) {
-        attachmentsToSend = verifiedAttachments;
-        setAttachments(verifiedAttachments);
-        playShieldAlertSound();
-        setModerationWarning(
-          pick('🚫 Cảnh báo: AI phát hiện ảnh/video 18+/khiêu dâm ("{names}") và đã xóa ngay lập tức khỏi Đại Sảnh Toàn Cầu!', '🚫 Warning: AI detected 18+/explicit media ("{names}") and removed it immediately from Global Lounge!', '🚫 警告：AI 检测到 18+/色情媒体（“{names}”），已立即从全球大厅移除！')
-            .replace('{names}', blockedNames.join(', '))
-        );
-        setTimeout(() => setModerationWarning(null), 9000);
-
-        if (!rawTextOriginal.trim() && verifiedAttachments.length === 0) {
-          return;
-        }
-      }
+        localStorage.removeItem(`cloudsend_chat_draft_${activeRoomId}`);
+      } catch {}
     }
 
-    // 1. INSTANT CLEAR & UI FEEDBACK (Immediate Visual Reaction)
-    setInputText('');
-    richInputRef.current?.clear();
-    setAttachments([]);
-    setSelfDestructMode('off');
-    setShowSelfDestructMenu(false);
-    if (draftSaveTimerRef.current !== null) {
-      window.clearTimeout(draftSaveTimerRef.current);
-      draftSaveTimerRef.current = null;
-    }
-    try {
-      localStorage.removeItem(`cloudsend_chat_draft_${activeRoomId}`);
-    } catch {}
-
-    // 2. Play send sound off the main critical paint path
     if (settings.soundEnabled) {
       requestAnimationFrame(() => playSendSound());
     }
 
-    // 3. ⚡ YIELD TO MAIN: Lets browser complete Next Paint (<16ms INP) before heavy processing
     await yieldToMain();
 
+    const isPublicRoom = isAnnouncementRoom || (activeRoom && activeRoom.isPrivate !== true);
     const sanitizedInput = sanitizeDisplayText(rawTextOriginal);
     const shouldCensorInput = isPublicRoom && !isAnnouncementRoom;
     const { cleanText, hasProfanity, detectedList } = shouldCensorInput
@@ -2849,8 +3061,8 @@ const ChatRoomViewComponent: React.FC = () => {
       setTimeout(() => setModerationWarning(null), 4000);
     }
 
-    const isSelfDestruct = selfDestructMode !== 'off' && attachmentsToSend.length > 0;
-    const selfDestructDuration = selfDestructMode === '10s' ? 10 : selfDestructMode === '30s' ? 30 : 0;
+    const isSelfDestruct = selfDestructSnapshot !== 'off' && attachmentsDraft.length > 0;
+    const selfDestructDuration = selfDestructSnapshot === '10s' ? 10 : selfDestructSnapshot === '30s' ? 30 : 0;
 
     const tempId = 'temp-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
     const effectiveTimeMs = Date.now();
@@ -2864,16 +3076,9 @@ const ChatRoomViewComponent: React.FC = () => {
         isWebAdmin: myIsWebAdmin,
       })?.id || null;
 
-    // Prepare safe attachments
-    const safeAttachments = attachmentsToSend.map(att => ({
-      name: att.name || 'file',
-      size: att.size || 0,
-      type: att.type || 'application/octet-stream',
-      data: (att.data && att.data.length < 500000) ? att.data : '',
-      url: (att.url && att.url.length < 700000) ? att.url : undefined
-    }));
+    const hasUploadingAttachments = attachmentsDraft.some((a) => Boolean(a.isUploading));
 
-    const messagePayload: any = {
+    const basePayload: any = {
       roomId: activeRoomId,
       senderId: currentUser.uid,
       senderName: userProfile?.displayName || currentUser.displayName || settings.deviceName || pick('Người dùng', 'User', '用户'),
@@ -2902,34 +3107,126 @@ const ChatRoomViewComponent: React.FC = () => {
     };
 
     if (isSelfDestruct) {
-      messagePayload.isSelfDestruct = true;
-      messagePayload.selfDestructDuration = selfDestructDuration;
-      messagePayload.viewedBy = [];
+      basePayload.isSelfDestruct = true;
+      basePayload.selfDestructDuration = selfDestructDuration;
+      basePayload.viewedBy = [];
     }
 
-    if (safeAttachments.length === 1) {
-      messagePayload.fileName = safeAttachments[0].name;
-      messagePayload.fileSize = safeAttachments[0].size;
-      messagePayload.fileType = safeAttachments[0].type;
-      messagePayload.fileData = safeAttachments[0].data || '';
-      if (safeAttachments[0].url) messagePayload.fileUrl = safeAttachments[0].url;
-    }
-    if (safeAttachments.length > 0) {
-      messagePayload.attachments = safeAttachments;
-    }
-
-    // 3. OPTIMISTIC UPDATE: Add message to local state immediately so it renders at 0ms!
+    // 1. OPTIMISTIC UPDATE: Show bubble immediately (with live upload progress bars if still uploading!)
     const optimisticMessage: ChatMessage = {
       id: tempId,
-      ...messagePayload,
-      serverTimestamp: null
+      ...basePayload,
+      attachments: attachmentsDraft,
+      isUploading: hasUploadingAttachments,
+      serverTimestamp: null,
     };
-    setRecentMessages(prev => [...prev.filter(m => m.id !== tempId), optimisticMessage]);
+    setRecentMessages((prev) => [...prev.filter((m) => m.id !== tempId), optimisticMessage]);
     requestAnimationFrame(() => scrollToBottom(true));
 
-    // 4. Send to Firestore in the background
+    // 2. Await any in-progress uploads while user watches real-time progress inside the sent bubble
+    let finalAttachments: ChatAttachment[] = [];
+    if (attachmentsDraft.length > 0) {
+      const resolvedResults = await Promise.all(
+        attachmentsDraft.map(async (att) => {
+          if (att.clientId) {
+            const pending = pendingUploadPromisesRef.current.get(att.clientId);
+            if (pending) {
+              return await pending;
+            }
+          }
+          return att.isUploading ? null : att;
+        })
+      );
+      finalAttachments = resolvedResults.filter(Boolean) as ChatAttachment[];
+    }
+
+    // 3. Verify any unverified attachments (e.g. Cloud Drive picks) in public rooms before Firestore commit
+    if (isPublicRoom && finalAttachments.some((att) => (isImageFile(att) || isVideoFile(att)) && !att.aiVerifiedSafe)) {
+      const verified: ChatAttachment[] = [];
+      const blockedNames: string[] = [];
+      for (const att of finalAttachments) {
+        if (isImageFile(att) && !att.aiVerifiedSafe) {
+          const imgMod = await moderateUploadedImage(att.data || att.url || '', att.name);
+          if (!imgMod.safe) {
+            blockedNames.push(att.name);
+            deleteServerUploadedFile(att.url);
+            continue;
+          }
+        } else if (isVideoFile(att) && !att.aiVerifiedSafe) {
+          const vidMod = await moderateUploadedVideo(att.data ? [att.data] : [], att.name, att.url || '');
+          if (!vidMod.safe) {
+            blockedNames.push(att.name);
+            deleteServerUploadedFile(att.url);
+            continue;
+          }
+        }
+        verified.push({ ...att, aiVerifiedSafe: true });
+      }
+      finalAttachments = verified;
+      if (blockedNames.length > 0) {
+        playShieldAlertSound();
+        setModerationWarning(
+          pick('🚫 Cảnh báo: AI phát hiện ảnh/video 18+/khiêu dâm ("{names}") và đã xóa ngay lập tức khỏi Đại Sảnh Toàn Cầu!', '🚫 Warning: AI detected 18+/explicit media ("{names}") and removed it immediately from Global Lounge!', '🚫 警告：AI 检测到 18+/色情媒体（“{names}”），已立即从全球大厅移除！')
+            .replace('{names}', blockedNames.join(', '))
+        );
+        setTimeout(() => setModerationWarning(null), 9000);
+      }
+    }
+
+    if (!textToSend.trim() && finalAttachments.length === 0) {
+      setRecentMessages((prev) => prev.filter((m) => m.id !== tempId));
+      return;
+    }
+
+    // Strip transient client fields & never persist temporary blob: URLs to Firestore
+    const safeAttachments = finalAttachments.map((att) => ({
+      name: att.name || 'file',
+      size: att.size || 0,
+      type: att.type || 'application/octet-stream',
+      data: att.data && !att.data.startsWith('blob:') && att.data.length < 500000 ? att.data : '',
+      url: att.url && att.url.length < 700000 ? att.url : undefined,
+    }));
+
+    const commitPayload: any = {
+      ...basePayload,
+      timestamp: Date.now(),
+      serverTimestamp: serverTimestamp(),
+    };
+    if (safeAttachments.length === 1) {
+      commitPayload.fileName = safeAttachments[0].name;
+      commitPayload.fileSize = safeAttachments[0].size;
+      commitPayload.fileType = safeAttachments[0].type;
+      commitPayload.fileData = safeAttachments[0].data || '';
+      if (safeAttachments[0].url) commitPayload.fileUrl = safeAttachments[0].url;
+    }
+    if (safeAttachments.length > 0) {
+      commitPayload.attachments = safeAttachments;
+    } else if (isSelfDestruct) {
+      delete commitPayload.isSelfDestruct;
+      delete commitPayload.selfDestructDuration;
+      delete commitPayload.viewedBy;
+    }
+
+    // Update optimistic message right before Firestore snapshot arrives so progress bars vanish cleanly at 100%
+    setRecentMessages((prev) =>
+      prev.map((m) =>
+        m.id === tempId
+          ? {
+              ...m,
+              isUploading: false,
+              attachments: safeAttachments,
+              fileName: commitPayload.fileName,
+              fileSize: commitPayload.fileSize,
+              fileType: commitPayload.fileType,
+              fileData: commitPayload.fileData,
+              fileUrl: commitPayload.fileUrl,
+            }
+          : m
+      )
+    );
+
     try {
-      const sanitizedPayload = cleanFirestoreObject(messagePayload);
+      const sanitizedPayload = cleanFirestoreObject(commitPayload);
       const docRef = await addDoc(collection(db, 'rooms', activeRoomId, 'messages'), sanitizedPayload);
 
       if (activeRoom?.isDirect) {
@@ -2939,7 +3236,6 @@ const ChatRoomViewComponent: React.FC = () => {
         }).catch(() => {});
       }
 
-      // Track achievement progress for messages & attachments
       const achievementHints = { isDev, isWebAdmin: myIsWebAdmin };
       if (textToSend.trim()) {
         trackAchievementActivity(currentUser.uid, 'message', 1, achievementHints).catch(() => {});
@@ -2952,7 +3248,6 @@ const ChatRoomViewComponent: React.FC = () => {
         trackAchievementActivity(currentUser.uid, 'file', safeAttachments.length, achievementHints).catch(() => {});
       }
 
-      // Audit archiving in background
       setDoc(doc(db, 'rooms', activeRoomId, 'audit_messages', docRef.id), {
         ...sanitizedPayload,
         id: docRef.id,
@@ -2961,9 +3256,8 @@ const ChatRoomViewComponent: React.FC = () => {
       }).catch(() => {});
     } catch (err: any) {
       console.error('Send message background error:', err);
-      // Remove optimistic message on error and restore text if failed
-      setRecentMessages(prev => prev.filter(m => m.id !== tempId));
-      setInputText(rawTextOriginal);
+      setRecentMessages((prev) => prev.filter((m) => m.id !== tempId));
+      if (clearComposer && rawTextOriginal) setInputText(rawTextOriginal);
       setModerationWarning(pick('Lỗi khi gửi tin nhắn lên máy chủ. Vui lòng thử lại.', 'Failed to send message to server. Please try again.', '发送消息到服务器失败，请重试。'));
       setTimeout(() => setModerationWarning(null), 4000);
     }
@@ -2979,11 +3273,50 @@ const ChatRoomViewComponent: React.FC = () => {
                 .replace('{msg}', aiCheck.message || aiCheck.matchedRule || '')
                 .replace('{remind}', aiCheck.remindText || pick('Vui lòng tuân thủ nội quy', 'Please follow community rules', '请遵守社区规则'))
             );
-            setTimeout(() => setModerationWarning(null), 8000);
+            setTimeout(() => setModerationWarning(null), 9000);
           }
         })
         .catch(() => {});
     }
+  };
+
+  // Instant Drop-to-Send handler for Upper Drop Zone (creates sent bubble immediately + shows upload progress inside bubble)
+  const sendFilesImmediately = async (fileList: FileList | File[]) => {
+    if (!currentUser) return;
+    if (activeRoomId === PUBLIC_ANNOUNCEMENT_ROOM_ID && !isDevUser(currentUser.email)) {
+      setModerationWarning(
+        pick('🔒 Chỉ Nhà phát triển (DEV) mới có quyền đăng cập nhật trong kênh ClSend Thông báo.', '🔒 Only Developers (DEV) can post in ClSend Announcements.', '🔒 仅开发者 (DEV) 可在 ClSend 公告 频道发布内容。')
+      );
+      setTimeout(() => setModerationWarning(null), 4000);
+      return;
+    }
+
+    const placeholders = startBackgroundUploads(fileList);
+    if (placeholders.length === 0) return;
+
+    await dispatchMessagePayload({
+      rawTextOriginal: '',
+      attachmentsDraft: placeholders,
+      selfDestructSnapshot: selfDestructMode,
+      clearComposer: false,
+    });
+  };
+
+  // Send message from Composer (text + any ready or in-progress attachments)
+  const handleSendMessage = async (e?: React.FormEvent, customText?: string) => {
+    if (e) e.preventDefault();
+    if (!currentUser) return;
+
+    const rawTextOriginal = typeof customText === 'string' ? customText : inputText;
+    const attachmentsDraft = [...attachments];
+    if (!rawTextOriginal.trim() && attachmentsDraft.length === 0) return;
+
+    await dispatchMessagePayload({
+      rawTextOriginal,
+      attachmentsDraft,
+      selfDestructSnapshot: selfDestructMode,
+      clearComposer: true,
+    });
   };
 
   // Send 1-click GIF from User GIF Shelf directly into chat
@@ -3925,19 +4258,85 @@ const ChatRoomViewComponent: React.FC = () => {
         onDragLeave={handleChatDragLeave}
         onDrop={handleChatDrop}
         className={`${mobileTab === 'chat' ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 bg-slate-900/45 flex-col overflow-hidden min-h-[350px] relative transition-colors ${
-          isDraggingOverChat ? 'bg-slate-900/90 ring-2 ring-inset ring-emerald-500/60' : ''
+          isDraggingOverChat ? 'bg-slate-900/90' : ''
         }`}
       >
-        {/* Full-area Drag Drop Overlay Hint */}
+        {/* Dual Large Interactive Drag-Drop Panels: Upper = Send Immediately | Lower = Add to Composer */}
         {isDraggingOverChat && (
-          <div className="absolute inset-0 z-30 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center pointer-events-none p-6 text-center animate-in fade-in duration-150">
-            <div className="w-16 h-16 rounded-2xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center mb-3 shadow-lg shadow-emerald-500/20">
-              <ImageIcon className="w-8 h-8 animate-bounce" />
+          <div className="absolute inset-0 z-40 bg-slate-950/88 backdrop-blur-md flex flex-col gap-3 p-3 sm:p-5 animate-in fade-in duration-150">
+            {/* Upper Large Panel: Drop directly into Chat Feed to send immediately */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (dragDropZone !== 'feed') setDragDropZone('feed');
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingOverChat(false);
+                setDragDropZone(null);
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  sendFilesImmediately(e.dataTransfer.files);
+                }
+              }}
+              className={`flex-1 min-h-[160px] rounded-3xl border-2 border-dashed flex flex-col items-center justify-center p-6 text-center transition-all duration-150 ${
+                dragDropZone === 'feed'
+                  ? 'bg-emerald-500/20 border-emerald-400 shadow-2xl shadow-emerald-950/50 scale-[1.005]'
+                  : 'bg-slate-900/75 border-emerald-500/45 hover:border-emerald-400/75'
+              }`}
+            >
+              <div className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center mb-3 border transition-transform ${
+                dragDropZone === 'feed'
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-300 scale-110 shadow-lg shadow-emerald-500/30'
+                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+              }`}>
+                <Send className="w-7 h-7 sm:w-8 sm:h-8" />
+              </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-white mb-1">
+                {pick('Thả vào Khung Chat để gửi ngay', 'Drop into Chat Feed to Send Now', '拖放到聊天区立即发送')}
+              </h3>
+              <p className="text-xs sm:text-sm text-emerald-200/90 max-w-md">
+                {pick('Tin nhắn chứa tệp sẽ được gửi ngay lập tức kèm thanh tiến trình tải trực tiếp.', 'Files will be sent immediately with live upload progress inside the message bubble.', '文件将立即发送，并在消息气泡内实时显示上传进度条。')}
+              </p>
             </div>
-            <h3 className="text-base font-bold text-white mb-1">{pick('Thả ảnh hoặc tệp vào đây', 'Drop images or files here', '将图片或文件拖放到此处')}</h3>
-            <p className="text-xs text-emerald-300/90 max-w-xs">
-              {pick('Ảnh sẽ được tự động đính kèm và hiển thị ngay trên thanh chat để bạn xem trước!', 'Files will be automatically attached and shown above the chat bar for preview!', '文件将自动附加并立即显示在聊天输入栏上方供您预览！')}
-            </p>
+
+            {/* Lower Large Panel: Drop into Composer to write accompanying text */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (dragDropZone !== 'composer') setDragDropZone('composer');
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingOverChat(false);
+                setDragDropZone(null);
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  processAndAttachFiles(e.dataTransfer.files);
+                }
+              }}
+              className={`h-40 sm:h-48 shrink-0 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center p-5 text-center transition-all duration-150 ${
+                dragDropZone === 'composer'
+                  ? 'bg-sky-500/20 border-sky-400 shadow-2xl shadow-sky-950/50 scale-[1.005]'
+                  : 'bg-slate-900/75 border-sky-500/45 hover:border-sky-400/75'
+              }`}
+            >
+              <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-2.5 border transition-transform ${
+                dragDropZone === 'composer'
+                  ? 'bg-sky-400 text-slate-950 border-sky-200 scale-110 shadow-lg shadow-sky-500/30'
+                  : 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+              }`}>
+                <Paperclip className="w-6 h-6" />
+              </div>
+              <h3 className="text-sm sm:text-base font-extrabold text-white mb-0.5">
+                {pick('Thả vào Khung Soạn để soạn thêm tin nhắn', 'Drop into Composer to Add Message', '拖放到输入栏继续编辑消息')}
+              </h3>
+              <p className="text-xs text-sky-200/90 max-w-md">
+                {pick('Giữ tệp ở khung soạn chat cùng thanh tiến trình để nhập thêm lời nhắn trước khi gửi.', 'Keep files in the composer with upload progress so you can type a message before sending.', '将文件保留在输入栏并显示上传进度，方便添加文字后再发送。')}
+              </p>
+            </div>
           </div>
         )}
 
@@ -4280,72 +4679,108 @@ const ChatRoomViewComponent: React.FC = () => {
           )}
         </div>
 
-        {/* Multiple File/Image Preview Bar directly above input */}
-        {attachments.length > 0 && (
-          <div className="px-4 py-3 bg-slate-950/95 border-t border-slate-800 space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-                <ImageIcon className="w-4 h-4 text-emerald-400" />
-                {pick('Đã chọn {count} ảnh/tệp ({size})', 'Selected {count} file(s) ({size})', '已选择 {count} 个文件（{size}）')
-                  .replace('{count}', String(attachments.length))
-                  .replace('{size}', formatFileSize(attachments.reduce((acc, cur) => acc + cur.size, 0)))}
-              </span>
-              <button
-                type="button"
-                onClick={() => setAttachments([])}
-                className="text-xs text-slate-400 hover:text-rose-400 transition-colors"
-              >
-                {pick('Xóa tất cả', 'Clear all', '全部清除')}
-              </button>
-            </div>
+        {/* Multiple File/Image Preview Bar directly above input with live upload progress */}
+        {attachments.length > 0 && (() => {
+          const uploadingCount = attachments.filter((a) => a.isUploading).length;
+          return (
+            <div className="px-4 py-3 bg-slate-950/95 border-t border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span className="font-semibold text-slate-300 flex items-center gap-1.5 tabular-nums">
+                  {uploadingCount > 0 ? (
+                    <Loader2 className="w-4 h-4 text-emerald-400 animate-spin shrink-0" />
+                  ) : (
+                    <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                  <span>
+                    {pick('Đã chọn {count} ảnh/tệp ({size})', 'Selected {count} file(s) ({size})', '已选择 {count} 个文件（{size}）')
+                      .replace('{count}', String(attachments.length))
+                      .replace('{size}', formatFileSize(attachments.reduce((acc, cur) => acc + cur.size, 0)))}
+                  </span>
+                  {uploadingCount > 0 && (
+                    <span className="text-emerald-400 font-medium">
+                      · {pick('Đang tải {count} tệp...', 'Uploading {count}...', '正在上传 {count} 个...').replace('{count}', String(uploadingCount))}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    attachments.forEach((att) => {
+                      if (att.clientId) cancelledUploadClientIdsRef.current.add(att.clientId);
+                    });
+                    setAttachments([]);
+                  }}
+                  className="text-xs text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                >
+                  {pick('Xóa tất cả', 'Clear all', '全部清除')}
+                </button>
+              </div>
 
-            {/* Horizontal Scrollable Thumbnails */}
-            <div className="flex items-center gap-3 overflow-x-auto pb-1 pt-0.5">
-              {attachments.map((att, idx) => {
-                const isImg = isImageFile(att);
-                const isVid = isVideoFile(att);
-                const viewUrl = att.url
-                  ? (att.url.includes('/api/telegram/download')
-                      ? (att.url.includes('inline=true') ? att.url : `${att.url}${att.url.includes('?') ? '&' : '?'}inline=true`)
-                      : att.url.replace('/api/files/download/', '/api/files/view/'))
-                  : '';
-                const displaySrc = att.data || viewUrl;
-                return (
-                  <div 
-                    key={idx} 
-                    className="relative group shrink-0 w-20 h-20 rounded-xl overflow-hidden bg-slate-900 border border-emerald-500/40 shadow-md flex items-center justify-center"
-                  >
-                    {isImg && displaySrc ? (
-                      <img 
-                        src={displaySrc} 
-                        alt={att.name} 
-                        className="w-full h-full object-cover"
-                      />
-                    ) : isVid ? (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-1 text-center bg-slate-900/90 text-emerald-400">
-                        <Film className="w-6 h-6 text-emerald-400 mb-1" />
-                        <span className="text-[9px] text-slate-300 truncate w-full px-1 font-medium">{att.name}</span>
-                      </div>
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-1 text-center bg-slate-900">
-                        <FileDocIcon fileName={att.name} mimeType={att.type} size="sm" />
-                        <span className="text-[9px] text-slate-300 truncate w-full px-1 mt-1 font-medium">{att.name}</span>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveAttachment(idx)}
-                      title={pick("Xóa tệp này", "Remove this file", "移除此文件")}
-                      className="absolute top-1 right-1 p-1 rounded-full bg-slate-950/80 hover:bg-rose-600 text-white transition-colors"
+              {/* Horizontal Scrollable Thumbnails + Per-file Progress Bar */}
+              <div className="flex items-center gap-3 overflow-x-auto pb-1 pt-0.5">
+                {attachments.map((att, idx) => {
+                  const isImg = isImageFile(att);
+                  const isVid = isVideoFile(att);
+                  const viewUrl = att.url
+                    ? (att.url.includes('/api/telegram/download')
+                        ? (att.url.includes('inline=true') ? att.url : `${att.url}${att.url.includes('?') ? '&' : '?'}inline=true`)
+                        : att.url.replace('/api/files/download/', '/api/files/view/'))
+                    : '';
+                  const displaySrc = att.data || viewUrl;
+                  const pct = Math.max(0, Math.min(100, Math.round(att.uploadProgress ?? (att.isUploading ? 0 : 100))));
+                  return (
+                    <div
+                      key={att.clientId || idx}
+                      className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden bg-slate-900 border border-emerald-500/40 shadow-md flex items-center justify-center"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                );
-              })}
+                      {isImg && displaySrc ? (
+                        <img
+                          src={displaySrc}
+                          alt={att.name}
+                          className={`w-full h-full object-cover ${att.isUploading ? 'opacity-75' : ''}`}
+                        />
+                      ) : isVid ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center p-1.5 text-center bg-slate-900/90 text-emerald-400">
+                          <Film className="w-6 h-6 text-emerald-400 mb-1" />
+                          <span className="text-[10px] text-slate-300 truncate w-full px-1 font-medium">{att.name}</span>
+                        </div>
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center p-1.5 text-center bg-slate-900">
+                          <FileDocIcon fileName={att.name} mimeType={att.type} size="sm" />
+                          <span className="text-[10px] text-slate-300 truncate w-full px-1 mt-1 font-medium">{att.name}</span>
+                        </div>
+                      )}
+
+                      {att.isUploading && (
+                        <div className="absolute inset-x-0 bottom-0 p-1.5 bg-slate-950/90 border-t border-white/10 space-y-1">
+                          <div className="flex items-center justify-between text-[9px] font-mono font-bold text-emerald-300 tabular-nums">
+                            <span>{pick('Đang tải', 'Uploading', '上传中')}</span>
+                            <span>{pct}%</span>
+                          </div>
+                          <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full w-full bg-emerald-400 origin-left transition-transform duration-150 ease-out"
+                              style={{ transform: `scaleX(${Math.max(0.04, pct / 100)})` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAttachment(idx)}
+                        title={pick("Xóa tệp này", "Remove this file", "移除此文件")}
+                        className="absolute top-1 right-1 p-1 rounded-full bg-slate-950/85 hover:bg-rose-600 text-white transition-colors cursor-pointer z-10"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Moderation Warning Toast/Banner */}
         {moderationWarning && (() => {
@@ -4691,12 +5126,12 @@ const ChatRoomViewComponent: React.FC = () => {
                     />
                   </div>
 
-                  {/* Send Button (INP Optimized < 16ms) */}
+                  {/* Send Button (INP Optimized < 16ms - Enabled even while attachments are still uploading) */}
                   <button
                     id="send-message-btn"
                     type="submit"
-                    disabled={(!inputText.trim() && attachments.length === 0) || isCompressing}
-                    className="p-2 sm:p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-md shrink-0"
+                    disabled={!inputText.trim() && attachments.length === 0}
+                    className="p-2 sm:p-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white will-change-transform transform-gpu select-none transition-transform duration-75 ease-out active:scale-95 active:opacity-90 shadow-md shrink-0 cursor-pointer"
                     style={{ transform: 'translateZ(0)', contain: 'layout paint' }}
                     title={t('chat.send_btn')}
                   >

@@ -547,15 +547,24 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
     showGlobalToast(pick('Đã sao chép liên kết báo lỗi!', 'Copied issue link!', '已复制链接！'), 'success');
   };
 
-  const handleScreenshotSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processScreenshotFile = async (file: File) => {
+    if (!file || !file.type.startsWith('image/')) {
+      setCreateError(pick('Vui lòng chọn tệp hình ảnh hợp lệ.', 'Please choose a valid image file.', '请选择有效的图片文件。'));
+      return;
+    }
     try {
       const compressed = await compressBugScreenshot(file);
       setNewScreenshot(compressed);
+      setCreateError('');
     } catch {
       setCreateError(pick('Không đọc được ảnh chụp màn hình.', 'Could not process screenshot.', '无法读取截图。'));
     }
+  };
+
+  const handleScreenshotSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processScreenshotFile(file);
   };
 
   return (
@@ -1043,6 +1052,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
           similarExistingBugs={similarExistingBugs}
           screenshotInputRef={screenshotInputRef}
           onScreenshotSelect={handleScreenshotSelect}
+          onScreenshotFile={processScreenshotFile}
           onSubmit={handleSubmitNewBug}
           onClose={() => setIsCreateOpen(false)}
           onSelectSimilarBug={(sim) => {

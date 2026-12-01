@@ -364,18 +364,26 @@ export const RoomEditGroupView: React.FC<RoomEditGroupViewProps> = ({
         <div
           className={`flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/70 border transition-all ${
             isDraggingAvatar
-              ? 'border-emerald-500 ring-2 ring-emerald-500/30'
+              ? 'border-emerald-500 ring-2 ring-emerald-500/30 bg-emerald-500/5'
               : 'border-slate-800'
           }`}
-          onDragOver={(e) => {
+          onDragEnter={(e) => {
             e.preventDefault();
             e.stopPropagation();
             setIsDraggingAvatar(true);
           }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!isDraggingAvatar) setIsDraggingAvatar(true);
+          }}
           onDragLeave={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            setIsDraggingAvatar(false);
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setIsDraggingAvatar(false);
+            }
           }}
           onDrop={async (e) => {
             e.preventDefault();

@@ -19,6 +19,7 @@ import { getPageSegments, getPrimaryPage, pushPageRoute } from '../utils/urlRout
 import { 
   Download, 
   FileText, 
+  Files,
   Check, 
   X, 
   Copy, 
@@ -829,7 +830,7 @@ const ReceiveViewComponent: React.FC = () => {
                   : 'text-slate-400 hover:text-white hover:bg-slate-800'
               }`}
             >
-              <FileDocIcon fileName="sample.pdf" size="sm" />
+              <Files className="w-3.5 h-3.5 shrink-0" />
               <span>{t('receive.tab_files')}</span>
               <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
                 activeTab === 'files' ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-800 text-slate-300'

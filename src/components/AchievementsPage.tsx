@@ -38,12 +38,12 @@ export const AchievementsPage: React.FC<AchievementsPageProps> = ({
       />
 
       {/* Sticky Editorial Standalone Header */}
-      <header className="shrink-0 sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+      <header className="shrink-0 sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-3 sm:px-5 h-12 sm:h-14 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-semibold transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{pick('Quay lại ứng dụng', 'Back to App', '返回应用')}</span>
@@ -52,14 +52,14 @@ export const AchievementsPage: React.FC<AchievementsPageProps> = ({
 
           <div className="h-5 w-px bg-slate-800 shrink-0" aria-hidden="true" />
 
-          <div className="flex items-center gap-2.5 min-w-0">
-            <CloudSendLogo className="w-8 h-8 rounded-xl shrink-0" size={32} />
+          <div className="flex items-center gap-2 min-w-0">
+            <CloudSendLogo className="w-7 h-7 rounded-xl shrink-0" size={28} />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="font-bold text-sm text-white truncate">{ACHIEVEMENTS_APP_TITLE}</span>
+                <span className="font-bold text-xs sm:text-sm text-white truncate">{ACHIEVEMENTS_APP_TITLE}</span>
               </div>
-              <p className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
+              <p className="text-[10.5px] text-slate-400 font-mono tabular-nums truncate">
                 Lv.{achievementLevel.level} · {unlocked100Count}/{ACHIEVEMENTS_TOTAL_COUNT}{' '}
                 {pick('đã mở khóa', 'unlocked', '已解锁')}
               </p>
@@ -70,15 +70,15 @@ export const AchievementsPage: React.FC<AchievementsPageProps> = ({
         <button
           type="button"
           onClick={() => openSafeExternalTab(externalHref)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer shrink-0"
         >
           <ExternalLink className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">{pick('Mở tab mới', 'Open in new tab', '在新标签页打开')}</span>
         </button>
       </header>
 
-      {/* Main Dedicated 100 Achievements View */}
-      <main className="flex-1 min-h-0 w-full max-w-6xl mx-auto flex flex-col overflow-hidden sm:px-5 sm:py-5">
+      {/* Main Dedicated 100 Achievements View (Full Width) */}
+      <main className="flex-1 min-h-0 w-full max-w-none flex flex-col overflow-hidden sm:px-3 sm:py-3">
         <div className="flex-1 min-h-0 sm:rounded-2xl sm:border sm:border-slate-800 overflow-hidden shadow-2xl bg-slate-900">
           <AchievementsShowcase
             standalone

@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Info,
   Lock,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   TIER_META_100,
   TIER_ORDER_100,
   computeAchievementLevel,
+  getAchievementHowToSteps,
   getXpRequiredForNextLevel,
   resolveAchievements100,
 } from '../data/achievements100';
@@ -41,6 +43,8 @@ interface AchievementsShowcaseProps {
   onCategoryChange?: (category: 'all' | AchievementCategory) => void;
 }
 
+const INITIAL_RENDER_BATCH = 24;
+const LOAD_MORE_BATCH = 24;
 const numberFormatter = new Intl.NumberFormat('vi-VN');
 
 function formatMetricNumber(val: number): string {
@@ -72,105 +76,94 @@ const TIER_ROMAN: Record<AchievementTier, string> = {
 
 interface AchievementCardProps {
   item: ResolvedAchievementItem;
-  index: number;
   currentLang: string;
   compact?: boolean;
   onSelect: (item: ResolvedAchievementItem) => void;
 }
 
 const AchievementCard: React.FC<AchievementCardProps> = React.memo(
-  ({ item, index, currentLang, compact, onSelect }) => {
-    const pick = (vi: string, en: string, zh: string) => pickLang(currentLang as any, vi, en, zh);
+  ({ item, currentLang, compact, onSelect }) => {
     const tierMeta = TIER_META_100[item.tier];
     const catMeta = CATEGORY_META_100[item.category];
     const tierLabel = pickLang(currentLang as any, tierMeta.labelVi, tierMeta.labelEn, tierMeta.labelZh);
     const catLabel = pickLang(currentLang as any, catMeta.labelVi, catMeta.labelEn, catMeta.labelZh);
-    const unlockDateText = formatUnlockDate(item.unlockedAt, currentLang);
-    const staggerMs = Math.min(index, 12) * 18;
 
     return (
       <button
         type="button"
         onClick={() => onSelect(item)}
-        style={{ animationDelay: `${staggerMs}ms` }}
-        className={`group text-left w-full scroll-card-item achievement-card-interactive achievement-card-reveal rounded-xl border flex flex-col justify-between cursor-pointer focus-visible:outline-none ${
-          compact ? 'p-3.5 gap-3' : 'p-4 gap-3.5'
+        className={`group text-left w-full scroll-card-item achievement-card-interactive rounded-xl border flex flex-col justify-between cursor-pointer focus-visible:outline-none ${
+          compact ? 'p-2.5 gap-2' : 'p-2.5 sm:p-3 gap-2'
         } ${
           item.isUnlocked
             ? `bg-slate-900/95 ${tierMeta.borderClass}`
             : 'bg-slate-950/75 border-slate-800/90 hover:border-slate-700'
         }`}
       >
-        <div className="space-y-3 w-full">
-          {/* Quiet Unboxed Typographic Metadata Line (Zero-Pill Rule) */}
-          <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
-            <div className="flex items-center gap-1.5 min-w-0 truncate text-slate-400">
+        <div className="space-y-2 w-full">
+          {/* Compact Single-Line Metadata */}
+          <div className="flex items-center justify-between gap-1.5 text-[10px] leading-none">
+            <div className="flex items-center gap-1 min-w-0 truncate text-slate-400">
               <span className="font-mono font-semibold text-slate-500 tabular-nums">
                 #{String(item.order).padStart(3, '0')}
               </span>
               <span aria-hidden="true">·</span>
-              <span className={`font-semibold ${item.isUnlocked ? tierMeta.textClass : 'text-slate-300'}`}>
+              <span className={`font-semibold truncate ${item.isUnlocked ? tierMeta.textClass : 'text-slate-300'}`}>
                 {TIER_ROMAN[item.tier]}. {tierLabel}
               </span>
               <span aria-hidden="true">·</span>
               <span className="truncate">{catLabel}</span>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+            <div className="flex items-center gap-1 shrink-0 font-mono tabular-nums">
               <span className={item.isUnlocked ? 'text-emerald-300 font-semibold' : 'text-slate-400'}>
                 +{formatMetricNumber(item.xp)} XP
               </span>
               {item.isUnlocked && (
-                <>
-                  <span aria-hidden="true" className="text-slate-600">·</span>
-                  <span className="text-emerald-400 inline-flex items-center gap-1 font-sans font-semibold">
-                    <CheckCircle2 className="w-3 h-3 shrink-0" />
-                    <span>{unlockDateText || pick('Đã mở', 'Unlocked', '已解锁')}</span>
-                  </span>
-                </>
+                <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
               )}
             </div>
           </div>
 
-          {/* Icon Emblem + Verbatim Title & Description */}
-          <div className="flex items-start gap-3">
+          {/* Compact Icon + Title + 2-Line Description */}
+          <div className="flex items-start gap-2.5">
             <div
-              className={`achievement-card-emblem w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 relative ${
+              className={`achievement-card-emblem w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 relative ${
                 item.isUnlocked
-                  ? `${tierMeta.iconBgClass} badge-sheen-frame`
+                  ? tierMeta.iconBgClass
                   : 'bg-slate-900 border-slate-800 text-slate-500 group-hover:text-slate-300 group-hover:border-slate-700'
               }`}
             >
-              <AchievementMotifIcon motif={item.iconMotif} className="w-5 h-5 relative z-10" />
+              <AchievementMotifIcon motif={item.iconMotif} className="w-4 h-4 relative z-10" />
               {!item.isUnlocked && (
                 <span
                   aria-hidden="true"
-                  className="absolute -bottom-1 -right-1 w-4 h-4 rounded-md bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-500"
+                  className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded bg-slate-950 border border-slate-800 flex items-center justify-center text-slate-500"
                 >
-                  <Lock className="w-2.5 h-2.5" />
+                  <Lock className="w-2 h-2" />
                 </span>
               )}
             </div>
 
             <div className="min-w-0 flex-1">
               <h3
-                className={`text-[14px] sm:text-[15px] font-bold leading-snug text-balance transition-colors ${
+                className={`text-[13px] font-bold leading-snug line-clamp-1 transition-colors ${
                   item.isUnlocked ? 'text-white' : 'text-slate-100 group-hover:text-white'
                 }`}
               >
                 {item.title}
               </h3>
-              <p className="text-[12.5px] sm:text-[13px] text-slate-400 leading-relaxed mt-1">
+              <p className="text-[11.5px] text-slate-400 leading-snug line-clamp-2 mt-0.5">
                 {item.description}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Hairline Footer: Verbatim Requirement Hint + Tabular Progress */}
-        <div className="pt-2.5 border-t border-slate-800/80 space-y-2 w-full">
-          <div className="flex items-baseline justify-between gap-3 text-xs">
-            <span className="text-slate-400 leading-snug min-w-0">
+        {/* Compact Progress Footer */}
+        <div className="pt-2 border-t border-slate-800/80 space-y-1.5 w-full">
+          <div className="flex items-baseline justify-between gap-2 text-[10.5px]">
+            <span className="text-slate-400 leading-tight truncate min-w-0">
               {item.requirementHint}
             </span>
             <span
@@ -178,11 +171,11 @@ const AchievementCard: React.FC<AchievementCardProps> = React.memo(
                 item.isUnlocked ? 'text-emerald-300' : 'text-slate-300'
               }`}
             >
-              {formatMetricNumber(item.current)} / {formatMetricNumber(item.target)} {item.unit}
+              {formatMetricNumber(item.current)}/{formatMetricNumber(item.target)} {item.unit}
             </span>
           </div>
 
-          <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+          <div className="h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
             <div
               className={`h-full w-full rounded-full achievement-progress-scale ${
                 item.isUnlocked ? 'bg-emerald-400' : tierMeta.barClass
@@ -213,6 +206,10 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [showLevelCurve, setShowLevelCurve] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_RENDER_BATCH);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setCategoryFilter(initialCategory);
@@ -302,6 +299,37 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
     });
   }, [resolvedList, searchQuery, statusFilter, categoryFilter, tierFilter, sortMode]);
 
+  // Reset visible window & scroll to top cleanly on filter/tab change without destroying grid tree
+  useEffect(() => {
+    setVisibleCount(INITIAL_RENDER_BATCH);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [searchQuery, statusFilter, categoryFilter, tierFilter, sortMode]);
+
+  const displayedList = useMemo(
+    () => filteredList.slice(0, visibleCount),
+    [filteredList, visibleCount]
+  );
+
+  // Incrementally reveal off-screen achievements as the user scrolls
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    const rootEl = scrollContainerRef.current;
+    if (!sentinel || !rootEl || visibleCount >= filteredList.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(filteredList.length, prev + LOAD_MORE_BATCH));
+        }
+      },
+      { root: rootEl, rootMargin: '260px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visibleCount, filteredList.length]);
+
   const selectedIndex = useMemo(
     () => (selectedItemId ? filteredList.findIndex((i) => i.id === selectedItemId) : -1),
     [filteredList, selectedItemId]
@@ -360,105 +388,81 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-slate-900 relative">
-      {/* Top Editorial Header + User Level & XP Progression */}
+      {/* Compact Header + Level Progress + Tier Strip + Controls */}
       <div
         className={`${
-          compact ? 'px-4 pt-3 pb-3' : 'px-6 md:px-8 pt-6 pb-4'
-        } border-b border-slate-800 space-y-3.5 shrink-0`}
+          compact ? 'px-3.5 pt-2.5 pb-2.5' : 'px-4 sm:px-5 pt-3 pb-2.5'
+        } border-b border-slate-800 space-y-2 shrink-0`}
       >
         <div
           className={`flex flex-col ${
-            compact ? 'gap-2.5' : 'lg:flex-row lg:items-center justify-between gap-4'
-          } ${!compact && !standalone ? 'pr-20' : ''}`}
+            compact ? 'gap-2' : 'lg:flex-row lg:items-center justify-between gap-2.5'
+          } ${!compact && !standalone ? 'pr-16' : ''}`}
         >
-          <div className="space-y-1 min-w-0">
-            <div className="flex items-center gap-2.5">
-              <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
-              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight text-balance">
-                {ACHIEVEMENTS_APP_TITLE}
-              </h2>
-            </div>
-            <p className="text-xs text-slate-400">
-              {pick(
-                'Tích lũy XP từ 100 thành tựu để thăng cấp độ — cấp càng cao lượng XP yêu cầu càng tăng.',
-                'Earn XP from 100 achievements to level up — higher levels require progressively more XP.',
-                '通过 100 项成就积累经验升级，等级越高所需经验越多。'
-              )}
-            </p>
+          <div className="flex items-center gap-2 min-w-0">
+            <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+            <h2 className="text-sm sm:text-base font-bold text-white tracking-tight truncate">
+              {ACHIEVEMENTS_APP_TITLE}
+            </h2>
+            <span className="hidden xl:inline text-[11px] text-slate-400 truncate">
+              — {pick('Tích lũy XP từ 100 thành tựu để thăng cấp', 'Earn XP from 100 achievements', '积累经验升级')}
+            </span>
           </div>
 
-          {/* Clean Tabular Summary Readout (Level + Unlocked + Total XP) */}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs shrink-0">
-            <div className="flex items-center gap-2.5">
+          {/* Compact Tabular Summary Readout */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs shrink-0">
+            <div className="flex items-center gap-2">
               <div
-                className={`w-10 h-10 rounded-xl border flex flex-col items-center justify-center shrink-0 badge-sheen-frame ${levelTierVisual.iconBgClass}`}
+                className={`w-8 h-8 rounded-lg border flex flex-col items-center justify-center shrink-0 ${levelTierVisual.iconBgClass}`}
               >
-                <span className="text-[9px] uppercase font-bold leading-none opacity-80">Lv</span>
-                <span className="font-mono font-extrabold text-sm leading-tight tabular-nums">
+                <span className="text-[8px] uppercase font-bold leading-none opacity-80">Lv</span>
+                <span className="font-mono font-extrabold text-xs leading-tight tabular-nums">
                   {levelMeta.level}
                 </span>
               </div>
               <div>
-                <div className={`text-[11px] font-semibold ${levelTierVisual.textClass}`}>
+                <div className={`text-[10.5px] font-semibold leading-tight ${levelTierVisual.textClass}`}>
                   {levelRankTitle}
                 </div>
-                <div className="font-mono font-bold text-white text-xs tabular-nums">
-                  {formatMetricNumber(levelMeta.currentLevelXp)} / {formatMetricNumber(levelMeta.xpForNextLevel)} XP
+                <div className="font-mono font-bold text-white text-[11px] leading-tight tabular-nums">
+                  {formatMetricNumber(levelMeta.currentLevelXp)}/{formatMetricNumber(levelMeta.xpForNextLevel)} XP
                 </div>
               </div>
             </div>
 
-            <div className="h-6 w-px bg-slate-800 hidden sm:block" aria-hidden="true" />
+            <div className="h-5 w-px bg-slate-800 hidden sm:block" aria-hidden="true" />
 
-            <div>
-              <div className="text-[11px] text-slate-500">{pick('Đã mở khóa', 'Unlocked', '已解锁')}</div>
-              <div className="font-mono font-bold text-white text-sm tabular-nums">
-                {summary.unlocked} / {ACHIEVEMENTS_TOTAL_COUNT}{' '}
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[10.5px] text-slate-400">{pick('Đã mở', 'Unlocked', '已解锁')}:</span>
+              <span className="font-mono font-bold text-white text-xs tabular-nums">
+                {summary.unlocked}/{ACHIEVEMENTS_TOTAL_COUNT}{' '}
                 <span className="text-emerald-400 font-semibold">({summary.percent}%)</span>
-              </div>
-            </div>
-
-            <div className="h-6 w-px bg-slate-800 hidden sm:block" aria-hidden="true" />
-
-            <div>
-              <div className="text-[11px] text-slate-500">{pick('Tổng kinh nghiệm', 'Total XP', '总经验值')}</div>
-              <div className="font-mono font-bold text-amber-300 text-sm tabular-nums">
-                {formatMetricNumber(summary.earnedXp)} / {formatMetricNumber(summary.totalXp)} XP
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* User Level XP Bar + Escalating Curve Toggle */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-2 text-slate-300 font-mono tabular-nums">
-              <span className={`font-bold ${levelTierVisual.textClass}`}>
-                Lv.{levelMeta.level}
               </span>
-              <span aria-hidden="true" className="text-slate-600">→</span>
-              <span className="text-slate-400">Lv.{levelMeta.level + 1}</span>
-              <span aria-hidden="true" className="text-slate-700">·</span>
-              <span className="font-sans text-slate-400">
-                {pick(
-                  `Còn ${formatMetricNumber(levelMeta.xpRemaining)} XP`,
-                  `${formatMetricNumber(levelMeta.xpRemaining)} XP needed`,
-                  `还需 ${formatMetricNumber(levelMeta.xpRemaining)} XP`
-                )}
+            </div>
+
+            <div className="h-5 w-px bg-slate-800 hidden sm:block" aria-hidden="true" />
+
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[10.5px] text-slate-400">{pick('Tổng XP', 'Total XP', '总经验')}:</span>
+              <span className="font-mono font-bold text-amber-300 text-xs tabular-nums">
+                {formatMetricNumber(summary.earnedXp)}/{formatMetricNumber(summary.totalXp)}
               </span>
             </div>
 
             <button
               type="button"
               onClick={() => setShowLevelCurve((v) => !v)}
-              className="inline-flex items-center gap-1 text-slate-400 hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Info className="w-3 h-3" />
-              <span>{pick('Mốc XP theo cấp', 'XP curve', '升级曲线')}</span>
+              <span>{pick('Mốc XP', 'XP curve', '升级曲线')}</span>
             </button>
           </div>
+        </div>
 
-          <div className="h-2 w-full rounded-full bg-slate-950 border border-slate-800/80 overflow-hidden">
+        {/* Slim XP Progress Bar */}
+        <div className="space-y-1">
+          <div className="h-1.5 w-full rounded-full bg-slate-950 border border-slate-800/80 overflow-hidden">
             <div
               className={`h-full w-full rounded-full achievement-progress-scale ${levelTierVisual.barClass}`}
               style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, levelMeta.percentToNext / 100))})` }}
@@ -466,7 +470,10 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
           </div>
 
           {showLevelCurve && (
-            <div className="animate-fadeIn pt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400 border-t border-slate-800/60">
+            <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-slate-400">
+              <span className="font-mono text-emerald-300 font-semibold">
+                Lv.{levelMeta.level} → Lv.{levelMeta.level + 1}: {pick(`Còn ${formatMetricNumber(levelMeta.xpRemaining)} XP`, `${formatMetricNumber(levelMeta.xpRemaining)} XP left`, `还需 ${formatMetricNumber(levelMeta.xpRemaining)} XP`)}
+              </span>
               {previewLevels.map((step) => (
                 <div
                   key={step.level}
@@ -482,101 +489,83 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
           )}
         </div>
 
-        {/* Interactive 5-Tier Hierarchy Bar (Thanh phân cấp thành tựu) */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-            <span className="font-medium text-slate-300">
-              {pick('Phân cấp thành tựu', 'Achievement Tier Hierarchy', '成就阶梯分级')}
+        {/* Compact 5-Tier Bar */}
+        <div className="flex items-stretch gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setTierFilter('all')}
+            className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors shrink-0 cursor-pointer flex items-center gap-1.5 ${
+              tierFilter === 'all'
+                ? 'bg-slate-800 border-emerald-500/50 text-white'
+                : 'bg-slate-950/70 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+            }`}
+          >
+            <span className="text-[11px] font-semibold whitespace-nowrap">
+              {pick('Tất cả cấp', 'All Tiers', '全部等级')}
             </span>
-            <span className="font-mono tabular-nums text-slate-500">
-              {pick('Đang hiển thị', 'Showing', '当前显示')} {filteredList.length} / {ACHIEVEMENTS_TOTAL_COUNT}
+            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+              {summary.unlocked}/{ACHIEVEMENTS_TOTAL_COUNT}
             </span>
-          </div>
+          </button>
 
-          <div className="flex items-stretch gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            <button
-              type="button"
-              onClick={() => setTierFilter('all')}
-              className={`px-3 py-2 rounded-xl border text-left transition-all duration-200 shrink-0 cursor-pointer active:scale-[0.98] ${
-                tierFilter === 'all'
-                  ? 'bg-slate-800 border-emerald-500/50 text-white shadow-sm'
-                  : 'bg-slate-950/70 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-              }`}
-            >
-              <div className="text-[11px] font-semibold whitespace-nowrap">
-                {pick('Tất cả cấp', 'All Tiers', '全部等级')}
-              </div>
-              <div className="font-mono text-[10.5px] text-slate-400 tabular-nums mt-0.5">
-                {summary.unlocked}/{ACHIEVEMENTS_TOTAL_COUNT}
-              </div>
-            </button>
+          {TIER_ORDER_100.map((tierId) => {
+            const meta = TIER_META_100[tierId];
+            const counts = summary.tierCounts[tierId];
+            const isSelected = tierFilter === tierId;
+            const tierPercent = counts.total > 0 ? counts.unlocked / counts.total : 0;
+            const label = pick(meta.labelVi, meta.labelEn, meta.labelZh);
 
-            {TIER_ORDER_100.map((tierId, idx) => {
-              const meta = TIER_META_100[tierId];
-              const counts = summary.tierCounts[tierId];
-              const isSelected = tierFilter === tierId;
-              const tierPercent = counts.total > 0 ? counts.unlocked / counts.total : 0;
-              const label = pick(meta.labelVi, meta.labelEn, meta.labelZh);
-
-              return (
-                <React.Fragment key={tierId}>
-                  <button
-                    type="button"
-                    onClick={() => setTierFilter(isSelected ? 'all' : tierId)}
-                    className={`flex-1 min-w-[104px] px-3 py-2 rounded-xl border text-left transition-all duration-200 cursor-pointer active:scale-[0.98] flex flex-col justify-between gap-1.5 ${
-                      isSelected
-                        ? `bg-slate-800/95 ${meta.borderClass} shadow-md -translate-y-0.5`
-                        : 'bg-slate-950/70 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/70'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className={`text-[11px] font-bold whitespace-nowrap ${meta.textClass}`}>
-                        {TIER_ROMAN[tierId]}. {label}
-                      </span>
-                      <span className="font-mono text-[10.5px] text-slate-300 tabular-nums shrink-0">
-                        {counts.unlocked}/{counts.total}
-                      </span>
-                    </div>
-                    <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
-                      <div
-                        className={`h-full w-full rounded-full achievement-progress-scale ${meta.barClass}`}
-                        style={{ transform: `scaleX(${Math.max(0.04, tierPercent)})` }}
-                      />
-                    </div>
-                  </button>
-                  {idx < TIER_ORDER_100.length - 1 && (
-                    <div className="hidden lg:flex items-center text-slate-700 shrink-0" aria-hidden="true">
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </div>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
+            return (
+              <button
+                key={tierId}
+                type="button"
+                onClick={() => setTierFilter(isSelected ? 'all' : tierId)}
+                className={`flex-1 min-w-[92px] px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer flex flex-col justify-between gap-1 ${
+                  isSelected
+                    ? `bg-slate-800/95 ${meta.borderClass}`
+                    : 'bg-slate-950/70 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className={`text-[10.5px] font-bold whitespace-nowrap ${meta.textClass}`}>
+                    {TIER_ROMAN[tierId]}. {label}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-300 tabular-nums shrink-0">
+                    {counts.unlocked}/{counts.total}
+                  </span>
+                </div>
+                <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full w-full rounded-full ${meta.barClass}`}
+                    style={{ transform: `scaleX(${Math.max(0.04, tierPercent)})`, transformOrigin: 'left center' }}
+                  />
+                </div>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Interactive Controls: Search + Status Segment + Sort + Category Tabs */}
-        <div className="space-y-2.5">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            {/* Search Box */}
+        {/* Compact Search + Status + Sort + Category Row */}
+        <div className="space-y-1.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5">
             <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={pick(
-                  'Tìm theo tên, mô tả hoặc điều kiện mở khóa...',
-                  'Search by title, description, or requirement...',
-                  '按名称、描述或解锁条件搜索...'
+                  'Tìm thành tựu theo tên hoặc điều kiện...',
+                  'Search by title or requirement...',
+                  '按名称或条件搜索...'
                 )}
-                className="w-full h-9 pl-8 pr-8 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500/60 text-xs text-white placeholder:text-slate-500 outline-none transition-colors"
+                className="w-full h-8 pl-8 pr-7 rounded-lg bg-slate-950 border border-slate-800 focus:border-emerald-500/60 text-xs text-white placeholder:text-slate-500 outline-none transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white cursor-pointer"
                   aria-label={pick('Xóa tìm kiếm', 'Clear search', '清除搜索')}
                 >
                   <X className="w-3.5 h-3.5" />
@@ -584,8 +573,7 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
               )}
             </div>
 
-            {/* Segmented Status Control */}
-            <div className="flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 shrink-0">
+            <div className="flex items-center p-0.5 rounded-lg bg-slate-950 border border-slate-800 shrink-0">
               {(
                 [
                   { id: 'all', label: pick('Tất cả', 'All', '全部') },
@@ -597,7 +585,7 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     statusFilter === tab.id
                       ? 'bg-emerald-600 text-white font-semibold'
                       : 'text-slate-400 hover:text-slate-200'
@@ -608,35 +596,34 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
               ))}
             </div>
 
-            {/* Sort Select */}
             <div className="relative flex items-center shrink-0">
               <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 pointer-events-none" />
               <select
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
                 aria-label={pick('Sắp xếp thành tựu', 'Sort achievements', '排序方式')}
-                className="h-9 pl-8 pr-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none focus:border-emerald-500/60 cursor-pointer"
+                className="h-8 pl-8 pr-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 outline-none focus:border-emerald-500/60 cursor-pointer"
               >
-                <option value="default">{pick('Thứ tự mặc định', 'Default order', '默认顺序')}</option>
-                <option value="progress">{pick('Gần hoàn thành nhất', 'Closest to unlock', '最接近完成')}</option>
+                <option value="default">{pick('Mặc định', 'Default order', '默认顺序')}</option>
+                <option value="progress">{pick('Gần hoàn thành', 'Closest to unlock', '最接近完成')}</option>
                 <option value="xp">{pick('XP cao nhất', 'Highest XP', '最高经验值')}</option>
-                <option value="recent">{pick('Đã mở gần đây', 'Recently unlocked', '最近解锁')}</option>
+                <option value="recent">{pick('Mở gần đây', 'Recently unlocked', '最近解锁')}</option>
               </select>
             </div>
           </div>
 
-          {/* Category Segmented Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {/* Category Tabs */}
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => handleCategorySelect('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 categoryFilter === 'all'
                   ? 'bg-slate-800 text-white border-slate-700 font-semibold'
                   : 'bg-slate-950/60 border-slate-800/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
               }`}
             >
-              {pick('Tất cả mục', 'All Categories', '全部分类')}
+              {pick('Tất cả mục', 'All Categories', '全部分类')} ({filteredList.length})
             </button>
             {CATEGORY_ORDER_100.map((catId) => {
               const cat = CATEGORY_META_100[catId];
@@ -647,14 +634,14 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
                   key={catId}
                   type="button"
                   onClick={() => handleCategorySelect(active ? 'all' : catId)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
                     active
                       ? 'bg-slate-800 text-white border-slate-600 font-semibold'
                       : 'bg-slate-950/60 border-slate-800/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
                   }`}
                 >
                   <span>{pick(cat.labelVi, cat.labelEn, cat.labelZh)}</span>
-                  <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
                     {counts.unlocked}/{counts.total}
                   </span>
                 </button>
@@ -664,15 +651,16 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
         </div>
       </div>
 
-      {/* Smooth 60 FPS Scrollable Achievements Grid */}
+      {/* Smooth 60 FPS Incremental 4-Column Scrollable Grid */}
       <div
+        ref={scrollContainerRef}
         onScroll={(e) => notifyScrolling(e.currentTarget)}
         className={`flex-1 min-h-0 overflow-y-auto smooth-scroll-pane ${
-          compact ? 'p-3.5 pb-16' : 'p-6 md:p-8'
+          compact ? 'p-3 pb-14' : 'p-3.5 sm:p-4'
         }`}
       >
         {filteredList.length === 0 ? (
-          <div className="min-h-[240px] rounded-xl border border-dashed border-slate-800 bg-slate-950/40 flex flex-col items-center justify-center p-6 text-center gap-3">
+          <div className="min-h-[220px] rounded-xl border border-dashed border-slate-800 bg-slate-950/40 flex flex-col items-center justify-center p-6 text-center gap-3">
             <Trophy className="w-8 h-8 text-slate-600" />
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-white">
@@ -698,25 +686,45 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
             )}
           </div>
         ) : (
-          <div
-            key={`${tierFilter}-${categoryFilter}-${statusFilter}-${sortMode}`}
-            className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-2'}`}
-          >
-            {filteredList.map((item, idx) => (
-              <AchievementCard
-                key={item.id}
-                item={item}
-                index={idx}
-                currentLang={currentLang}
-                compact={compact}
-                onSelect={(picked) => setSelectedItemId(picked.id)}
-              />
-            ))}
-          </div>
+          <>
+            <div
+              className={`grid gap-2.5 ${
+                compact
+                  ? 'grid-cols-1 sm:grid-cols-2'
+                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+              }`}
+            >
+              {displayedList.map((item) => (
+                <AchievementCard
+                  key={item.id}
+                  item={item}
+                  currentLang={currentLang}
+                  compact={compact}
+                  onSelect={(picked) => setSelectedItemId(picked.id)}
+                />
+              ))}
+            </div>
+
+            {visibleCount < filteredList.length && (
+              <div ref={loadMoreSentinelRef} className="pt-3 pb-2 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => Math.min(filteredList.length, prev + LOAD_MORE_BATCH))}
+                  className="px-4 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 cursor-pointer"
+                >
+                  {pick(
+                    `Hiển thị thêm (${filteredList.length - visibleCount} còn lại)`,
+                    `Show more (${filteredList.length - visibleCount} remaining)`,
+                    `显示更多（剩余 ${filteredList.length - visibleCount} 项）`
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      {/* Interactive Achievement Detail Inspector Modal */}
+      {/* Interactive Achievement Detail Inspector Modal + How-To Guide */}
       {selectedItem && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
@@ -728,18 +736,18 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
             onClick={(e) => e.stopPropagation()}
             className={`animate-achievement-modal-pop w-full max-w-lg rounded-2xl bg-slate-900 border ${
               selectedItem.isUnlocked ? TIER_META_100[selectedItem.tier].borderClass : 'border-slate-800'
-            } shadow-2xl p-6 space-y-5`}
+            } shadow-2xl p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto`}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  className={`w-14 h-14 rounded-2xl border flex items-center justify-center shrink-0 badge-sheen-frame ${
+                  className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 badge-sheen-frame ${
                     selectedItem.isUnlocked
                       ? TIER_META_100[selectedItem.tier].iconBgClass
                       : 'bg-slate-950 border-slate-800 text-slate-400'
                   }`}
                 >
-                  <AchievementMotifIcon motif={selectedItem.iconMotif} className="w-7 h-7 relative z-10" />
+                  <AchievementMotifIcon motif={selectedItem.iconMotif} className="w-6 h-6 relative z-10" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono tabular-nums">
@@ -780,6 +788,21 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
 
             <p className="text-sm text-slate-300 leading-relaxed">{selectedItem.description}</p>
 
+            {/* Step-by-Step How To Complete Guide */}
+            <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 p-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                <Compass className="w-3.5 h-3.5 shrink-0" />
+                <span>{pick('Cách hoàn thành', 'How to complete', '达成方法')}</span>
+              </div>
+              <ol className="space-y-1.5 text-xs text-slate-300 list-decimal list-inside">
+                {getAchievementHowToSteps(selectedItem, currentLang).map((step, i) => (
+                  <li key={i} className="leading-relaxed">
+                    {step}
+                  </li>
+                ))}
+              </ol>
+            </div>
+
             <div className="space-y-2.5 pt-3 border-t border-slate-800">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-slate-400">{selectedItem.requirementHint}</span>
@@ -788,7 +811,7 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
                   {selectedItem.unit} ({selectedItem.percent}%)
                 </span>
               </div>
-              <div className="h-2.5 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+              <div className="h-2 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
                 <div
                   className={`h-full w-full rounded-full achievement-progress-scale ${
                     selectedItem.isUnlocked ? 'bg-emerald-400' : TIER_META_100[selectedItem.tier].barClass
@@ -800,9 +823,7 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
                 <div className="inline-flex items-center gap-1.5 font-mono tabular-nums text-amber-300 font-semibold">
                   <Award className="w-3.5 h-3.5" />
-                  <span>
-                    +{formatMetricNumber(selectedItem.xp)} XP
-                  </span>
+                  <span>+{formatMetricNumber(selectedItem.xp)} XP</span>
                   <span className="text-slate-500 font-sans font-normal">
                     ({Math.min(100, Math.round((selectedItem.xp / levelMeta.xpForNextLevel) * 100))}%{' '}
                     {pick(`mốc Lv.${levelMeta.level + 1}`, `of Lv.${levelMeta.level + 1}`, `Lv.${levelMeta.level + 1} 进度`)})
@@ -861,3 +882,4 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
     </div>
   );
 };
+

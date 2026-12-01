@@ -118,6 +118,7 @@ export interface ChatRoom {
   name: string;
   code: string;
   isPrivate?: boolean;
+  allowJoinByCode?: boolean;
   isDirect?: boolean;
   dmParticipantIds?: string[];
   avatar?: string;

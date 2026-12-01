@@ -1036,14 +1036,50 @@ const ChatRoomViewComponent: React.FC = () => {
 
   // Listen to presence and canonical users collections
   useEffect(() => {
+    let usersDirLayer: DirectPeerInput[] = [];
+    let presenceDirLayer: DirectPeerInput[] = [];
+
+    const syncCombinedDirectory = () => {
+      const seen = new Set<string>();
+      const merged: DirectPeerInput[] = [];
+      for (const entry of usersDirLayer) {
+        if (entry.uid && !seen.has(entry.uid)) {
+          seen.add(entry.uid);
+          merged.push(entry);
+        }
+      }
+      for (const entry of presenceDirLayer) {
+        if (entry.uid && !seen.has(entry.uid)) {
+          seen.add(entry.uid);
+          merged.push(entry);
+        }
+      }
+      setKnownUsersDirectory(merged);
+    };
+
+    const resolveFallbackName = (data: any, fallbackUid: string) => {
+      const emailPrefix = (data.linkedEmail || data.email || '').split('@')[0];
+      const phoneFallback = data.phone || data.linkedPhone || '';
+      return (
+        data.displayName ||
+        data.deviceName ||
+        data.username ||
+        emailPrefix ||
+        phoneFallback ||
+        (fallbackUid ? `Người dùng ${fallbackUid.slice(0, 4)}` : '')
+      ).trim();
+    };
+
     const presenceRef = collection(db, 'presence');
     const unsubscribePresence = onSnapshot(presenceRef, (snapshot) => {
       const names: Record<string, string> = {};
       const meta: Record<string, MemberMetaEntry> = {};
+      const presDir: DirectPeerInput[] = [];
       const now = Date.now();
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
-        const displayName = data.displayName || data.deviceName;
+        const userUid = data.uid || docSnap.id;
+        const displayName = resolveFallbackName(data, userUid);
         const avatarUrl = data.customAvatarUrl || data.photoURL || undefined;
         const avatarColor = data.avatarColor || '#10b981';
         const isDev = Boolean(data.isDev || isDevUser(data.email));
@@ -1069,6 +1105,17 @@ const ChatRoomViewComponent: React.FC = () => {
           if (data.uid) {
             names[data.uid] = displayName;
             meta[data.uid] = item;
+            presDir.push({
+              uid: data.uid,
+              displayName,
+              username: data.username || '',
+              email: data.email || '',
+              avatarUrl,
+              avatarColor,
+              deviceName: data.deviceName || '',
+              isDev,
+              isWebAdmin,
+            });
           }
           if (data.deviceName) {
             names[data.deviceName] = displayName;
@@ -1077,7 +1124,9 @@ const ChatRoomViewComponent: React.FC = () => {
           meta[docSnap.id] = item;
         }
       });
+      presenceDirLayer = presDir;
       presenceLayerRef.current = { names, meta };
+      syncCombinedDirectory();
       rebuildMemberMaps();
     }, (err) => {
       console.warn('Presence listener notice:', err);
@@ -1090,7 +1139,8 @@ const ChatRoomViewComponent: React.FC = () => {
       const usersDir: DirectPeerInput[] = [];
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
-        const displayName = data.displayName || data.deviceName;
+        const userUid = data.uid || docSnap.id;
+        const displayName = resolveFallbackName(data, userUid);
         const avatarUrl = data.customAvatarUrl || data.photoURL || undefined;
         const avatarColor = data.avatarColor || '#10b981';
         const isDev = Boolean(data.isDev || isDevUser(data.email));
@@ -1103,7 +1153,6 @@ const ChatRoomViewComponent: React.FC = () => {
         const deviceName = data.deviceName || '';
         const deviceType = data.deviceType || '';
         const createdAt = data.createdAt || '';
-        const userUid = data.uid || docSnap.id;
 
         if (displayName) {
           const item: MemberMetaEntry = { 
@@ -1142,8 +1191,9 @@ const ChatRoomViewComponent: React.FC = () => {
           }
         }
       });
-      setKnownUsersDirectory(usersDir);
+      usersDirLayer = usersDir;
       usersLayerRef.current = { names, meta };
+      syncCombinedDirectory();
       rebuildMemberMaps();
     }, (err) => {
       console.warn('Users listener notice:', err);
@@ -2491,6 +2541,19 @@ const ChatRoomViewComponent: React.FC = () => {
     if (found) {
       const existingMembers = found.members || [];
       const isAlreadyMember = existingMembers.some(m => m.uid === currentUser?.uid);
+
+      if (!isAlreadyMember) {
+        if (found.isDirect || (found.isPrivate !== false && found.allowJoinByCode !== true)) {
+          setJoinError(
+            pick(
+              'Phòng riêng tư này chưa bật chế độ ghép phòng bằng mã.',
+              'This private room does not allow joining by code.',
+              '此私密房间未开启房间码加入功能。'
+            )
+          );
+          return false;
+        }
+      }
 
       if (!isAlreadyMember && currentUser) {
         const isDev = isDevUser(currentUser.email);

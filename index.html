@@ -48,10 +48,13 @@
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <meta name="theme-color" content="#020617" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261201" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=20261201" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png?v=20261201" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=20261201" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png?v=20261201" />
+    <link rel="shortcut icon" href="/favicon.ico?v=20261201" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261201" />
     <title>ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến</title>
     <meta name="description" content="ClSend - Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
     <meta name="keywords" content="clsend, ClSend, clsend web, truyền tệp siêu tốc, chia sẻ tệp, gửi file qua mạng, phòng chat trực tuyến, chuyển file không dây, gửi ảnh chất lượng cao" />
@@ -82,23 +85,42 @@
     <meta property="og:title" content="ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến" />
     <meta property="og:description" content="Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
     <meta property="og:locale" content="vi_VN" />
+    <meta property="og:image" content="https://clsend.vercel.app/pwa-512x512.png?v=20261201" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
     
     <!-- Twitter Cards -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến" />
     <meta name="twitter:description" content="Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
+    <meta name="twitter:image" content="https://clsend.vercel.app/pwa-512x512.png?v=20261201" />
 
-    <!-- Schema.org Structured Data (WebSite + WebApplication) -->
+    <!-- Schema.org Structured Data (Organization + WebSite + WebApplication) -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://clsend.vercel.app/#organization",
+          "name": "ClSend",
+          "url": "https://clsend.vercel.app/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://clsend.vercel.app/pwa-512x512.png?v=20261201",
+            "width": 512,
+            "height": 512
+          }
+        },
         {
           "@type": "WebSite",
           "@id": "https://clsend.vercel.app/#website",
           "name": "ClSend",
           "alternateName": ["ClSend Transfer", "ClSend Relay", "ClSend Web"],
           "url": "https://clsend.vercel.app/",
+          "publisher": {
+            "@id": "https://clsend.vercel.app/#organization"
+          },
           "description": "Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao.",
           "inLanguage": "vi"
         },
@@ -108,6 +130,7 @@
           "name": "ClSend",
           "alternateName": ["ClSend Transfer", "ClSend Relay"],
           "url": "https://clsend.vercel.app/",
+          "image": "https://clsend.vercel.app/pwa-512x512.png?v=20261201",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "All, Android, iOS, Windows, macOS, Linux",
           "description": "Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị.",

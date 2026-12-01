@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
 import {
   BellOff,
@@ -62,7 +62,7 @@ interface ChatRoomSidebarProps {
   chatPrefs: ChatUserPreferences;
   memberMetaMap: Record<string, MemberMetaEntry>;
   memberNamesMap: Record<string, string>;
-  onJoinRoomByCode: (code: string) => void;
+  onJoinRoomByCode: (code: string) => Promise<boolean> | void;
   onStartDirectMessage: (peer: Omit<DirectPeerInput, 'uid' | 'displayName'> & { uid?: string; displayName?: string }) => Promise<void>;
   onSelectRoom: (roomId: string) => void;
   onSwitchToChatTab: () => void;
@@ -105,6 +105,8 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
 }) => {
   const { t, currentLang } = useLanguage();
   const pick = <T = string,>(vi: T, en: T, zh?: T): T => pickLang(currentLang, vi, en, zh);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [isJoiningByCode, setIsJoiningByCode] = useState(false);
 
   return (
     <div
@@ -140,44 +142,28 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
         </div>
       </div>
 
-      {/* Unified Search (Room Code + Users/Friends + Chats) & Filter Tabs */}
+      {/* Unified Search (Users/Friends + Chats) & Filter Tabs */}
       <div className="px-3 py-2 border-b border-slate-800/80 bg-slate-950/35 space-y-2 shrink-0">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (sidebarSearch.trim()) {
-              onJoinRoomByCode(sidebarSearch);
-            }
-          }}
-          className="relative"
-        >
+        <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
           <input
             type="text"
             value={sidebarSearch}
-            onChange={(e) => {
-              onChangeSidebarSearch(e.target.value);
-              if (joinError) onClearJoinError();
-            }}
-            placeholder={pick('Tìm bạn bè, nhập mã phòng...', 'Search friends or room code...', '搜索好友或输入房间码...')}
+            onChange={(e) => onChangeSidebarSearch(e.target.value)}
+            placeholder={pick('Tìm bạn bè, hội thoại...', 'Search friends or chats...', '搜索好友或会话...')}
             className="w-full pl-8 pr-7 py-1.5 bg-slate-950/80 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
           />
           {sidebarSearch && (
             <button
               type="button"
-              onClick={() => {
-                onChangeSidebarSearch('');
-                onClearJoinError();
-              }}
+              onClick={() => onChangeSidebarSearch('')}
               className="absolute right-2 top-1.5 text-slate-500 hover:text-slate-300 cursor-pointer"
               title={pick('Xóa tìm kiếm', 'Clear search', '清除搜索')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
-        </form>
-
-        {joinError && <p className="text-[11px] text-rose-400">{joinError}</p>}
+        </div>
 
         {/* Segmented filter tabs: Tất cả / Nhóm / Cá nhân / Chờ */}
         <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-slate-900/90 border border-slate-800/80 text-[11px] font-semibold">
@@ -212,33 +198,9 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
 
       {/* Compact High-Density Room, Unified Search Actions & DM List */}
       <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
-        {/* Unified Search Actions: Quick Join Room by Code + Add Friend / DM Users */}
-        {sidebarSearch.trim() && (() => {
-          const cleanedCode = sidebarSearch.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-          const looksLikeRoomCode = cleanedCode.length >= 4 && cleanedCode.length <= 20 && !sidebarSearch.trim().includes(' ');
-          if (!looksLikeRoomCode && unifiedSearchUsers.length === 0) return null;
-
-          return (
+        {/* Unified Search Actions: Add Friend / DM Users */}
+        {sidebarSearch.trim() && unifiedSearchUsers.length > 0 && (
             <div className="mb-1.5 p-1.5 rounded-xl bg-slate-900/85 border border-slate-800/90 space-y-1">
-              {looksLikeRoomCode && (
-                <button
-                  type="button"
-                  onClick={() => onJoinRoomByCode(cleanedCode)}
-                  className="w-full px-2.5 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Key className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="text-xs text-slate-200 truncate">
-                      {pick('Vào mã phòng', 'Join room code', '加入房间代码')}{' '}
-                      <strong className="font-mono text-amber-300">{cleanedCode}</strong>
-                    </span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold shrink-0">
-                    {pick('Vào', 'Join', '加入')}
-                  </span>
-                </button>
-              )}
-
               {unifiedSearchUsers.map((peer) => {
                 const isFriend = friendshipState.acceptedFriendUids.has(peer.uid);
                 const isIncoming = friendshipState.incomingPendingUids.has(peer.uid);
@@ -327,8 +289,7 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
                 );
               })}
             </div>
-          );
-        })()}
+        )}
 
         {/* Incoming Friend Requests without existing DM room when viewing "Chờ" */}
         {sidebarFilter === 'waiting' && unlinkedIncomingRequests.length > 0 && (
@@ -480,7 +441,7 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       {isPinned && <Pin className="w-3 h-3 text-emerald-400" />}
                       {isMuted && <BellOff className="w-3 h-3 text-slate-500" />}
-                      {!room.isDirect && room.isPrivate !== false && room.id !== 'public-relay-lounge' && (
+                      {!room.isDirect && (room.isPrivate === false || room.allowJoinByCode) && room.id !== 'public-relay-lounge' && (
                         <span className="text-[10px] font-mono tabular-nums text-amber-400/90">
                           {room.code}
                         </span>
@@ -547,6 +508,48 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
             </span>
           </button>
         )}
+      </div>
+
+      {/* Compact Bottom Join-by-Code Bar ("Ghép phòng") */}
+      <div className="px-2.5 py-2 border-t border-slate-800/80 bg-slate-950/60 shrink-0 space-y-1.5">
+        {joinError && (
+          <p className="text-[11px] text-rose-400 leading-tight px-0.5">{joinError}</p>
+        )}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!joinCodeInput.trim() || isJoiningByCode) return;
+            setIsJoiningByCode(true);
+            try {
+              const joined = await onJoinRoomByCode(joinCodeInput);
+              if (joined) setJoinCodeInput('');
+            } finally {
+              setIsJoiningByCode(false);
+            }
+          }}
+          className="flex items-center gap-1.5"
+        >
+          <div className="relative flex-1 min-w-0">
+            <Key className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
+            <input
+              type="text"
+              value={joinCodeInput}
+              onChange={(e) => {
+                setJoinCodeInput(e.target.value);
+                if (joinError) onClearJoinError();
+              }}
+              placeholder={pick('Mã ghép phòng...', 'Room code...', '房间码...')}
+              className="w-full pl-8 pr-2.5 py-1.5 bg-slate-900/90 border border-slate-800 rounded-lg text-xs font-mono text-white placeholder:font-sans placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!joinCodeInput.trim() || isJoiningByCode}
+            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-bold shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {isJoiningByCode ? '...' : pick('Ghép phòng', 'Join', '加入')}
+          </button>
+        </form>
       </div>
     </div>
   );

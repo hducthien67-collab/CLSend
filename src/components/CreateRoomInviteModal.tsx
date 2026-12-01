@@ -8,6 +8,7 @@ import { pickRandomVibrantRoomColor } from '../utils/friends';
 import { cleanFirestoreObject } from '../utils/firestoreClean';
 import { trackAchievementActivity } from '../utils/achievements';
 import { pickLang, useLanguage } from '../context/LanguageContext';
+import { compressGroupAvatarImage } from './room-details/types';
 
 interface CreateRoomInviteModalProps {
   isOpen: boolean;
@@ -51,6 +52,8 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
   const [step, setStep] = useState<'details' | 'invite'>('details');
   const [roomName, setRoomName] = useState('');
   const [roomAvatar, setRoomAvatar] = useState('');
+  const [allowJoinByCode, setAllowJoinByCode] = useState(false);
+  const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
   const [autoRoomColor, setAutoRoomColor] = useState(() => pickRandomVibrantRoomColor());
   const [isCreating, setIsCreating] = useState(false);
 
@@ -64,6 +67,8 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
       setStep('details');
       setRoomName('');
       setRoomAvatar('');
+      setAllowJoinByCode(false);
+      setIsDraggingAvatar(false);
       setAutoRoomColor(pickRandomVibrantRoomColor());
       setCreatedRoom(null);
       setMemberSearch('');
@@ -72,6 +77,20 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
       setIsInviting(false);
     }
   }, [isOpen]);
+
+  const handleAvatarFile = async (file?: File | null) => {
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const compressed = await compressGroupAvatarImage(file);
+      if (compressed) setRoomAvatar(compressed);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        setRoomAvatar((ev.target?.result as string) || '');
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
   const candidateUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -136,6 +155,7 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
       name: roomName.trim(),
       code: randomCode,
       isPrivate: true,
+      allowJoinByCode,
       createdBy: currentUser.uid,
       createdByName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
       ownerId: currentUser.uid,
@@ -245,11 +265,6 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
                   ? pick('Tạo phòng mới', 'Create Room', '创建房间')
                   : pick('Thêm thành viên', 'Add Members', '添加成员')}
               </h3>
-              {step === 'invite' && createdRoom?.code && (
-                <span className="px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-amber-300 shrink-0">
-                  {createdRoom.code}
-                </span>
-              )}
             </div>
             <button
               type="button"
@@ -262,8 +277,39 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
 
           {step === 'details' ? (
             <form onSubmit={handleCreateSubmit} className="p-6 space-y-5">
-              {/* Avatar + Upload */}
-              <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
+              {/* Avatar + Drag & Drop Upload */}
+              <div
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAvatar(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = 'copy';
+                  if (!isDraggingAvatar) setIsDraggingAvatar(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setIsDraggingAvatar(false);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAvatar(false);
+                  const file = e.dataTransfer.files?.[0];
+                  void handleAvatarFile(file);
+                }}
+                className={`flex items-center gap-4 p-4 rounded-2xl border-2 border-dashed transition-colors ${
+                  isDraggingAvatar
+                    ? 'bg-emerald-500/15 border-emerald-400 ring-2 ring-emerald-500/25'
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                }`}
+              >
                 <div
                   className="w-16 h-16 rounded-2xl flex items-center justify-center text-white font-bold text-2xl shadow-md shrink-0 border border-white/10 overflow-hidden"
                   style={{ backgroundColor: autoRoomColor }}
@@ -275,34 +321,37 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap">
-                  <label className="cursor-pointer px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white border border-slate-700 flex items-center gap-2 transition-colors">
-                    <Camera className="w-4 h-4 text-emerald-400" />
-                    <span>{pick('Chọn ảnh', 'Upload photo', '选择头像')}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = (ev) => {
-                          setRoomAvatar((ev.target?.result as string) || '');
-                        };
-                        reader.readAsDataURL(file);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                  {roomAvatar && (
-                    <button
-                      type="button"
-                      onClick={() => setRoomAvatar('')}
-                      className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      {pick('Xóa ảnh', 'Remove', '移除')}
-                    </button>
-                  )}
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <label className="cursor-pointer px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white border border-slate-700 flex items-center gap-2 transition-colors">
+                      <Camera className="w-4 h-4 text-emerald-400" />
+                      <span>{pick('Chọn ảnh', 'Upload photo', '选择头像')}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          void handleAvatarFile(file);
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    {roomAvatar && (
+                      <button
+                        type="button"
+                        onClick={() => setRoomAvatar('')}
+                        className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        {pick('Xóa ảnh', 'Remove', '移除')}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {isDraggingAvatar
+                      ? pick('Thả ảnh vào đây để đặt làm ảnh phòng', 'Drop image here as room avatar', '松开以设为房间头像')
+                      : pick('Kéo thả ảnh vào khung này hoặc bấm Chọn ảnh', 'Drag & drop an image here or click Upload photo', '拖放图片到此处或点击选择头像')}
+                  </p>
                 </div>
               </div>
 
@@ -320,6 +369,37 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
                   placeholder={pick('Nhập tên phòng...', 'Enter room name...', '输入房间名称...')}
                   className="w-full px-4 py-3 bg-slate-950/80 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
+              </div>
+
+              {/* Allow Join By Code Toggle */}
+              <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">
+                    {pick('Cho phép ghép phòng bằng mã', 'Allow joining by room code', '允许通过房间码加入')}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {pick(
+                      'Mặc định ẩn mã vì là phòng riêng tư. Bật nếu muốn xem và chia sẻ mã trong mục (i).',
+                      'Code stays hidden on private rooms by default. Enable to view and share it in (i).',
+                      '私密房间默认隐藏房间码。开启后可在 (i) 中查看和分享。'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={allowJoinByCode}
+                  onClick={() => setAllowJoinByCode((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    allowJoinByCode ? 'bg-emerald-500' : 'bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      allowJoinByCode ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
               </div>
 
               {/* Footer */}
@@ -343,7 +423,14 @@ export const CreateRoomInviteModal: React.FC<CreateRoomInviteModalProps> = ({
           ) : (
             <>
               {/* Step 2: Select Friends / Search Users */}
-              <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-950/35 space-y-3 shrink-0">
+              <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-950/35 space-y-2.5 shrink-0">
+                <p className="text-[11px] text-slate-400">
+                  {pick(
+                    'Có thể chọn thêm cả bạn bè lẫn người dùng chưa kết bạn trên ClSend.',
+                    'You can add both friends and non-friends on ClSend.',
+                    '您可以同时添加好友或尚未加好友的 ClSend 用户。'
+                  )}
+                </p>
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" />
                   <input

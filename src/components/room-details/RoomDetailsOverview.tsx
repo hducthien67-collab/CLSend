@@ -28,6 +28,7 @@ import {
   Trash2,
   LogOut,
   X,
+  Key,
 } from 'lucide-react';
 import { ChatMediaImage } from '../ChatMediaImage';
 import { FileDocIcon } from '../FileDocIcon';
@@ -89,6 +90,7 @@ interface RoomDetailsOverviewProps {
   onOpenMediaItemInViewer: (item: CombinedMediaItem) => void;
   onUpdateAutoDelete: (seconds: number) => void;
   onToggleBlockShare: () => void;
+  onToggleAllowJoinByCode: () => void;
   onOpenReportModal?: () => void;
   onOpenClearConfirm: () => void;
   onOpenDissolveModal: () => void;
@@ -140,6 +142,7 @@ export const RoomDetailsOverview: React.FC<RoomDetailsOverviewProps> = ({
   onOpenMediaItemInViewer,
   onUpdateAutoDelete,
   onToggleBlockShare,
+  onToggleAllowJoinByCode,
   onOpenReportModal,
   onOpenClearConfirm,
   onOpenDissolveModal,
@@ -154,6 +157,9 @@ export const RoomDetailsOverview: React.FC<RoomDetailsOverviewProps> = ({
   const [secSecurityOpen, setSecSecurityOpen] = useState(true);
   const [isEditingNickname, setIsEditingNickname] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
+
+  const showRoomJoinCode =
+    !isDirect && !isOfficial && (room.isPrivate === false || Boolean(room.allowJoinByCode));
 
   const currentAutoDeleteSeconds = Number(room.autoDeleteSeconds || 0);
   const currentAutoDeleteLabel =
@@ -327,15 +333,21 @@ export const RoomDetailsOverview: React.FC<RoomDetailsOverviewProps> = ({
             </>
           ) : (
             <>
-              <button
-                type="button"
-                onClick={onCopyCode}
-                className="inline-flex items-center gap-1 font-mono tabular-nums text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                title={pick('Sao chép mã phòng', 'Copy room ID', '复制房间代码')}
-              >
-                <span>ID: {room.code}</span>
-                {copiedCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3 text-slate-500" />}
-              </button>
+              {showRoomJoinCode ? (
+                <button
+                  type="button"
+                  onClick={onCopyCode}
+                  className="inline-flex items-center gap-1 font-mono tabular-nums text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                  title={pick('Sao chép mã phòng', 'Copy room ID', '复制房间代码')}
+                >
+                  <span>ID: {room.code}</span>
+                  {copiedCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3 text-slate-500" />}
+                </button>
+              ) : (
+                <span className="text-slate-400">
+                  {pick('Phòng riêng tư', 'Private room', '私密房间')}
+                </span>
+              )}
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">
                 {membersList.length} {pick('thành viên', membersList.length > 1 ? 'members' : 'member', '位成员')}
@@ -422,7 +434,7 @@ export const RoomDetailsOverview: React.FC<RoomDetailsOverviewProps> = ({
                 {pick('Quản lý nhóm', 'Manage group', '管理群聊')}
               </span>
             </button>
-          ) : (
+          ) : showRoomJoinCode ? (
             <button
               type="button"
               onClick={onCopyCode}
@@ -441,6 +453,19 @@ export const RoomDetailsOverview: React.FC<RoomDetailsOverviewProps> = ({
                 {copiedCode
                   ? pick('Đã chép ID', 'Copied ID', '已复制 ID')
                   : pick('Sao chép ID', 'Copy ID', '复制 ID')}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSetSubView('members')}
+              className="flex flex-col items-center gap-1.5 group cursor-pointer"
+            >
+              <div className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-800/80 border border-slate-700/70 text-slate-300 group-hover:bg-slate-800 group-hover:text-white transition-colors">
+                <Users className="w-4 h-4" />
+              </div>
+              <span className="text-[11px] leading-tight text-slate-300 group-hover:text-white">
+                {pick('Thành viên', 'Members', '成员')}
               </span>
             </button>
           )}
@@ -934,6 +959,57 @@ export const RoomDetailsOverview: React.FC<RoomDetailsOverviewProps> = ({
                 />
               </button>
             </div>
+
+            {!isDirect && !isOfficial && (
+              <div className="py-2 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Key className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-slate-200 truncate">
+                      {pick('Ghép phòng bằng mã', 'Join by code', '通过房间码加入')}
+                    </p>
+                    {room.allowJoinByCode || room.isPrivate === false ? (
+                      <button
+                        type="button"
+                        onClick={onCopyCode}
+                        className="mt-0.5 inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700/80 text-[11px] font-mono text-amber-300 hover:border-emerald-500/50 transition-colors cursor-pointer"
+                        title={pick('Sao chép mã ghép phòng', 'Copy join code', '复制加入码')}
+                      >
+                        <span>{room.code}</span>
+                        {copiedCode ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-slate-400" />
+                        )}
+                      </button>
+                    ) : (
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {pick('Đang ẩn mã · Chỉ thêm trực tiếp', 'Code hidden · Invite only', '已隐藏房间码 · 仅限邀请')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {room.isPrivate !== false && (
+                  <button
+                    type="button"
+                    disabled={!canEditRoom || isUpdatingSecurity}
+                    onClick={onToggleAllowJoinByCode}
+                    role="switch"
+                    aria-checked={Boolean(room.allowJoinByCode)}
+                    className={`w-10 h-5.5 rounded-full transition-colors p-0.5 shrink-0 ${
+                      !canEditRoom ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+                    } ${room.allowJoinByCode ? 'bg-emerald-500' : 'bg-slate-700'}`}
+                    title={pick('Bật/Tắt ghép phòng bằng mã', 'Toggle join by room code', '开启/关闭房间码加入')}
+                  >
+                    <div
+                      className={`w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                        room.allowJoinByCode ? 'translate-x-4.5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

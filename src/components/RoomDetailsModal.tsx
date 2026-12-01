@@ -60,6 +60,9 @@ interface RoomDetailsModalProps {
   variant?: 'docked' | 'modal';
   memberMetaMap?: Record<string, any>;
   memberNamesMap?: Record<string, string>;
+  knownUsersDirectory?: DirectPeerInput[];
+  acceptedFriendUids?: Set<string>;
+  dmNicknames?: Record<string, string>;
   onSelectRoom?: (roomId: string) => void;
   onStartDirectMessage?: (peer: DirectPeerInput) => void;
   onOpenUserProfile?: (user: any) => void;
@@ -82,6 +85,9 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
   variant = 'modal',
   memberMetaMap,
   memberNamesMap,
+  knownUsersDirectory = [],
+  acceptedFriendUids,
+  dmNicknames = {},
   onSelectRoom,
   onStartDirectMessage,
   onOpenUserProfile,
@@ -425,6 +431,70 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
     }
   };
 
+  const handleToggleAllowJoinByCode = async () => {
+    if (!canEditRoom || isDirect || isOfficial) return;
+    setIsUpdatingSecurity(true);
+    try {
+      await updateDoc(doc(db, 'rooms', room.id), {
+        allowJoinByCode: !room.allowJoinByCode,
+      });
+    } catch {
+      showRoomError(
+        pick(
+          'Không thể cập nhật chế độ ghép phòng bằng mã.',
+          'Could not update join-by-code setting.',
+          '无法更新房间码加入设置。'
+        )
+      );
+    } finally {
+      setIsUpdatingSecurity(false);
+    }
+  };
+
+  const handleAddMembers = async (uids: string[]) => {
+    if (isDirect || isOfficial || uids.length === 0) return;
+    try {
+      const existingMembers = room.members || [];
+      const existingUidSet = new Set(existingMembers.map((m) => m.uid));
+      const nowIso = new Date().toISOString();
+      const added: RoomMember[] = uids
+        .filter((uid) => !existingUidSet.has(uid))
+        .map((uid) => {
+          const peer = knownUsersDirectory.find((u) => u.uid === uid);
+          const liveMeta = memberMetaMap?.[uid];
+          return {
+            uid,
+            displayName: liveMeta?.displayName || peer?.displayName || pick('Thành viên', 'Member', '成员'),
+            deviceName: peer?.deviceName || 'Web',
+            avatarColor: liveMeta?.avatarColor || peer?.avatarColor || '#3b82f6',
+            ...(liveMeta?.avatarUrl || peer?.avatarUrl
+              ? { customAvatarUrl: liveMeta?.avatarUrl || peer?.avatarUrl }
+              : {}),
+            role: 'member',
+            joinedAt: nowIso,
+            email: peer?.email || '',
+            isDev: Boolean(liveMeta?.isDev || peer?.isDev),
+            isWebAdmin: !Boolean(liveMeta?.isDev || peer?.isDev) && Boolean(liveMeta?.isWebAdmin || peer?.isWebAdmin),
+          };
+        });
+
+      if (added.length === 0) return;
+      const mergedMembers = [...existingMembers, ...added];
+      await updateDoc(doc(db, 'rooms', room.id), {
+        members: mergedMembers,
+        membersCount: mergedMembers.length,
+      });
+    } catch {
+      showRoomError(
+        pick(
+          'Không thể thêm thành viên vào phòng lúc này.',
+          'Could not add members to this room right now.',
+          '暂时无法添加成员到房间。'
+        )
+      );
+    }
+  };
+
   const handleCreateGroupWithPeer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dmPeer?.uid || !groupWithPeerName.trim() || !currentUserUid) return;
@@ -463,6 +533,7 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
         name: groupWithPeerName.trim(),
         code: randomCode,
         isPrivate: true,
+        allowJoinByCode: false,
         isDirect: false,
         createdBy: currentUserUid,
         createdByName: currentUserName,
@@ -471,11 +542,7 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
         avatar: '',
         avatarColor: '#10b981',
         createdAt: nowIso,
-        description: pick(
-          'Nhóm trò chuyện mới (Mã: {code})',
-          'New group chat (Code: {code})',
-          '新建群聊（代码：{code}）'
-        ).replace('{code}', randomCode),
+        description: '',
         members: [creatorMember, peerMember],
         membersCount: 2,
       };
@@ -770,6 +837,7 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
             onOpenMediaItemInViewer={openMediaItemInViewer}
             onUpdateAutoDelete={handleUpdateAutoDelete}
             onToggleBlockShare={handleToggleBlockShare}
+            onToggleAllowJoinByCode={handleToggleAllowJoinByCode}
             onOpenReportModal={onOpenReportModal}
             onOpenClearConfirm={() => setShowClearConfirm(true)}
             onOpenDissolveModal={() => setShowDissolveModal(true)}
@@ -816,6 +884,11 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
             currentUserEmail={currentUserEmail}
             memberMetaMap={memberMetaMap}
             memberNamesMap={memberNamesMap}
+            knownUsersDirectory={knownUsersDirectory}
+            acceptedFriendUids={acceptedFriendUids}
+            dmNicknames={dmNicknames}
+            canInviteMembers={!isDirect && !isOfficial}
+            onAddMembers={handleAddMembers}
             onOpenUserProfile={onOpenUserProfile}
             onStartDirectMessage={onStartDirectMessage}
           />

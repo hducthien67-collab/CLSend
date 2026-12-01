@@ -467,14 +467,50 @@ export const MobileChatView: React.FC = () => {
 
   // Real-time member display names & avatars synchronization from presence and canonical users collection
   useEffect(() => {
+    let usersDirLayer: DirectPeerInput[] = [];
+    let presenceDirLayer: DirectPeerInput[] = [];
+
+    const syncCombinedDirectory = () => {
+      const seen = new Set<string>();
+      const merged: DirectPeerInput[] = [];
+      for (const entry of usersDirLayer) {
+        if (entry.uid && !seen.has(entry.uid)) {
+          seen.add(entry.uid);
+          merged.push(entry);
+        }
+      }
+      for (const entry of presenceDirLayer) {
+        if (entry.uid && !seen.has(entry.uid)) {
+          seen.add(entry.uid);
+          merged.push(entry);
+        }
+      }
+      setKnownUsersDirectory(merged);
+    };
+
+    const resolveFallbackName = (data: any, fallbackUid: string) => {
+      const emailPrefix = (data.linkedEmail || data.email || '').split('@')[0];
+      const phoneFallback = data.phone || data.linkedPhone || '';
+      return (
+        data.displayName ||
+        data.deviceName ||
+        data.username ||
+        emailPrefix ||
+        phoneFallback ||
+        (fallbackUid ? `Người dùng ${fallbackUid.slice(0, 4)}` : '')
+      ).trim();
+    };
+
     const presenceRef = collection(db, 'presence');
     const unsubPresence = onSnapshot(presenceRef, (snapshot) => {
       const names: Record<string, string> = {};
       const meta: Record<string, MobileMemberMetaEntry> = {};
+      const presDir: DirectPeerInput[] = [];
       const now = Date.now();
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
-        const displayName = data.displayName || data.deviceName;
+        const uid = data.uid || docSnap.id;
+        const displayName = resolveFallbackName(data, uid);
         const avatarUrl = data.customAvatarUrl || data.photoURL || undefined;
         const avatarColor = data.avatarColor || '#10b981';
         const isDev = Boolean(data.isDev || isDevUser(data.email));
@@ -500,6 +536,18 @@ export const MobileChatView: React.FC = () => {
           if (data.uid) {
             names[data.uid] = displayName;
             meta[data.uid] = item;
+            presDir.push({
+              uid: data.uid,
+              displayName,
+              username: data.username || '',
+              email: data.email || '',
+              avatarUrl,
+              avatarColor,
+              deviceName: data.deviceName || '',
+              isDev,
+              isWebAdmin,
+              equippedBadgeId: data.equippedBadgeId ?? null,
+            });
           }
           if (data.deviceName) {
             names[data.deviceName] = displayName;
@@ -508,7 +556,9 @@ export const MobileChatView: React.FC = () => {
           meta[docSnap.id] = item;
         }
       });
+      presenceDirLayer = presDir;
       presenceLayerRef.current = { names, meta };
+      syncCombinedDirectory();
       rebuildMemberMaps();
     }, (err) => {
       console.warn('Mobile presence listener notice:', err);
@@ -521,12 +571,12 @@ export const MobileChatView: React.FC = () => {
       const directory: DirectPeerInput[] = [];
       snapshot.docs.forEach((docSnap) => {
         const data = docSnap.data();
-        const displayName = data.displayName || data.deviceName;
+        const uid = data.uid || docSnap.id;
+        const displayName = resolveFallbackName(data, uid);
         const avatarUrl = data.customAvatarUrl || data.photoURL || undefined;
         const avatarColor = data.avatarColor || '#10b981';
         const isDev = Boolean(data.isDev || isDevUser(data.email));
         const isWebAdmin = !isDev && Boolean(data.isWebAdmin);
-        const uid = data.uid || docSnap.id;
 
         if (displayName) {
           const item: MobileMemberMetaEntry = {
@@ -550,14 +600,16 @@ export const MobileChatView: React.FC = () => {
             email: data.email || '',
             avatarUrl,
             avatarColor,
+            deviceName: data.deviceName || '',
             isDev,
             isWebAdmin,
             equippedBadgeId: data.equippedBadgeId ?? null,
           });
         }
       });
+      usersDirLayer = directory;
       usersLayerRef.current = { names, meta };
-      setKnownUsersDirectory(directory);
+      syncCombinedDirectory();
       rebuildMemberMaps();
     }, (err) => {
       console.warn('Mobile users listener notice:', err);
@@ -1859,6 +1911,19 @@ export const MobileChatView: React.FC = () => {
       const existingMembers = found.members || [];
       const isAlreadyMember = existingMembers.some(m => m.uid === currentUser?.uid);
 
+      if (!isAlreadyMember) {
+        if (found.isDirect || (found.isPrivate !== false && found.allowJoinByCode !== true)) {
+          setJoinError(
+            pick(
+              'Phòng riêng tư này chưa bật chế độ ghép phòng bằng mã.',
+              'This private room does not allow joining by code.',
+              '此私密房间未开启房间码加入功能。'
+            )
+          );
+          return false;
+        }
+      }
+
       if (!isAlreadyMember && currentUser) {
         const isDev = isDevUser(currentUser.email);
         const myIsWebAdmin = !isDev && Boolean(userProfile?.isWebAdmin);
@@ -3002,6 +3067,8 @@ export const MobileChatView: React.FC = () => {
         dmDirectorySearch={dmDirectorySearch}
         onChangeDmDirectorySearch={setDmDirectorySearch}
         knownUsersDirectory={knownUsersDirectory}
+        acceptedFriendUids={friendshipState.acceptedFriendUids}
+        dmNicknames={chatPrefs.dmNicknames}
         reportTarget={reportTarget}
         onCloseReportTarget={() => setReportTarget(null)}
         showRoomReportModal={showRoomReportModal}

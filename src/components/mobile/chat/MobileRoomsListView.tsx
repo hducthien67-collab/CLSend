@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
 import {
   BellOff,
@@ -68,7 +68,7 @@ interface MobileRoomsListViewProps {
   showCreateModal: boolean;
   onOpenCreateModal: () => void;
   onCloseCreateModal: () => void;
-  onJoinRoomByCode: (code: string) => void;
+  onJoinRoomByCode: (code: string) => Promise<boolean> | void;
   onStartDirectMessage: (peer: Omit<DirectPeerInput, 'uid' | 'displayName'> & { uid?: string; displayName?: string }) => Promise<void>;
   onSelectRoomAndOpenFeed: (roomId: string) => void;
   onOpenNewDmModal: () => void;
@@ -110,6 +110,8 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
 }) => {
   const { t, currentLang } = useLanguage();
   const pick = <T = string,>(vi: T, en: T, zh?: T): T => pickLang(currentLang, vi, en, zh);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [isJoiningByCode, setIsJoiningByCode] = useState(false);
 
   return (
     <div className="flex flex-col h-full w-full bg-[#0b0f19] overflow-hidden">
@@ -142,42 +144,27 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
         </div>
       </div>
 
-      {/* Unified Search Bar (Room Code + Add Friend + Search Chats) + Filter Tabs */}
+      {/* Unified Search Bar (Add Friend + Search Chats) + Filter Tabs */}
       <div className="px-3 py-2 bg-slate-900/40 border-b border-slate-800/80 space-y-1.5">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (roomSearchQuery.trim()) {
-              onJoinRoomByCode(roomSearchQuery);
-            }
-          }}
-          className="relative"
-        >
+        <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
           <input
             type="text"
             value={roomSearchQuery}
-            onChange={(e) => {
-              onChangeRoomSearchQuery(e.target.value);
-              if (joinError) onClearJoinError();
-            }}
-            placeholder={pick('Tìm bạn bè, nhập mã phòng...', 'Search friends or room code...', '搜索好友或输入房间码...')}
+            onChange={(e) => onChangeRoomSearchQuery(e.target.value)}
+            placeholder={pick('Tìm bạn bè, hội thoại...', 'Search friends or chats...', '搜索好友或会话...')}
             className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
           />
           {roomSearchQuery && (
             <button
               type="button"
-              onClick={() => {
-                onChangeRoomSearchQuery('');
-                onClearJoinError();
-              }}
+              onClick={() => onChangeRoomSearchQuery('')}
               className="absolute right-2 top-1.5 text-slate-400 hover:text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
-        </form>
-        {joinError && <p className="text-[11px] text-rose-400">{joinError}</p>}
+        </div>
 
         <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-[10px] font-semibold">
           {(
@@ -211,32 +198,8 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
 
       {/* Rooms Scroll List & Unified Search Results */}
       <div className="flex-1 overflow-y-auto no-scrollbar p-2 space-y-1.5">
-        {roomSearchQuery.trim() && (() => {
-          const cleanedCode = roomSearchQuery.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-          const looksLikeRoomCode = cleanedCode.length >= 4 && cleanedCode.length <= 20 && !roomSearchQuery.trim().includes(' ');
-          if (!looksLikeRoomCode && unifiedSearchUsers.length === 0) return null;
-
-          return (
+        {roomSearchQuery.trim() && unifiedSearchUsers.length > 0 && (
             <div className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5 mb-2">
-              {looksLikeRoomCode && (
-                <button
-                  type="button"
-                  onClick={() => onJoinRoomByCode(cleanedCode)}
-                  className="w-full px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-left cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <Key className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="text-[11px] text-slate-200 truncate">
-                      {pick('Vào mã phòng', 'Join code', '加入代码')}{' '}
-                      <strong className="font-mono text-amber-300">{cleanedCode}</strong>
-                    </span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold shrink-0">
-                    {pick('Vào', 'Join', '加入')}
-                  </span>
-                </button>
-              )}
-
               {unifiedSearchUsers.map((peer) => {
                 const isFriend = friendshipState.acceptedFriendUids.has(peer.uid);
                 const isIncoming = friendshipState.incomingPendingUids.has(peer.uid);
@@ -325,8 +288,7 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
                 );
               })}
             </div>
-          );
-        })()}
+        )}
 
         {sidebarFilter === 'waiting' && unlinkedIncomingRequests.length > 0 && (
           <div className="space-y-1.5 mb-2">
@@ -493,7 +455,7 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
                           <Users className="w-2.5 h-2.5" />
                           {pick('{count} thành viên', '{count} members', '{count} 位成员').replace('{count}', String(room.members?.length || room.membersCount || 1))}
                         </span>
-                        {room.code && (
+                        {room.code && (room.isPrivate === false || room.allowJoinByCode) && (
                           <>
                             <span>·</span>
                             <span className="font-mono text-emerald-400/90 font-medium whitespace-nowrap">
@@ -538,6 +500,48 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
             <span className="font-mono tabular-nums">{showHiddenRooms ? '−' : '+'}</span>
           </button>
         )}
+      </div>
+
+      {/* Compact Bottom Join-by-Code Bar ("Ghép phòng") */}
+      <div className="px-3 py-2 border-t border-slate-800/80 bg-slate-950/75 shrink-0 space-y-1">
+        {joinError && (
+          <p className="text-[11px] text-rose-400 leading-tight px-0.5">{joinError}</p>
+        )}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!joinCodeInput.trim() || isJoiningByCode) return;
+            setIsJoiningByCode(true);
+            try {
+              const joined = await onJoinRoomByCode(joinCodeInput);
+              if (joined) setJoinCodeInput('');
+            } finally {
+              setIsJoiningByCode(false);
+            }
+          }}
+          className="flex items-center gap-1.5"
+        >
+          <div className="relative flex-1 min-w-0">
+            <Key className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
+            <input
+              type="text"
+              value={joinCodeInput}
+              onChange={(e) => {
+                setJoinCodeInput(e.target.value);
+                if (joinError) onClearJoinError();
+              }}
+              placeholder={pick('Mã ghép phòng...', 'Room code...', '房间码...')}
+              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!joinCodeInput.trim() || isJoiningByCode}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-bold shrink-0 cursor-pointer whitespace-nowrap"
+          >
+            {isJoiningByCode ? '...' : pick('Ghép phòng', 'Join', '加入')}
+          </button>
+        </form>
       </div>
 
       {/* 2-Step Create Room & Invite Friends/Users Modal */}

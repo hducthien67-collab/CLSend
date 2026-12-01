@@ -319,3 +319,130 @@ export function computeAchievementLevel(totalEarnedXp: number): AchievementLevel
   };
 }
 
+export function getAchievementHowToSteps(
+  item: ResolvedAchievementItem,
+  lang: 'vi' | 'en' | 'zh' | string
+): string[] {
+  const pick = (vi: string, en: string, zh: string) =>
+    lang === 'en' ? en : lang === 'zh' ? zh : vi;
+
+  if (item.isMasterMeta) {
+    return [
+      pick(
+        `Hoàn thành ${item.target} thành tựu thuộc tất cả các hạng mục khác trong ClSend.`,
+        `Unlock ${item.target} other achievements across all categories in ClSend.`,
+        `在 ClSend 中解锁其他所有分类下的 ${item.target} 项成就。`
+      ),
+      pick(
+        'Mở mục "Chưa mở" và sắp xếp theo "Gần hoàn thành nhất" để cày nhanh các mốc còn thiếu.',
+        'Filter by "In Progress" and sort by "Closest to unlock" to finish remaining milestones faster.',
+        '筛选“进行中”并按“最接近完成”排序，快速补齐剩余成就。'
+      ),
+    ];
+  }
+
+  const targetHint = `${item.requirementHint} (${item.target} ${item.unit}).`;
+
+  switch (item.category) {
+    case 'transfer':
+      return [
+        pick(
+          'Mở tab Gửi tệp (P2P hoặc Lưu trữ Đám mây) hoặc kéo thả tệp trực tiếp vào khung gửi.',
+          'Open the Send tab (P2P or Cloud Transfer) or drag and drop files into the drop zone.',
+          '打开发送页面（P2P 或云端传输），或直接拖拽文件到发送区。'
+        ),
+        pick(
+          `Thực hiện thao tác truyền/tải tệp cho tới khi đạt mốc: ${targetHint}`,
+          `Keep sending or transferring files until reaching: ${targetHint}`,
+          `持续发送或传输文件直至达成目标：${targetHint}`
+        ),
+        pick(
+          'Nếu là thành tựu ban đêm hoặc tệp lớn, hãy gửi đúng khung giờ / dung lượng yêu cầu.',
+          'For night-owl or large-file milestones, send during the specified hours or file size.',
+          '若涉及夜间或大文件成就，请在对应时段或满足大小要求时发送。'
+        ),
+      ];
+    case 'chat':
+      return [
+        pick(
+          'Vào tab Phòng chat, chọn một phòng chung, nhóm riêng hoặc tạo phòng chat mới.',
+          'Go to Chat Rooms, open any group or direct chat, or create a new room.',
+          '进入聊天室页面，打开任意群聊/私聊或创建新房间。'
+        ),
+        pick(
+          `Tích cực nhắn tin, gửi GIF, đính kèm ảnh/tệp hoặc mời bạn bè để đạt: ${targetHint}`,
+          `Send messages, GIFs, attachments, or invite friends until reaching: ${targetHint}`,
+          `发送消息、GIF、附件或邀请好友，直至达成：${targetHint}`
+        ),
+      ];
+    case 'security':
+      return [
+        pick(
+          'Mở Cài đặt tài khoản để liên kết & xác minh Email hoặc Số điện thoại chính chủ.',
+          'Open Account Settings to verify your Email or Phone number.',
+          '打开账号设置，绑定并验证您的邮箱或手机号。'
+        ),
+        pick(
+          `Bật bảo vệ nội dung hoặc tin nhắn tự xóa trong bảng thông tin "i" của phòng chat: ${targetHint}`,
+          `Enable content protection or disappearing messages in room details ("i"): ${targetHint}`,
+          `在聊天室详情（“i”面板）中启用内容保护或定时销毁：${targetHint}`
+        ),
+      ];
+    case 'device':
+      return [
+        pick(
+          'Đăng nhập cùng một tài khoản ClSend trên nhiều thiết bị (PC, điện thoại, trình duyệt) hoặc quét mã QR.',
+          'Sign in with the same ClSend account across devices (PC, phone, browser) or sync via QR code.',
+          '在多台设备（电脑、手机、浏览器）登录同一 ClSend 账号或扫码同步。'
+        ),
+        pick(
+          `Duy trì kết nối Radar gần đây hoặc truyền tệp qua lại giữa các thiết bị để đạt: ${targetHint}`,
+          `Keep Nearby Radar active or transfer between your devices until reaching: ${targetHint}`,
+          `保持附近雷达在线或在设备间互传文件以达成：${targetHint}`
+        ),
+      ];
+    case 'support':
+      return [
+        pick(
+          'Mở trang Báo lỗi & Phản hồi DEV (góc trên) để báo cáo lỗi thực tế kèm ảnh chụp hoặc bình luận hữu ích.',
+          'Open Bug Tracker & DEV Feedback to submit real bug reports, screenshots, or helpful comments.',
+          '打开错误反馈页面提交真实问题、截图或有效评论。'
+        ),
+        pick(
+          `Hoàn thành yêu cầu cộng đồng để mở khóa: ${targetHint}`,
+          `Complete the community milestone to unlock: ${targetHint}`,
+          `完成社区互动要求以解锁：${targetHint}`
+        ),
+      ];
+    case 'donate':
+      return [
+        pick(
+          'Mở mục Ủng hộ / Đóng góp phát triển ClSend trong thanh điều hướng.',
+          'Open the Support / Donate section from the navigation menu.',
+          '在导航栏打开“支持与赞助”页面。'
+        ),
+        pick(
+          `Gửi đóng góp hoặc đồng hành cùng máy chủ để mở khóa mốc: ${targetHint}`,
+          `Contribute to server upkeep to unlock: ${targetHint}`,
+          `参与支持项目运行以解锁：${targetHint}`
+        ),
+      ];
+    case 'ban':
+      return [
+        pick(
+          'Thành tựu này ghi nhận các mốc tuân thủ quy tắc cộng đồng, kháng cáo hợp lệ hoặc xử lý vi phạm.',
+          'This milestone tracks moderation compliance, valid appeals, or rule enforcement events.',
+          '该成就记录社区合规、有效申诉或风控处理记录。'
+        ),
+        pick(
+          `Điều kiện cụ thể: ${targetHint}`,
+          `Specific requirement: ${targetHint}`,
+          `具体条件：${targetHint}`
+        ),
+      ];
+    default:
+      return [targetHint];
+  }
+}
+
+

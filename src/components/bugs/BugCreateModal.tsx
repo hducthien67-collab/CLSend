@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -37,6 +37,7 @@ interface BugCreateModalProps {
   similarExistingBugs: BugReport[];
   screenshotInputRef: React.RefObject<HTMLInputElement | null>;
   onScreenshotSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onScreenshotFile?: (file: File) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
   onSelectSimilarBug: (bug: BugReport) => void;
@@ -68,11 +69,14 @@ export const BugCreateModal: React.FC<BugCreateModalProps> = ({
   similarExistingBugs,
   screenshotInputRef,
   onScreenshotSelect,
+  onScreenshotFile,
   onSubmit,
   onClose,
   onSelectSimilarBug,
   pick,
 }) => {
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-150">
       <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
@@ -243,7 +247,35 @@ export const BugCreateModal: React.FC<BugCreateModalProps> = ({
               />
             </div>
 
-            <div>
+            <div
+              onDragEnter={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingImage(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'copy';
+                if (!isDraggingImage) setIsDraggingImage(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setIsDraggingImage(false);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDraggingImage(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file && onScreenshotFile) {
+                  onScreenshotFile(file);
+                }
+              }}
+            >
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                 {pick('Đính kèm hình ảnh lỗi (tùy chọn)', 'Attach Error Image (optional)', '附带错误图片（可选）')}
               </label>
@@ -255,10 +287,10 @@ export const BugCreateModal: React.FC<BugCreateModalProps> = ({
                 className="hidden"
               />
               {newScreenshot ? (
-                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950 border border-emerald-500/40">
+                <div className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950 border transition-colors ${isDraggingImage ? 'border-emerald-400 ring-2 ring-emerald-500/30' : 'border-emerald-500/40'}`}>
                   <span className="text-xs text-emerald-300 inline-flex items-center gap-1.5 truncate">
                     <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-                    {pick('Đã đính kèm ảnh', 'Image ready', '已附带图片')}
+                    {pick('Đã đính kèm ảnh (kéo thả để thay)', 'Image ready (drop to replace)', '已附带图片（拖放替换）')}
                   </span>
                   <button
                     type="button"
@@ -272,10 +304,14 @@ export const BugCreateModal: React.FC<BugCreateModalProps> = ({
                 <button
                   type="button"
                   onClick={() => screenshotInputRef.current?.click()}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 cursor-pointer transition-colors"
+                  className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                    isDraggingImage
+                      ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200 ring-2 ring-emerald-500/30'
+                      : 'bg-slate-950 hover:bg-slate-800 border-dashed border-slate-700 hover:border-emerald-500/50 text-slate-300'
+                  }`}
                 >
                   <Upload className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{pick('Chọn ảnh lỗi', 'Upload Image', '选择图片')}</span>
+                  <span>{pick('Kéo thả hoặc chọn ảnh lỗi', 'Drop or choose error image', '拖放或选择错误图片')}</span>
                 </button>
               )}
             </div>

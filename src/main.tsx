@@ -28,40 +28,91 @@ function isStaleChunkOrReactMismatchError(error: unknown): boolean {
   );
 }
 
+async function clearStaleCachesAndReload() {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch {}
+  window.location.reload();
+}
+
 class RootErrorBoundary extends Component<
   { children: ReactNode },
-  { hasError: boolean; message: string }
+  { hasError: boolean; message: string; isChunkMismatch: boolean }
 > {
-  state = { hasError: false, message: '' };
+  state = { hasError: false, message: '', isChunkMismatch: false };
 
   static getDerivedStateFromError(error: Error) {
-    return { hasError: true, message: error?.message || 'Unexpected error' };
+    return {
+      hasError: true,
+      message: error?.message || 'Unexpected error',
+      isChunkMismatch: isStaleChunkOrReactMismatchError(error),
+    };
   }
 
   componentDidCatch(error: Error, _info: ErrorInfo) {
     if (isStaleChunkOrReactMismatchError(error)) {
       triggerDebouncedAppReload();
+    } else {
+      console.error('RootErrorBoundary caught runtime error:', error);
     }
   }
 
   render() {
     if (this.state.hasError) {
+      if (this.state.isChunkMismatch) {
+        return (
+          <div className="min-h-screen bg-[#020617] text-slate-100 flex items-center justify-center p-6">
+            <div className="max-w-sm w-full rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4">
+              <p className="text-sm font-semibold text-white">
+                Phiên ứng dụng vừa được cập nhật
+              </p>
+              <p className="text-xs text-slate-400">
+                Vui lòng tải lại trang để đồng bộ phiên bản mới nhất.
+              </p>
+              <button
+                type="button"
+                onClick={() => void clearStaleCachesAndReload()}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                Tải lại trang
+              </button>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="min-h-screen bg-[#020617] text-slate-100 flex items-center justify-center p-6">
-          <div className="max-w-sm w-full rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4">
+          <div className="max-w-md w-full rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4">
             <p className="text-sm font-semibold text-white">
-              Phiên ứng dụng vừa được cập nhật
+              Đã xảy ra lỗi hiển thị tạm thời
             </p>
-            <p className="text-xs text-slate-400">
-              Vui lòng tải lại trang để đồng bộ phiên bản mới nhất.
+            <p className="text-xs text-slate-400 break-words">
+              {this.state.message || 'Không thể tải thành phần giao diện này.'}
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-            >
-              Tải lại trang
-            </button>
+            <div className="flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, message: '', isChunkMismatch: false })}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                Thử lại
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                Tải lại trang
+              </button>
+            </div>
           </div>
         </div>
       );

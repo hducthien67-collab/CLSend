@@ -145,6 +145,9 @@ export const ChatRoomModals: React.FC<ChatRoomModalsProps> = ({
           messages={visibleMessages}
           memberMetaMap={memberMetaMap}
           memberNamesMap={memberNamesMap}
+          knownUsersDirectory={knownUsersDirectory}
+          acceptedFriendUids={acceptedFriendUids}
+          dmNicknames={dmNicknames}
           onSelectRoom={onSelectRoom}
           onStartDirectMessage={onStartDirectMessage}
           onOpenUserProfile={(u) => onOpenUserProfileStable(null, u)}

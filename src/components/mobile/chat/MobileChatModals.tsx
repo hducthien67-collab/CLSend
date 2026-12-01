@@ -38,6 +38,8 @@ interface MobileChatModalsProps {
   dmDirectorySearch: string;
   onChangeDmDirectorySearch: (val: string) => void;
   knownUsersDirectory: DirectPeerInput[];
+  acceptedFriendUids?: Set<string>;
+  dmNicknames?: Record<string, string>;
   reportTarget: ChatMessage | null;
   onCloseReportTarget: () => void;
   showRoomReportModal: boolean;
@@ -79,6 +81,8 @@ export const MobileChatModals: React.FC<MobileChatModalsProps> = ({
   dmDirectorySearch,
   onChangeDmDirectorySearch,
   knownUsersDirectory,
+  acceptedFriendUids,
+  dmNicknames,
   reportTarget,
   onCloseReportTarget,
   showRoomReportModal,
@@ -116,6 +120,9 @@ export const MobileChatModals: React.FC<MobileChatModalsProps> = ({
           messages={visibleMessages}
           memberMetaMap={memberMetaMap}
           memberNamesMap={memberNamesMap}
+          knownUsersDirectory={knownUsersDirectory}
+          acceptedFriendUids={acceptedFriendUids}
+          dmNicknames={dmNicknames}
           onSelectRoom={onSelectRoomAndFeed}
           onStartDirectMessage={onStartDirectMessage}
           onOpenUserProfile={onOpenUserProfileStable}

@@ -23,6 +23,7 @@ const DevDatastorePage = React.lazy(() => import('./components/DevDatastorePage'
 const RulesModal = React.lazy(() => import('./components/RulesModal').then(m => ({ default: m.RulesModal })));
 const TermsOfServicePage = React.lazy(() => import('./components/TermsOfServicePage').then(m => ({ default: m.TermsOfServicePage })));
 const AchievementsPage = React.lazy(() => import('./components/AchievementsPage').then(m => ({ default: m.AchievementsPage })));
+const BugFeedbackPage = React.lazy(() => import('./components/BugFeedbackPage').then(m => ({ default: m.BugFeedbackPage })));
 const GoogleDisplayNameModal = React.lazy(() => import('./components/auth/GoogleDisplayNameModal').then(m => ({ default: m.GoogleDisplayNameModal })));
 const RobloxModerationModal = React.lazy(() => import('./components/RobloxModerationModal').then(m => ({ default: m.RobloxModerationModal })));
 const ErrorChatAssistantModal = React.lazy(() => import('./components/ErrorChatAssistantModal').then(m => ({ default: m.ErrorChatAssistantModal })));
@@ -44,20 +45,11 @@ import {
   Send, 
   Loader2, 
   ShieldAlert, 
-  Database, 
-  MessageSquare, 
-  MessageSquareText, 
-  X, 
-  Download, 
-  Check, 
-  Copy, 
-  CheckCheck 
 } from 'lucide-react';
 import { isDevUser } from './utils/devModeration';
 import { playReceiveSound } from './utils/sound';
 import { formatFileSize, isSmartTv } from './utils/device';
 import { autoCalibrateAndApplyDpi } from './utils/dpi';
-import { renderClickableText } from './utils/textFormat';
 import { setTabNotificationBadge, registerUnreadCountListener } from './utils/tabNotification';
 import { notifyScrolling } from './utils/scrollPerformance';
 import { unwrapSecureBase64Message } from './utils/base64Security';
@@ -69,14 +61,14 @@ import {
 import { readChatUserPreferences } from './utils/chatPreferences';
 import { subscribeUserFriendships } from './utils/friends';
 import { getPageSegments, pushPageRoute, replacePageRoute } from './utils/urlRoute';
-import { AchievementCategory, CATEGORY_ORDER_100 } from './data/achievements100';
-
-function parseAchievementCategorySegment(seg?: string): 'all' | AchievementCategory {
-  if (seg && CATEGORY_ORDER_100.includes(seg as AchievementCategory)) {
-    return seg as AchievementCategory;
-  }
-  return 'all';
-}
+import { AchievementCategory } from './data/achievements100';
+import { checkIsMobileDPI, parseAchievementCategorySegment } from './utils/appRouteHelpers';
+import {
+  AppToastState,
+  ChatNotificationBanner,
+  FloatingNotificationDock,
+  IncomingTransferNotice,
+} from './components/app/FloatingNotifications';
 
 function MainApp() {
   const { currentUser, loading, settings, verifyEmailCodeAndLink, userProfile } = useAuth();
@@ -107,7 +99,7 @@ function MainApp() {
   const [isGoogleDisplayNameOpen, setIsGoogleDisplayNameOpen] = useState(false);
   const [incomingCount, setIncomingCount] = useState(0);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
-  const [chatNotification, setChatNotification] = useState<{ id: string; senderName: string; text: string } | null>(null);
+  const [chatNotification, setChatNotification] = useState<ChatNotificationBanner | null>(null);
   const [copiedNoticeText, setCopiedNoticeText] = useState(false);
   const [errorChatInfo, setErrorChatInfo] = useState<ErrorChatInfo | null>(null);
   const [showDataChannelAvatars, setShowDataChannelAvatars] = useState(false);
@@ -199,6 +191,33 @@ function MainApp() {
     return 'all';
   });
 
+  // Dedicated Bug Reports & Official DEV Feedback Page (?page=bugs or ?page=bugs/<bugId>)
+  const [isBugsPage, setIsBugsPage] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const seg0 = getPageSegments()[0] || '';
+      const tab = params.get('tab');
+      return (
+        seg0 === 'bugs' ||
+        seg0 === 'feedback' ||
+        tab === 'bugs' ||
+        tab === 'feedback' ||
+        window.location.hash === '#bugs' ||
+        window.location.hash === '#feedback'
+      );
+    }
+    return false;
+  });
+  const [initialBugId, setInitialBugId] = useState<string | undefined>(() => {
+    if (typeof window !== 'undefined') {
+      const segs = getPageSegments();
+      if ((segs[0] === 'bugs' || segs[0] === 'feedback') && segs[1]) {
+        return segs[1];
+      }
+    }
+    return undefined;
+  });
+
   // Dedicated Video Player Page (?page=player or ?page=watch or ?tab=player or #player or #watch or pathname /watch)
   const [isPlayerPage, setIsPlayerPage] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -239,6 +258,7 @@ function MainApp() {
         !isRulesPage && 
         !isPlayerPage &&
         !isAchievementsPage &&
+        !isBugsPage &&
         seg0 !== 'login' && 
         seg0 !== 'auth' && 
         seg0 !== 'datastore' &&
@@ -249,7 +269,9 @@ function MainApp() {
         seg0 !== 'dieu-khoan' &&
         seg0 !== 'player' &&
         seg0 !== 'watch' &&
-        seg0 !== 'achievements'
+        seg0 !== 'achievements' &&
+        seg0 !== 'bugs' &&
+        seg0 !== 'feedback'
       ) {
         if (seg0 !== 'landing') {
           replacePageRoute(['landing']);
@@ -257,7 +279,7 @@ function MainApp() {
         }
       }
     }
-  }, [currentUser, showAuthModal, isRulesPage, isPlayerPage, isAchievementsPage]);
+  }, [currentUser, showAuthModal, isRulesPage, isPlayerPage, isAchievementsPage, isBugsPage]);
 
   const [activeTab, setActiveTab] = useState<'send' | 'receive' | 'chat' | 'drive'>(() => {
     if (typeof window !== 'undefined') {
@@ -330,7 +352,7 @@ function MainApp() {
     return () => unregister();
   }, []);
 
-  const [activeToast, setActiveToast] = useState<{ id: string; text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [activeToast, setActiveToast] = useState<AppToastState | null>(null);
 
   useEffect(() => {
     const unregister = registerToastListener((text, type = 'success') => {
@@ -348,48 +370,6 @@ function MainApp() {
       unregisterDownload();
     };
   }, []);
-
-  // Real-time Automatic Mobile DPI & Viewport Detection
-  const checkIsMobileDPI = (): boolean => {
-    if (typeof window === 'undefined') return false;
-
-    // Smart TVs (LG WebOS, Samsung Tizen, Android TV, Apple TV, Sony, etc.) always use the widescreen layout
-    if (isSmartTv()) {
-      return false;
-    }
-
-    const width = window.innerWidth;
-    const ua = navigator.userAgent || '';
-    const isTv = /(smart-tv|smarttv|googletv|appletv|android tv|hbbtv|pov_tv|netcast|webos|web0s|tizen|viera|bravia|sonydtv|roku|firetv|hisense|tcl|crkey|chromecast|\btv\b|lgbrowser|lg browser)/i.test(ua);
-    if (isTv) {
-      return false;
-    }
-
-    const isMobileUA = /mobile|iphone|ipod|blackberry|opera mini|iemobile|wpdesktop|android.*mobile/i.test(ua);
-    const isIPad = /ipad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-    // Large desktop / laptop screen (>= 1024px) without mobile UA is Desktop
-    if (width >= 1024 && !isMobileUA) {
-      return false;
-    }
-
-    // Standard phone viewport / mobile preview in DevTools or AI Studio (<= 840px)
-    if (width <= 840) {
-      return true;
-    }
-
-    // Physical screen dimensions for phones
-    const isMobileScreenWidth = typeof window.screen !== 'undefined' && window.screen.width > 0 && window.screen.width <= 840;
-
-    // Coarse touch input with compact width
-    const isCoarseTouch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    const isTouchMobileViewport = isCoarseTouch && (width <= 900 || (typeof window.screen !== 'undefined' && window.screen.width <= 900));
-
-    // High DPI mobile phone display
-    const isHighDPIPhone = (window.devicePixelRatio || 1) >= 1.5 && (width <= 900 && (isMobileUA || isCoarseTouch));
-
-    return isMobileScreenWidth || isMobileUA || isTouchMobileViewport || isHighDPIPhone;
-  };
 
   const [isMobileScreen, setIsMobileScreen] = useState<boolean>(() => checkIsMobileDPI());
   const [manualViewOverride, setManualViewOverride] = useState<'mobile' | 'desktop' | null>(null);
@@ -455,14 +435,7 @@ function MainApp() {
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
 
-  const [incomingTransferNotice, setIncomingTransferNotice] = useState<{
-    id: string;
-    senderName: string;
-    senderDevice: string;
-    fileName?: string;
-    fileSize?: number;
-    textContent?: string;
-  } | null>(null);
+  const [incomingTransferNotice, setIncomingTransferNotice] = useState<IncomingTransferNotice | null>(null);
 
   // Keep tab notification badge (Facebook green dot favicon + Discord (N) title) synchronized with unreadMessagesCount
   useEffect(() => {
@@ -938,6 +911,7 @@ function MainApp() {
 
   const handleTabChange = React.useCallback((tab: 'send' | 'receive' | 'chat' | 'drive') => {
     setIsAchievementsPage(false);
+    setIsBugsPage(false);
     setIsSettingsOpen(false);
     setIsDevConsoleOpen(false);
     setIsDesktopModalOpen(false);
@@ -977,12 +951,28 @@ function MainApp() {
     setIsDesktopModalOpen(false);
     setIsRulesPage(false);
     setIsDatastorePage(false);
+    setIsBugsPage(false);
     setAchievementsCategory('all');
     setIsAchievementsPage(true);
     pushPageRoute(['achievements']);
   }, []);
 
+  const handleOpenBugsPage = React.useCallback((bugId?: string) => {
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
+    setIsDesktopModalOpen(false);
+    setIsRulesPage(false);
+    setIsDatastorePage(false);
+    setIsAchievementsPage(false);
+    setIsLandingTab(false);
+    setShowAuthModal(false);
+    setInitialBugId(bugId);
+    setIsBugsPage(true);
+    pushPageRoute(bugId ? ['bugs', bugId] : ['bugs']);
+  }, []);
+
   const handleOpenDevPage = React.useCallback(() => {
+    setIsBugsPage(false);
     pushPageRoute(['datastore']);
     setIsDatastorePage(true);
   }, []);
@@ -1022,12 +1012,23 @@ function MainApp() {
       if (seg0 === 'rules' || seg0 === 'terms' || seg0 === 'privacy' || seg0 === 'chinh-sach-bao-mat' || seg0 === 'dieu-khoan' || window.location.pathname === '/privacy' || window.location.hash === '#rules' || window.location.hash === '#terms' || window.location.hash === '#privacy') {
         setIsRulesPage(true);
         setIsAchievementsPage(false);
+        setIsBugsPage(false);
         setIsLandingTab(false);
         setShowAuthModal(false);
         setIsDatastorePage(false);
       } else if (seg0 === 'achievements') {
         setIsAchievementsPage(true);
         setAchievementsCategory(parseAchievementCategorySegment(seg1));
+        setIsBugsPage(false);
+        setIsRulesPage(false);
+        setIsLandingTab(false);
+        setShowAuthModal(false);
+        setIsDatastorePage(false);
+        setIsSettingsOpen(false);
+      } else if (seg0 === 'bugs' || seg0 === 'feedback' || tabParam === 'bugs' || tabParam === 'feedback' || window.location.hash === '#bugs' || window.location.hash === '#feedback') {
+        setIsBugsPage(true);
+        setInitialBugId(seg1 || undefined);
+        setIsAchievementsPage(false);
         setIsRulesPage(false);
         setIsLandingTab(false);
         setShowAuthModal(false);
@@ -1036,23 +1037,27 @@ function MainApp() {
       } else if (seg0 === 'landing' || seg0 === 'intro' || window.location.hash === '#landing') {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
+        setIsBugsPage(false);
         setIsLandingTab(true);
         setShowAuthModal(false);
         setIsDatastorePage(false);
       } else if (seg0 === 'login' || seg0 === 'auth' || seg0 === 'register') {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
+        setIsBugsPage(false);
         setIsLandingTab(false);
         setShowAuthModal(true);
         setIsDatastorePage(false);
       } else if (seg0 === 'datastore' || seg0 === 'dev-cloud') {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
+        setIsBugsPage(false);
         setIsLandingTab(false);
         setIsDatastorePage(true);
       } else {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
+        setIsBugsPage(false);
         setIsLandingTab(false);
         setIsDatastorePage(false);
         if (seg0 === 'receive') setActiveTab('receive');
@@ -1344,6 +1349,31 @@ function MainApp() {
     );
   }
 
+  // Priority: Trang Riêng Biệt - Trung tâm Báo lỗi & Phản hồi DEV (?page=bugs)
+  if (isBugsPage) {
+    return (
+      <React.Suspense fallback={<div className="min-h-screen bg-[#070b13] flex items-center justify-center text-white text-xs">{pick('Đang tải Trung tâm Báo lỗi...', 'Loading Bug Tracker...', '正在加载缺陷反馈...')}</div>}>
+        <BugFeedbackPage
+          initialBugId={initialBugId}
+          onOpenRules={() => {
+            setIsBugsPage(false);
+            setIsRulesPage(true);
+            pushPageRoute(['rules']);
+          }}
+          onBack={() => {
+            setIsBugsPage(false);
+            if (currentUser) {
+              pushPageRoute([activeTab]);
+            } else {
+              pushPageRoute(['landing']);
+              setIsLandingTab(true);
+            }
+          }}
+        />
+      </React.Suspense>
+    );
+  }
+
   const isInstalledApp = isDesktopOrStandaloneApp();
 
   // Priority 1: User explicitly viewing Landing Page tab on Web URL (?page=landing or ?tab=landing)
@@ -1367,6 +1397,7 @@ function MainApp() {
             pushPageRoute(['landing', 'install', targetTab]);
           }}
           onOpenRules={handleOpenRulesManually}
+          onOpenBugsPage={() => handleOpenBugsPage()}
           isLoggedIn={Boolean(currentUser)}
           deferredPrompt={deferredInstallPrompt}
         />
@@ -1422,6 +1453,7 @@ function MainApp() {
               pushPageRoute(['landing', 'install', targetTab]);
             }}
             onOpenRules={handleOpenRulesManually}
+            onOpenBugsPage={() => handleOpenBugsPage()}
             isLoggedIn={false}
             deferredPrompt={deferredInstallPrompt}
           />
@@ -1467,185 +1499,11 @@ function MainApp() {
     );
   }
 
-  const isDev = isDevUser(currentUser.email);
-
-  const renderIncomingTransferNoticeCard = (compactMobile: boolean) => {
-    if (!incomingTransferNotice || activeTab === 'receive') return null;
-    return (
-      <div
-        className={`pointer-events-auto w-full bg-slate-900/95 border-2 border-emerald-500/70 rounded-2xl shadow-2xl shadow-emerald-950/50 backdrop-blur-xl flex flex-col gap-2.5 ${
-          compactMobile
-            ? 'p-3 animate-in slide-in-from-top-4 fade-in duration-200'
-            : 'p-4 animate-in slide-in-from-bottom-5 fade-in duration-200'
-        }`}
-      >
-        <div className="flex items-start gap-2.5 sm:gap-3">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/40">
-            {incomingTransferNotice.textContent ? (
-              <MessageSquareText className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse text-emerald-300" />
-            ) : (
-              <Download className="w-4 h-4 sm:w-5 sm:h-5 animate-bounce" />
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-xs font-bold text-white truncate">
-                  {incomingTransferNotice.senderName}
-                </span>
-                <span className="text-[10px] text-slate-400 truncate">
-                  ({incomingTransferNotice.senderDevice})
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIncomingTransferNotice(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer shrink-0"
-                title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold inline-flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                {incomingTransferNotice.textContent
-                  ? pick('Tin nhắn từ tab Gửi', 'Message from Send tab', '来自发送页的消息')
-                  : pick('Tệp tin từ tab Gửi', 'File from Send tab', '来自发送页的文件')}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {incomingTransferNotice.textContent && (
-          <div
-            className={`p-2.5 sm:p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed overflow-y-auto scrollbar-thin select-text ${
-              compactMobile ? 'max-h-20' : 'max-h-36'
-            }`}
-          >
-            {renderClickableText(
-              incomingTransferNotice.textContent,
-              false,
-              'text-emerald-400 underline font-semibold hover:text-emerald-300 inline-flex items-center gap-1'
-            )}
-          </div>
-        )}
-
-        {incomingTransferNotice.fileName && (
-          <div className="p-2 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200 truncate flex items-center justify-between gap-2">
-            <span className="font-semibold text-white truncate">{incomingTransferNotice.fileName}</span>
-            {incomingTransferNotice.fileSize && (
-              <span className="text-[11px] text-slate-400 shrink-0 font-mono tabular-nums">
-                {formatFileSize(incomingTransferNotice.fileSize)}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="flex items-center gap-1.5 sm:gap-2 pt-0.5">
-          {incomingTransferNotice.textContent && (
-            <button
-              type="button"
-              onClick={() => {
-                if (incomingTransferNotice.textContent) {
-                  navigator.clipboard.writeText(incomingTransferNotice.textContent);
-                  setCopiedNoticeText(true);
-                  setTimeout(() => setCopiedNoticeText(false), 2000);
-                }
-              }}
-              className="py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
-              title={pick('Sao chép toàn bộ nội dung tin nhắn vào bộ nhớ tạm', 'Copy full message content to clipboard', '复制全部消息内容到剪贴板')}
-            >
-              {copiedNoticeText ? (
-                <>
-                  <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-emerald-300">{pick('Đã chép!', 'Copied!', '已复制！')}</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-slate-400" />
-                  <span>{pick('Sao chép', 'Copy', '复制')}</span>
-                </>
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await updateDoc(doc(db, 'transfers', incomingTransferNotice.id), { status: 'completed' });
-              } catch (e) {
-                console.warn('Mark read error:', e);
-              }
-              setIncomingTransferNotice(null);
-            }}
-            className="py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>{incomingTransferNotice.textContent ? pick('Đã xem', 'Mark seen', '已查看') : pick('Nhận tệp', 'Receive file', '接收文件')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              handleTabChange('receive');
-              setIncomingTransferNotice(null);
-            }}
-            className="flex-1 py-1.5 sm:py-2 px-2.5 sm:px-3 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700 text-xs font-medium text-center transition-all cursor-pointer truncate"
-          >
-            {pick('Xem trong tab Nhận →', 'View in Receive tab →', '在接收页查看 →')}
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  const renderChatNotificationCard = (compactMobile: boolean) => {
-    if (!chatNotification || activeTab === 'chat') return null;
-    return (
-      <div
-        className={`pointer-events-auto w-full bg-slate-900/95 border border-emerald-500/50 rounded-2xl shadow-2xl backdrop-blur-xl flex items-start gap-3 ${
-          compactMobile
-            ? 'p-3 animate-in slide-in-from-top-3 fade-in duration-200'
-            : 'p-3.5 animate-in slide-in-from-bottom-4 fade-in duration-200'
-        }`}
-      >
-        <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
-          <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5 animate-bounce" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-emerald-300 truncate">
-              {pick('{name} vừa nhắn:', '{name} sent a message:', '{name} 发来消息：').replace('{name}', chatNotification.senderName)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setChatNotification(null)}
-              className="text-slate-400 hover:text-white p-0.5 rounded-lg cursor-pointer shrink-0"
-              title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <p className="text-xs text-slate-200 truncate mt-0.5 font-medium">
-            {chatNotification.text}
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              handleTabChange('chat');
-              setChatNotification(null);
-            }}
-            className="mt-1.5 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
-          >
-            <span>{pick('Mở phòng chat xem ngay →', 'Open chat room now →', '立即打开聊天室 →')}</span>
-          </button>
-        </div>
-      </div>
-    );
-  };
+  const handleCopyTransferNoticeText = React.useCallback((text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedNoticeText(true);
+    setTimeout(() => setCopiedNoticeText(false), 2000);
+  }, []);
 
   // Render Dedicated Mobile Native Layout if in Mobile mode
   if (isMobileMode) {
@@ -1660,6 +1518,7 @@ function MainApp() {
           settingsInitialTab={settingsInitialTab}
           settingsBadgeOpen={settingsBadgeOpen}
           onOpenAchievementsPage={handleOpenAchievementsPage}
+          onOpenBugsPage={() => handleOpenBugsPage()}
           onToggleViewMode={handleToggleViewMode}
           onOpenRules={handleOpenRulesManually}
           onOpenDevConsole={handleOpenDevConsole}
@@ -1745,54 +1604,20 @@ function MainApp() {
           />
         )}
 
-        {/* Mobile Top Notification Bar (Heads-up Alerts for Chat Bubbles, Incoming Transfers, & Toast) */}
-        {(activeToast || (chatNotification && activeTab !== 'chat') || (incomingTransferNotice && activeTab !== 'receive')) && (
-          <div
-            className="fixed top-2 left-2.5 right-2.5 z-[999999] flex flex-col gap-2 pointer-events-none max-w-md mx-auto"
-            style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-          >
-            {activeToast && (
-              <div
-                className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border backdrop-blur-xl shadow-2xl animate-in fade-in slide-in-from-top-4 duration-200 ${
-                  activeToast.type === 'error'
-                    ? 'bg-rose-950/95 border-rose-500/50 text-rose-100'
-                    : activeToast.type === 'info'
-                    ? 'bg-slate-900/95 border-sky-500/50 text-sky-100'
-                    : 'bg-slate-900/95 border-emerald-500/50 text-emerald-100'
-                }`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                    activeToast.type === 'error'
-                      ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
-                      : activeToast.type === 'info'
-                      ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                      : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                  }`}
-                >
-                  {activeToast.type === 'error' ? (
-                    <ShieldAlert className="w-4 h-4" />
-                  ) : (
-                    <Check className="w-4 h-4 stroke-[2.5]" />
-                  )}
-                </div>
-                <p className="text-xs font-semibold truncate flex-1 leading-snug">
-                  {activeToast.text}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveToast(null)}
-                  className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800/60 cursor-pointer shrink-0"
-                  title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-            {renderChatNotificationCard(true)}
-            {renderIncomingTransferNoticeCard(true)}
-          </div>
-        )}
+        <FloatingNotificationDock
+          compactMobile={true}
+          activeTab={activeTab}
+          activeToast={activeToast}
+          chatNotification={chatNotification}
+          incomingTransferNotice={incomingTransferNotice}
+          copiedNoticeText={copiedNoticeText}
+          onCopyNoticeText={handleCopyTransferNoticeText}
+          onDismissToast={() => setActiveToast(null)}
+          onDismissChatNotification={() => setChatNotification(null)}
+          onDismissTransferNotice={() => setIncomingTransferNotice(null)}
+          onNavigateToTab={handleTabChange}
+          pick={pick}
+        />
 
         <PerfDebugWidget />
       </>
@@ -1810,6 +1635,7 @@ function MainApp() {
         setActiveTab={handleTabChange}
         onOpenSettings={handleOpenSettings}
         onOpenRules={handleOpenRulesManually}
+        onOpenBugsPage={() => handleOpenBugsPage()}
         onOpenDevConsole={handleOpenDevConsole}
         onToggleViewMode={handleToggleViewMode}
         onOpenDevPage={handleOpenDevPage}
@@ -1817,51 +1643,20 @@ function MainApp() {
         unreadMessagesCount={unreadMessagesCount}
       />
 
-      {/* Desktop Bottom-Left Notification Dock: Floating Chat Bubble, Incoming Transfers & Toast */}
-      {(activeToast || (chatNotification && activeTab !== 'chat') || (incomingTransferNotice && activeTab !== 'receive')) && (
-        <div className="fixed bottom-20 md:bottom-5 left-4 sm:left-6 z-[999999] flex flex-col gap-3 w-[calc(100vw-2rem)] max-w-sm sm:max-w-md pointer-events-none">
-          {renderChatNotificationCard(false)}
-          {renderIncomingTransferNoticeCard(false)}
-          {activeToast && (
-            <div
-              className={`pointer-events-auto shadow-2xl rounded-2xl px-4 py-3 flex items-center gap-3 backdrop-blur-xl transition-all border animate-in fade-in slide-in-from-bottom-4 duration-200 ${
-                activeToast.type === 'error'
-                  ? 'bg-[#180a10]/95 border-rose-500/60 text-rose-100 shadow-rose-950/60'
-                  : activeToast.type === 'info'
-                  ? 'bg-[#0a1424]/95 border-sky-500/60 text-sky-100 shadow-sky-950/60'
-                  : 'bg-[#08121a]/95 border-emerald-500/60 text-emerald-100 shadow-emerald-950/60'
-              }`}
-            >
-              <div
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                  activeToast.type === 'error'
-                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
-                    : activeToast.type === 'info'
-                    ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
-                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                }`}
-              >
-                {activeToast.type === 'error' ? (
-                  <ShieldAlert className="w-4 h-4" />
-                ) : (
-                  <Check className="w-4 h-4 stroke-[2.5]" />
-                )}
-              </div>
-              <p className="text-xs sm:text-sm font-semibold truncate flex-1 leading-snug">
-                {activeToast.text}
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveToast(null)}
-                className="text-slate-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800/60 cursor-pointer shrink-0"
-                title={pick('Đóng thông báo', 'Close notification', '关闭通知')}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      <FloatingNotificationDock
+        compactMobile={false}
+        activeTab={activeTab}
+        activeToast={activeToast}
+        chatNotification={chatNotification}
+        incomingTransferNotice={incomingTransferNotice}
+        copiedNoticeText={copiedNoticeText}
+        onCopyNoticeText={handleCopyTransferNoticeText}
+        onDismissToast={() => setActiveToast(null)}
+        onDismissChatNotification={() => setChatNotification(null)}
+        onDismissTransferNotice={() => setIncomingTransferNotice(null)}
+        onNavigateToTab={handleTabChange}
+        pick={pick}
+      />
 
       {/* Main Content Area: Giữ layout cố định, cách ly DOM bằng content-visibility và CSS containment để chuyển tab 60 FPS < 25ms */}
       <main className="flex-1 min-h-0 w-full relative overflow-hidden">
@@ -1953,6 +1748,7 @@ function MainApp() {
             setIsDatastorePage(true);
           }}
           onOpenAchievementsPage={handleOpenAchievementsPage}
+          onOpenBugsPage={() => handleOpenBugsPage()}
           basePage={activeTab}
           initialTab={settingsInitialTab}
           initialBadgePickerOpen={settingsBadgeOpen}

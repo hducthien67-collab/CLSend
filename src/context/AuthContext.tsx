@@ -5,9 +5,6 @@ import {
   signInWithRedirect, 
   signOut,
   sendSignInLinkToEmail,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
-  ConfirmationResult,
   AuthProvider as FirebaseAuthProvider,
   AuthCredential,
   FacebookAuthProvider,
@@ -75,9 +72,6 @@ interface AuthContextType {
   } | null;
   confirmPendingCredentialLink: (existingProvider: 'google' | 'facebook' | 'github') => Promise<void>;
   clearPendingCredentialLink: () => void;
-  sendPhoneLoginOtp: (phoneNumber: string, recaptchaContainerId: string) => Promise<void>;
-  confirmPhoneLoginOtp: (otpCode: string) => Promise<void>;
-  resetPhoneLoginState: () => void;
   loginWithEmail: (emailOrUsername: string, pass: string) => Promise<void>;
   loginWithAccount: (usernameOrEmail: string, pass: string) => Promise<void>;
   registerWithEmail: (email: string, pass: string, name: string, deviceName?: string) => Promise<void>;
@@ -190,8 +184,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isLinkingAccountRef = useRef<boolean>(false);
   const isExplicitGoogleLoginRef = useRef<boolean>(false);
   const isSuppressingAuthListenerRef = useRef<boolean>(false);
-  const phoneConfirmationRef = useRef<ConfirmationResult | null>(null);
-  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
   const pendingCredentialRef = useRef<{
     credential: AuthCredential;
     email: string;
@@ -1216,100 +1208,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGithub = async () => {
     return loginWithFirebaseProvider(githubProvider, 'GitHub');
-  };
-
-  const resetPhoneLoginState = () => {
-    phoneConfirmationRef.current = null;
-    if (recaptchaVerifierRef.current) {
-      try {
-        recaptchaVerifierRef.current.clear();
-      } catch {}
-      recaptchaVerifierRef.current = null;
-    }
-  };
-
-  const sendPhoneLoginOtp = async (phoneNumber: string, recaptchaContainerId: string) => {
-    const normPhone = normalizePhoneNumber(phoneNumber);
-    if (!normPhone || !normPhone.startsWith('+')) {
-      throw new Error(
-        pickAuth(
-          'Số điện thoại phải kèm mã quốc gia (ví dụ: 0912345678 hoặc +84912345678).',
-          'Phone number must include a valid country code (e.g. +84912345678 or +15551234567).',
-          '手机号码须包含国家区号（例如 +84912345678 或 +8613800138000）。'
-        )
-      );
-    }
-
-    const banCheck = await checkUserBanStatus(null, null, { phone: normPhone });
-    if (banCheck.isBanned) {
-      throw new Error(
-        banCheck.message ||
-          pickAuth(
-            'Số điện thoại này đang bị DEV cấm tham gia hệ thống.',
-            'This phone number has been banned by DEV from accessing the system.',
-            '此手机号已被 DEV 禁止登录本系统。'
-          )
-      );
-    }
-
-    // Clear any stale verifier before rendering a fresh one
-    if (recaptchaVerifierRef.current) {
-      try {
-        recaptchaVerifierRef.current.clear();
-      } catch {}
-      recaptchaVerifierRef.current = null;
-    }
-    const containerEl = typeof document !== 'undefined' ? document.getElementById(recaptchaContainerId) : null;
-    if (!containerEl) {
-      throw new Error(pickAuth('Không tìm thấy khung xác thực reCAPTCHA.', 'reCAPTCHA container element not found.', '未找到 reCAPTCHA 验证容器。'));
-    }
-    containerEl.innerHTML = '';
-
-    const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
-      size: 'invisible',
-    });
-    recaptchaVerifierRef.current = verifier;
-
-    try {
-      const confirmationResult = await signInWithPhoneNumber(auth, normPhone, verifier);
-      phoneConfirmationRef.current = confirmationResult;
-    } catch (err) {
-      try {
-        verifier.clear();
-      } catch {}
-      recaptchaVerifierRef.current = null;
-      throw err;
-    }
-  };
-
-  const confirmPhoneLoginOtp = async (otpCode: string) => {
-    const cleanOtp = otpCode.trim();
-    if (!/^\d{6}$/.test(cleanOtp)) {
-      throw new Error(pickAuth('Mã OTP phải gồm đúng 6 chữ số.', 'OTP code must be exactly 6 digits.', 'OTP 验证码必须为 6 位数字。'));
-    }
-    if (!phoneConfirmationRef.current) {
-      throw new Error(pickAuth('Phiên OTP đã hết hạn. Vui lòng gửi lại mã mới.', 'OTP session expired. Please request a new code.', 'OTP 会话已过期，请重新获取验证码。'));
-    }
-
-    isExplicitGoogleLoginRef.current = true;
-    try {
-      const cred = await phoneConfirmationRef.current.confirm(cleanOtp);
-      if (cred.user) {
-        const normPhone = normalizePhoneNumber(cred.user.phoneNumber);
-        const banCheck = await checkUserBanStatus(cred.user.email, cred.user.uid, {
-          phone: normPhone || null,
-        });
-        if (banCheck.isBanned) {
-          await signOut(auth);
-          throw new Error(banCheck.message || pickAuth('Số điện thoại / tài khoản này đã bị DEV cấm.', 'This phone number / account has been banned by DEV.', '此手机号 / 账号已被 DEV 封禁。'));
-        }
-      }
-      resetPhoneLoginState();
-    } finally {
-      setTimeout(() => {
-        isExplicitGoogleLoginRef.current = false;
-      }, 1500);
-    }
   };
 
   const loginWithAccount = async (usernameOrEmail: string, pass: string) => {
@@ -2791,9 +2689,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loginWithGithub,
     confirmPendingCredentialLink,
     clearPendingCredentialLink,
-    sendPhoneLoginOtp,
-    confirmPhoneLoginOtp,
-    resetPhoneLoginState,
     loginWithEmail,
     loginWithAccount,
     registerWithEmail,
@@ -2822,9 +2717,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loginWithGithub,
     confirmPendingCredentialLink,
     clearPendingCredentialLink,
-    sendPhoneLoginOtp,
-    confirmPhoneLoginOtp,
-    resetPhoneLoginState,
     loginWithEmail,
     loginWithAccount,
     registerWithEmail,
@@ -2854,9 +2746,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loginWithGithub: (...args: Parameters<typeof loginWithGithub>) => authMethodsRef.current.loginWithGithub(...args),
       confirmPendingCredentialLink: (...args: Parameters<typeof confirmPendingCredentialLink>) => authMethodsRef.current.confirmPendingCredentialLink(...args),
       clearPendingCredentialLink: (...args: Parameters<typeof clearPendingCredentialLink>) => authMethodsRef.current.clearPendingCredentialLink(...args),
-      sendPhoneLoginOtp: (...args: Parameters<typeof sendPhoneLoginOtp>) => authMethodsRef.current.sendPhoneLoginOtp(...args),
-      confirmPhoneLoginOtp: (...args: Parameters<typeof confirmPhoneLoginOtp>) => authMethodsRef.current.confirmPhoneLoginOtp(...args),
-      resetPhoneLoginState: (...args: Parameters<typeof resetPhoneLoginState>) => authMethodsRef.current.resetPhoneLoginState(...args),
       loginWithEmail: (...args: Parameters<typeof loginWithEmail>) => authMethodsRef.current.loginWithEmail(...args),
       loginWithAccount: (...args: Parameters<typeof loginWithAccount>) => authMethodsRef.current.loginWithAccount(...args),
       registerWithEmail: (...args: Parameters<typeof registerWithEmail>) => authMethodsRef.current.registerWithEmail(...args),

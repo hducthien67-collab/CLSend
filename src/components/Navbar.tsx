@@ -22,7 +22,8 @@ import {
   Users,
   LogOut,
   Check,
-  ChevronLeft
+  ChevronLeft,
+  Bug
 } from 'lucide-react';
 import { isDevUser } from '../utils/devModeration';
 import { useLogoDevUnlock } from '../utils/localDevMode';
@@ -34,6 +35,7 @@ interface NavbarProps {
   setActiveTab: (tab: 'send' | 'receive' | 'chat' | 'drive') => void;
   onOpenSettings: () => void;
   onOpenRules?: () => void;
+  onOpenBugsPage?: () => void;
   onOpenDevConsole?: () => void;
   onOpenDevPage?: () => void;
   onToggleViewMode?: () => void;
@@ -48,6 +50,7 @@ const NavbarComponent: React.FC<NavbarProps> = ({
   setActiveTab,
   onOpenSettings,
   onOpenRules,
+  onOpenBugsPage,
   onOpenDevConsole,
   onOpenDevPage,
   onToggleViewMode,
@@ -317,6 +320,25 @@ const NavbarComponent: React.FC<NavbarProps> = ({
             </button>
           )}
 
+          {/* Bug Tracker & Dev Feedback Button */}
+          {onOpenBugsPage && (
+            <button
+              id="open-bugs-navbar-btn"
+              type="button"
+              onClick={onOpenBugsPage}
+              title={pickLang(
+                currentLang,
+                "Trung tâm Báo lỗi & Phản hồi từ DEV",
+                "Bug Tracker & DEV Feedback Center",
+                "缺陷反馈与开发者回应中心"
+              )}
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-750 text-slate-300 hover:text-emerald-300 border border-slate-700/80 hover:border-emerald-500/40 text-xs font-semibold transition-all shadow-sm group cursor-pointer whitespace-nowrap"
+            >
+              <Bug className="w-3.5 h-3.5 text-emerald-400 group-hover:scale-110 transition-transform" />
+              <span className="hidden lg:inline">{pickLang(currentLang, "Báo lỗi", "Bugs", "反馈")}</span>
+            </button>
+          )}
+
           {/* Rules / Nội quy Button */}
           {onOpenRules && (
             <button
@@ -329,7 +351,7 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                 "Terms of Use & Community Guidelines (Basis for violation handling)",
                 "使用条款与社区规范（违规处理依据）"
               )}
-              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-750 text-slate-300 hover:text-amber-400 border border-slate-700/80 hover:border-amber-500/40 text-xs font-semibold transition-all shadow-sm group"
+              className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-750 text-slate-300 hover:text-amber-400 border border-slate-700/80 hover:border-amber-500/40 text-xs font-semibold transition-all shadow-sm group cursor-pointer whitespace-nowrap"
             >
               <Scale className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
               <span className="hidden md:inline">{t('nav.rules')}</span>
@@ -396,6 +418,21 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                     <Settings className="w-4 h-4 text-emerald-400" />
                     <span>{t('nav.settings')}</span>
                   </button>
+
+                  {onOpenBugsPage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        setIsLangSubMenuOpen(false);
+                        onOpenBugsPage();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <Bug className="w-4 h-4 text-emerald-400" />
+                      <span>{pickLang(currentLang, "Báo lỗi & Phản hồi DEV", "Bug Tracker & DEV", "缺陷反馈中心")}</span>
+                    </button>
+                  )}
 
                   {onOpenRules && (
                     <button

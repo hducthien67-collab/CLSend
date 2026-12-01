@@ -41,7 +41,8 @@ import {
   Ban,
   Unlock,
   Languages,
-  Bell
+  Bell,
+  Bug
 } from 'lucide-react';
 import { LoginSession } from '../types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../../utils/device';
@@ -76,6 +77,7 @@ export interface MobileSettingsViewProps {
   onOpenDevConsole?: () => void;
   onOpenDevPage?: () => void;
   onOpenAchievementsPage?: () => void;
+  onOpenBugsPage?: () => void;
   basePage?: string;
   initialScreen?: string;
   initialBadgePickerOpen?: boolean;
@@ -110,6 +112,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   onOpenDevConsole,
   onOpenDevPage,
   onOpenAchievementsPage,
+  onOpenBugsPage,
   basePage = 'send',
   initialScreen,
   initialBadgePickerOpen = false,
@@ -1095,8 +1098,35 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                 </div>
               </div>
 
-              {/* Group 4: Community Rules & DEV Tools */}
+              {/* Group 4: Bug Tracker, Community Rules & DEV Tools */}
               <div className="rounded-2xl bg-slate-900/90 border border-slate-800 divide-y divide-slate-800/80 overflow-hidden">
+                {onOpenBugsPage && (
+                  <button
+                    id="mobile-settings-bugs-btn"
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenBugsPage();
+                    }}
+                    className="w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center shrink-0">
+                        <Bug className="w-4 h-4 text-emerald-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white">
+                          {pick('Báo lỗi & Phản hồi DEV', 'Bug Tracker & DEV Feedback', '缺陷反馈与开发者回应')}
+                        </div>
+                        <div className="text-xs text-slate-400 truncate">
+                          {pick('Theo dõi tiến độ sửa lỗi và gửi báo cáo mới', 'Track bug fixes and submit reports', '追踪修复进度并提交反馈')}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                  </button>
+                )}
+
                 {onOpenRules && (
                   <button
                     type="button"

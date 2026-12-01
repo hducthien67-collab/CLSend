@@ -26,8 +26,14 @@ export function normalizePhoneNumber(phone?: string | null): string {
   if (!phone) return '';
   let cleaned = phone.trim().replace(/[\s\-().]/g, '');
   if (!cleaned) return '';
-  // Normalize common Vietnamese local format 0xxxxxxxxx -> +84xxxxxxxxx
-  if (/^0\d{8,10}$/.test(cleaned)) {
+  // Normalize 00 international prefix -> +
+  if (/^00[1-9]\d{6,14}$/.test(cleaned)) {
+    cleaned = '+' + cleaned.slice(2);
+  }
+  // Normalize common Vietnamese formats: 0xxxxxxxxx / 84xxxxxxxxx / +840xxxxxxxxx -> +84xxxxxxxxx
+  if (/^\+840\d{8,10}$/.test(cleaned)) {
+    cleaned = '+84' + cleaned.slice(4);
+  } else if (/^0\d{8,10}$/.test(cleaned)) {
     cleaned = '+84' + cleaned.slice(1);
   } else if (/^84\d{8,10}$/.test(cleaned)) {
     cleaned = '+' + cleaned;
@@ -35,7 +41,7 @@ export function normalizePhoneNumber(phone?: string | null): string {
     cleaned = '+' + cleaned.slice(2);
   }
   const digitsOnly = cleaned.replace(/\D/g, '');
-  if (digitsOnly.length < 7) return '';
+  if (digitsOnly.length < 7 || digitsOnly.length > 15) return '';
   return cleaned.startsWith('+') ? `+${digitsOnly}` : digitsOnly;
 }
 

@@ -7,7 +7,8 @@ import {
   Smartphone,
   Monitor,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  Bug
 } from 'lucide-react';
 import { CloudSendLogo } from './CloudSendLogo';
 import { SilkFabricBackground } from './SilkFabricBackground';
@@ -17,6 +18,7 @@ interface LandingPageProps {
   onEnterApp: () => void;
   onOpenDownload: (initialTab?: 'mobile' | 'pc') => void;
   onOpenRules?: () => void;
+  onOpenBugsPage?: () => void;
   isLoggedIn?: boolean;
   deferredPrompt?: any;
 }
@@ -25,6 +27,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onEnterApp, 
   onOpenDownload,
   onOpenRules,
+  onOpenBugsPage,
   isLoggedIn = false,
   deferredPrompt
 }) => {
@@ -77,7 +80,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           {/* Clean Trimmed-Down Navigation Links */}
-          <nav className="flex items-center gap-3.5 sm:gap-6 text-xs sm:text-sm font-semibold">
+          <nav className="flex items-center gap-3.5 sm:gap-5 text-xs sm:text-sm font-semibold">
+            {onOpenBugsPage && (
+              <a
+                href="/?page=bugs"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenBugsPage();
+                }}
+                className="text-slate-300 hover:text-emerald-400 tracking-wide transition-colors uppercase cursor-pointer hidden md:inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Bug className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{pick('Báo lỗi & DEV', 'Bugs & DEV', '缺陷反馈')}</span>
+              </a>
+            )}
+
             {onOpenRules && (
               <a
                 href="/?page=rules"
@@ -85,7 +102,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   e.preventDefault();
                   onOpenRules();
                 }}
-                className="text-slate-300 hover:text-emerald-400 tracking-wide transition-colors uppercase cursor-pointer hidden sm:inline-flex items-center gap-1.5"
+                className="text-slate-300 hover:text-emerald-400 tracking-wide transition-colors uppercase cursor-pointer hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                 <span>{pick('Chính Sách Bảo Mật & Điều Khoản', 'Privacy Policy & Terms', '隐私政策与条款')}</span>
@@ -360,6 +377,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {pickLang(currentLang, 'Chính sách Bảo mật & Điều khoản sử dụng', 'Privacy Policy & Terms of Service', '隐私政策与服务条款')}
             </a>
           )}
+          <span className="mx-2 text-slate-700">•</span>
+          <a
+            href="/?page=bugs"
+            onClick={
+              onOpenBugsPage
+                ? (e) => {
+                    e.preventDefault();
+                    onOpenBugsPage();
+                  }
+                : undefined
+            }
+            className="text-slate-300 hover:text-emerald-400 hover:underline cursor-pointer font-medium"
+          >
+            {pickLang(currentLang, 'Báo lỗi & Phản hồi DEV', 'Bug Tracker & DEV Feedback', '缺陷反馈与开发者回应')}
+          </a>
           <span className="mx-2 text-slate-700">•</span>
           <a href="/privacy.html" className="text-slate-400 hover:text-emerald-400 hover:underline font-medium">
             Privacy Policy (HTML)

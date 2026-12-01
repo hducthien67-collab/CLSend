@@ -346,3 +346,49 @@ export interface ContentReport {
   resolution?: string;
   resolvedAt?: string;
 }
+
+export type BugReportStatus = 'open' | 'investigating' | 'in_progress' | 'resolved' | 'wontfix';
+export type BugReportSeverity = 'critical' | 'high' | 'medium' | 'low';
+export type BugReportCategory = 'transfer' | 'chat' | 'drive' | 'ui' | 'notification' | 'performance' | 'other';
+
+export interface BugReportComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'user' | 'dev';
+  text: string;
+  createdAt: string;
+}
+
+export interface BugReport {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  stepsToReproduce?: string;
+  category: BugReportCategory;
+  severity: BugReportSeverity;
+  status: BugReportStatus;
+  reporterUid: string;
+  reporterName: string;
+  reporterAvatarUrl?: string;
+  reporterAvatarColor?: string;
+  reporterDevice?: string;
+  environment?: string;
+  appVersion?: string;
+  errorLog?: string;
+  screenshotUrl?: string;
+  upvoterIds: string[];
+  isPinned?: boolean;
+  fixedVersion?: string;
+  devResponse?: {
+    text: string;
+    responderName: string;
+    updatedAt: string;
+  } | null;
+  comments: BugReportComment[];
+  createdAt: string;
+  updatedAt: string;
+  isDemoSeed?: boolean;
+}
+

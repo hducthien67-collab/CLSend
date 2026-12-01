@@ -28,6 +28,7 @@ interface MobileLayoutProps {
   settingsInitialTab?: string;
   settingsBadgeOpen?: boolean;
   onOpenAchievementsPage?: () => void;
+  onOpenBugsPage?: () => void;
   onToggleViewMode: () => void;
   onOpenRules: () => void;
   onOpenDevConsole?: () => void;
@@ -46,6 +47,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
   settingsInitialTab,
   settingsBadgeOpen,
   onOpenAchievementsPage,
+  onOpenBugsPage,
   onToggleViewMode,
   onOpenRules,
   onOpenDevConsole,
@@ -229,6 +231,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
             window.location.reload();
           })}
           onOpenAchievementsPage={onOpenAchievementsPage}
+          onOpenBugsPage={onOpenBugsPage}
           basePage={activeTab}
           initialTab={settingsInitialTab}
           initialBadgePickerOpen={settingsBadgeOpen}

@@ -160,6 +160,38 @@
         "createdAt": { "type": "string" }
       },
       "required": ["uid", "email", "passwordHash", "displayName", "createdAt"]
+    },
+    "BugReport": {
+      "title": "BugReport",
+      "description": "User-submitted bug report with community upvotes, comments, and official developer responses",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "stepsToReproduce": { "type": "string" },
+        "category": { "type": "string" },
+        "severity": { "type": "string" },
+        "status": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reporterAvatarUrl": { "type": "string" },
+        "reporterAvatarColor": { "type": "string" },
+        "reporterDevice": { "type": "string" },
+        "environment": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "errorLog": { "type": "string" },
+        "screenshotUrl": { "type": "string" },
+        "upvoterIds": { "type": "array" },
+        "isPinned": { "type": "boolean" },
+        "fixedVersion": { "type": "string" },
+        "devResponse": { "type": "object" },
+        "comments": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "code", "title", "description", "category", "severity", "status", "reporterUid", "reporterName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -194,6 +226,10 @@
     "/user_gifs/{gifId}": {
       "schema": { "type": "object" },
       "description": "User uploaded GIF shelf for instant chat sending"
+    },
+    "/bug_reports/{bugId}": {
+      "schema": { "$ref": "#/entities/BugReport" },
+      "description": "User bug reports, upvotes, comments, and official developer responses"
     }
   }
 }

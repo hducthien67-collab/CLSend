@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { Component, ErrorInfo, ReactNode, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
@@ -6,14 +6,68 @@ import { registerSW } from 'virtual:pwa-register';
 
 const SW_RELOAD_GUARD_KEY = 'clsend_sw_auto_reload_at';
 
-function triggerDebouncedAppReload() {
-  if (typeof window === 'undefined') return;
+function triggerDebouncedAppReload(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
     const last = Number(sessionStorage.getItem(SW_RELOAD_GUARD_KEY) || 0);
-    if (Date.now() - last < 8000) return;
+    if (Date.now() - last < 8000) return false;
     sessionStorage.setItem(SW_RELOAD_GUARD_KEY, String(Date.now()));
   } catch {}
   window.location.reload();
+  return true;
+}
+
+function isStaleChunkOrReactMismatchError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    msg.includes('Invalid hook call') ||
+    /Cannot read properties of null \(reading ['"]use[A-Z]/.test(msg) ||
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    msg.includes('Loading chunk')
+  );
+}
+
+class RootErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected error' };
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    if (isStaleChunkOrReactMismatchError(error)) {
+      triggerDebouncedAppReload();
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#020617] text-slate-100 flex items-center justify-center p-6">
+          <div className="max-w-sm w-full rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4">
+            <p className="text-sm font-semibold text-white">
+              Phiên ứng dụng vừa được cập nhật
+            </p>
+            <p className="text-xs text-slate-400">
+              Vui lòng tải lại trang để đồng bộ phiên bản mới nhất.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              Tải lại trang
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 if (typeof window !== 'undefined') {
@@ -61,7 +115,9 @@ registerSW({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
   </StrictMode>,
 );
 

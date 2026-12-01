@@ -69,6 +69,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Community Bug Reports & Official Developer Feedback Tracker
+    match /bug_reports/{bugId} {
+      allow read, write: if true;
+    }
+
     // Universal catch-all for testing and any auxiliary collections/subcollections
     match /{document=**} {
       allow read, write: if true;

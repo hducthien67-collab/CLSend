@@ -977,6 +977,12 @@ function MainApp() {
     setIsDatastorePage(true);
   }, []);
 
+  const handleCopyTransferNoticeText = React.useCallback((text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedNoticeText(true);
+    setTimeout(() => setCopiedNoticeText(false), 2000);
+  }, []);
+
   // Dedicated Datastore Page Mode (Direct Datastore Web Interface)
   const [isDatastorePage, setIsDatastorePage] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -1498,12 +1504,6 @@ function MainApp() {
       />
     );
   }
-
-  const handleCopyTransferNoticeText = React.useCallback((text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedNoticeText(true);
-    setTimeout(() => setCopiedNoticeText(false), 2000);
-  }, []);
 
   // Render Dedicated Mobile Native Layout if in Mobile mode
   if (isMobileMode) {

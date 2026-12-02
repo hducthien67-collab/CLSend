@@ -301,6 +301,18 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
     return list;
   }, [room.members]);
 
+  const roomTranslation = prefs.roomTranslationByRoom?.[room.id];
+  const isRoomTranslationEnabled = Boolean(roomTranslation?.enabled);
+  const effectiveRoomTranslationLang = normalizeLanguageCode(roomTranslation?.targetLang || messageLang);
+  const activeRoomTranslationLangObj = useMemo(
+    () => languages.find((l) => l.code === effectiveRoomTranslationLang) || languages[0],
+    [languages, effectiveRoomTranslationLang]
+  );
+  const defaultMessageLangObj = useMemo(
+    () => languages.find((l) => l.code === messageLang) || languages[0],
+    [languages, messageLang]
+  );
+
   if (!isOpen) return null;
 
   const isMuted = prefs.mutedRoomIds.includes(room.id);
@@ -696,18 +708,6 @@ export const RoomDetailsModal: React.FC<RoomDetailsModalProps> = ({
     : isOfficial
     ? getAnnouncementRoomTitle(currentLang)
     : roomName || room.name;
-
-  const roomTranslation = prefs.roomTranslationByRoom?.[room.id];
-  const isRoomTranslationEnabled = Boolean(roomTranslation?.enabled);
-  const effectiveRoomTranslationLang = normalizeLanguageCode(roomTranslation?.targetLang || messageLang);
-  const activeRoomTranslationLangObj = useMemo(
-    () => languages.find((l) => l.code === effectiveRoomTranslationLang) || languages[0],
-    [languages, effectiveRoomTranslationLang]
-  );
-  const defaultMessageLangObj = useMemo(
-    () => languages.find((l) => l.code === messageLang) || languages[0],
-    [languages, messageLang]
-  );
 
   const subViewTitle = (() => {
     switch (subView) {

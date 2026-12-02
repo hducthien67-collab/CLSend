@@ -1,6 +1,41 @@
 {
   "version": 2,
+  "redirects": [
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.clsend.vercel.app"
+        }
+      ],
+      "destination": "https://clsend.vercel.app/$1",
+      "permanent": true
+    }
+  ],
   "headers": [
+    {
+      "source": "/(favicon\\.ico|favicon-.*\\.png|favicon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png|maskable-icon-.*\\.png)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ]
+    },
+    {
+      "source": "/(robots\\.txt|sitemap\\.xml)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, must-revalidate"
+        }
+      ]
+    },
     {
       "source": "/sw.js",
       "headers": [

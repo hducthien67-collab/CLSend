@@ -48,19 +48,28 @@
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <meta name="theme-color" content="#020617" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261201" />
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=20261201" />
-    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png?v=20261201" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=20261201" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png?v=20261201" />
-    <link rel="shortcut icon" href="/favicon.ico?v=20261201" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261201" />
-    <title>ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến</title>
-    <meta name="description" content="ClSend - Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
-    <meta name="keywords" content="clsend, ClSend, clsend web, truyền tệp siêu tốc, chia sẻ tệp, gửi file qua mạng, phòng chat trực tuyến, chuyển file không dây, gửi ảnh chất lượng cao" />
+    <meta http-equiv="content-language" content="vi" />
+
+    <!-- Favicons & App Icons (ICO + Raster PNG first for Cốc Cốc, Google & Bing bots; SVG last) -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <title>ClSend - Truyền Tệp Siêu Tốc &amp; Phòng Chat Trực Tuyến</title>
+    <meta name="description" content="ClSend giúp truyền tệp siêu tốc, gửi ảnh và video giữ nguyên chất lượng gốc, trò chuyện phòng chat thời gian thực đa thiết bị an toàn." />
+    <meta name="keywords" content="clsend, ClSend, clsend web, truyền tệp siêu tốc, chia sẻ tệp, gửi file qua mạng, gửi ảnh không nén, phòng chat trực tuyến, chuyển file không dây" />
     <meta name="author" content="ClSend" />
     <meta name="google-site-verification" content="YDjVfvns8XPW8DzeNC2VDfsVPtzAEPLoWBkccnmM-fk" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="coccoc" content="index, follow" />
+
     <!-- High-Performance DNS Prefetch & Preconnect Hints -->
     <meta http-equiv="x-dns-prefetch-control" content="on" />
     <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
@@ -70,6 +79,9 @@
     <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin />
     <link rel="dns-prefetch" href="https://securetoken.googleapis.com" />
     <link rel="canonical" href="https://clsend.vercel.app/" />
+    <link rel="alternate" hreflang="vi" href="https://clsend.vercel.app/" />
+    <link rel="alternate" hreflang="x-default" href="https://clsend.vercel.app/" />
+    <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
 
     <!-- Mobile Web App Capable -->
     <meta name="mobile-web-app-capable" content="yes" />
@@ -78,24 +90,27 @@
     <meta name="apple-mobile-web-app-title" content="ClSend" />
     <meta name="application-name" content="ClSend" />
     
-    <!-- Open Graph / Facebook Social Cards -->
+    <!-- Open Graph / Facebook / Zalo / Cốc Cốc Social Cards -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="ClSend" />
     <meta property="og:url" content="https://clsend.vercel.app/" />
-    <meta property="og:title" content="ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến" />
-    <meta property="og:description" content="Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
+    <meta property="og:title" content="ClSend - Truyền Tệp Siêu Tốc &amp; Phòng Chat Trực Tuyến" />
+    <meta property="og:description" content="ClSend giúp truyền tệp siêu tốc, gửi ảnh và video giữ nguyên chất lượng gốc, trò chuyện phòng chat thời gian thực đa thiết bị an toàn." />
     <meta property="og:locale" content="vi_VN" />
-    <meta property="og:image" content="https://clsend.vercel.app/pwa-512x512.png?v=20261201" />
+    <meta property="og:image" content="https://clsend.vercel.app/pwa-512x512.png" />
+    <meta property="og:image:secure_url" content="https://clsend.vercel.app/pwa-512x512.png" />
+    <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="512" />
     <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="Logo ứng dụng truyền tệp và phòng chat ClSend" />
     
     <!-- Twitter Cards -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến" />
-    <meta name="twitter:description" content="Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao." />
-    <meta name="twitter:image" content="https://clsend.vercel.app/pwa-512x512.png?v=20261201" />
+    <meta name="twitter:title" content="ClSend - Truyền Tệp Siêu Tốc &amp; Phòng Chat Trực Tuyến" />
+    <meta name="twitter:description" content="ClSend giúp truyền tệp siêu tốc, gửi ảnh và video giữ nguyên chất lượng gốc, trò chuyện phòng chat thời gian thực đa thiết bị an toàn." />
+    <meta name="twitter:image" content="https://clsend.vercel.app/pwa-512x512.png" />
 
-    <!-- Schema.org Structured Data (Organization + WebSite + WebApplication) -->
+    <!-- Schema.org Structured Data (Organization + WebSite + WebApplication + FAQPage) -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -107,7 +122,7 @@
           "url": "https://clsend.vercel.app/",
           "logo": {
             "@type": "ImageObject",
-            "url": "https://clsend.vercel.app/pwa-512x512.png?v=20261201",
+            "url": "https://clsend.vercel.app/pwa-512x512.png",
             "width": 512,
             "height": 512
           }
@@ -116,12 +131,12 @@
           "@type": "WebSite",
           "@id": "https://clsend.vercel.app/#website",
           "name": "ClSend",
-          "alternateName": ["ClSend Transfer", "ClSend Relay", "ClSend Web"],
+          "alternateName": ["ClSend Web", "ClSend Transfer", "ClSend App"],
           "url": "https://clsend.vercel.app/",
           "publisher": {
             "@id": "https://clsend.vercel.app/#organization"
           },
-          "description": "Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị phong cách tối giản, an toàn và bảo mật cao.",
+          "description": "ClSend giúp truyền tệp siêu tốc, gửi ảnh và video giữ nguyên chất lượng gốc, trò chuyện phòng chat thời gian thực đa thiết bị an toàn.",
           "inLanguage": "vi"
         },
         {
@@ -130,22 +145,52 @@
           "name": "ClSend",
           "alternateName": ["ClSend Transfer", "ClSend Relay"],
           "url": "https://clsend.vercel.app/",
-          "image": "https://clsend.vercel.app/pwa-512x512.png?v=20261201",
+          "image": "https://clsend.vercel.app/pwa-512x512.png",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "All, Android, iOS, Windows, macOS, Linux",
           "description": "Nền tảng truyền tệp siêu tốc & phòng trò chuyện tức thì đa thiết bị.",
           "inLanguage": "vi",
           "featureList": [
-            "Truyền và nhận tệp tin tức thì với tốc độ cao",
+            "Truyền và nhận tệp tin tức thì với tốc độ cao giữa điện thoại và máy tính",
             "Phòng chat trực tuyến thời gian thực mã hóa an toàn",
             "Hỗ trợ gửi hình ảnh & video chất lượng gốc không nén suy hao",
-            "Tự động tương thích DPI trên điện thoại di động và máy tính"
+            "Kho lưu trữ Cloud Drive cá nhân và hệ thống thành tựu người dùng"
           ],
           "offers": {
             "@type": "Offer",
             "price": "0",
             "priceCurrency": "VND"
           }
+        },
+        {
+          "@type": "FAQPage",
+          "@id": "https://clsend.vercel.app/#faq",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "ClSend là gì và hỗ trợ những thiết bị nào?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "ClSend là nền tảng web truyền tệp siêu tốc và phòng chat trực tuyến miễn phí hoạt động trực tiếp trên trình duyệt máy tính (Windows, macOS, Linux, Cốc Cốc, Chrome) và điện thoại (Android, iOS) mà không cần cài đặt phức tạp."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Gửi ảnh và video qua ClSend có bị giảm chất lượng không?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Không. ClSend hỗ trợ truyền tệp, hình ảnh và video ở chất lượng nguyên gốc, không nén suy hao độ phân giải."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Làm sao để gửi và nhận tệp nhanh giữa hai thiết bị trên ClSend?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Bạn chỉ cần chọn tệp ở mục Gửi tệp để nhận mã truyền tải hoặc mã QR, sau đó nhập mã trên thiết bị còn lại tại mục Nhận tệp để tải về ngay lập tức."
+              }
+            }
+          ]
         }
       ]
     }
@@ -154,16 +199,42 @@
   <body class="bg-slate-950 text-slate-100 antialiased overflow-x-hidden w-full min-h-screen">
     <div id="root"></div>
     <noscript>
-      <div style="max-width:760px;margin:40px auto;padding:24px;font-family:sans-serif;color:#e2e8f0">
-        <h1>ClSend - Truyền Tệp Siêu Tốc &amp; Phòng Chat Trực Tuyến</h1>
-        <p>
-          ClSend là nền tảng chia sẻ tệp tin và trò chuyện đa thiết bị. Khi đăng nhập bằng Google, ClSend chỉ thu thập tên hiển thị, email và ảnh đại diện để xác thực tài khoản và đồng bộ phòng chat/tệp tin theo yêu cầu của bạn, không bán hoặc chia sẻ dữ liệu cho bên thứ ba.
-        </p>
-        <p>
-          <a href="/?page=rules" style="color:#34d399">Chính sách Bảo mật &amp; Điều khoản Sử dụng (?page=rules)</a> |
-          <a href="/privacy.html" style="color:#34d399">Privacy Policy (HTML)</a>
-        </p>
-      </div>
+      <main style="max-width:860px;margin:40px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#e2e8f0;line-height:1.65">
+        <header>
+          <img src="/pwa-192x192.png" alt="Logo ClSend" width="64" height="64" style="border-radius:16px" />
+          <h1>ClSend - Truyền Tệp Siêu Tốc &amp; Phòng Chat Trực Tuyến</h1>
+          <p>
+            ClSend là nền tảng truyền tệp siêu tốc, gửi ảnh và video giữ nguyên chất lượng gốc và phòng trò chuyện trực tuyến đa thiết bị phong cách tối giản, an toàn và bảo mật cao.
+          </p>
+        </header>
+        <section>
+          <h2>Tính năng nổi bật của ClSend</h2>
+          <ul>
+            <li><strong>Truyền tệp siêu tốc đa thiết bị:</strong> Gửi và nhận file giữa máy tính Windows, macOS và điện thoại Android, iOS chỉ bằng mã chia sẻ hoặc quét mã QR.</li>
+            <li><strong>Giữ nguyên chất lượng gốc:</strong> Gửi hình ảnh, tài liệu và video không bị nén giảm độ phân giải.</li>
+            <li><strong>Phòng chat trực tuyến thời gian thực:</strong> Nhắn tin nhóm, nhắn tin riêng tư, chia sẻ tệp, dịch tin nhắn đa ngôn ngữ và ghép phòng bằng mã mời.</li>
+            <li><strong>Kho lưu trữ Cloud Drive &amp; Thành tựu:</strong> Đồng bộ tệp tin cá nhân an toàn, hỗ trợ PWA cài đặt nhanh trên điện thoại và máy tính.</li>
+          </ul>
+        </section>
+        <section>
+          <h2>Câu hỏi thường gặp về ClSend</h2>
+          <h3>ClSend có miễn phí không?</h3>
+          <p>Có, ClSend cung cấp miễn phí các tính năng gửi tệp nhanh, nhận tệp và trò chuyện trực tuyến trên nền tảng web.</p>
+          <h3>Dữ liệu và quyền riêng tư được bảo vệ như thế nào?</h3>
+          <p>Khi đăng nhập bằng Google, ClSend chỉ sử dụng tên hiển thị, email và ảnh đại diện để xác thực tài khoản và đồng bộ theo yêu cầu của bạn, không bán hoặc chia sẻ dữ liệu cho bên thứ ba.</p>
+        </section>
+        <nav aria-label="Điều hướng chính">
+          <p>
+            <a href="/?page=landing" style="color:#34d399">Trang giới thiệu ClSend</a> |
+            <a href="/?page=send" style="color:#34d399">Gửi tệp nhanh</a> |
+            <a href="/?page=receive" style="color:#34d399">Nhận tệp bằng mã</a> |
+            <a href="/?page=bugs" style="color:#34d399">Báo lỗi &amp; Phản hồi Dev</a> |
+            <a href="/?page=achievements" style="color:#34d399">Thành tựu ClSend</a> |
+            <a href="/?page=rules" style="color:#34d399">Điều khoản &amp; Bảo mật</a> |
+            <a href="/privacy.html" style="color:#34d399">Privacy Policy</a>
+          </p>
+        </nav>
+      </main>
     </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>

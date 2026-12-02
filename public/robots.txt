@@ -1,4 +1,13 @@
-# Robots.txt for CloudSend
+# Robots.txt for ClSend
+User-agent: coccocbot-web
+Allow: /
+
+User-agent: coccocbot-image
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
 User-agent: *
 Allow: /
 Disallow: /?page=datastore

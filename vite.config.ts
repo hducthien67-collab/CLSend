@@ -14,7 +14,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'script',
-        includeAssets: ['favicon.ico', 'favicon.svg', 'favicon-48x48.png', 'favicon-96x96.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'maskable-icon-512x512.png', 'manifest.json'],
+        includeAssets: ['favicon.ico', 'favicon.svg', 'favicon-16x16.png', 'favicon-32x32.png', 'favicon-48x48.png', 'favicon-96x96.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'maskable-icon-512x512.png', 'manifest.json'],
         manifest: {
           id: '/',
           name: 'ClSend - Truyền Tệp Siêu Tốc & Chat Trực Tuyến',
@@ -109,7 +109,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           globIgnores: ['**/assets/aistudio/**', '**/uploads/**', '**/screenshot-*.png', '**/*.zip', '**/*.txt', '**/*.map'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/download\//, /^\/auth-success/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/download\//, /^\/auth-success/, /^\/robots\.txt$/, /^\/sitemap\.xml$/, /^\/privacy\.html$/, /^\/favicon\.ico$/],
           runtimeCaching: [
             {
               urlPattern: ({ url, sameOrigin }) =>

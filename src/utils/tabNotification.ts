@@ -10,10 +10,12 @@
 import { pickActiveLang } from '../context/LanguageContext';
 
 let originalTitle = typeof document !== 'undefined' ? document.title : pickActiveLang('ClSend - Truyền Tệp Siêu Tốc & Phòng Chat Trực Tuyến', 'ClSend - Super-Fast File Transfer & Online Chat', 'ClSend - 超高速文件传输与在线聊天');
-let originalFaviconHref = '/favicon.svg';
+let originalFaviconHref = '/favicon-96x96.png';
 let cachedBaseFaviconImage: HTMLImageElement | null = null;
 let isImageLoading = false;
 let currentBadgeCount = 0;
+let hasActiveBadgeIcon = false;
+let originalIconSnapshots: Array<{ href: string; type: string; sizes: string; rel: string }> | null = null;
 
 type UnreadCountListener = (updater: (prev: number) => number) => void;
 let unreadCountListeners: Set<UnreadCountListener> = new Set();
@@ -35,7 +37,7 @@ export function triggerIncomingChatMessageNotification(amount: number = 1) {
   });
 }
 
-// Preload the base favicon SVG image so rendering to canvas is immediate
+// Preload a raster PNG favicon so rendering badge onto canvas is crisp and lossless
 function preloadBaseFavicon() {
   if (typeof window === 'undefined' || cachedBaseFaviconImage || isImageLoading) return;
   isImageLoading = true;
@@ -55,18 +57,18 @@ function preloadBaseFavicon() {
 }
 
 if (typeof window !== 'undefined') {
-  // Capture initial title if already rendered
   if (document.title && !document.title.startsWith('(')) {
     originalTitle = document.title;
   }
-  
-  // Find initial favicon href
-  const initialLink = document.querySelector<HTMLLinkElement>("link[rel*='icon']");
-  if (initialLink && initialLink.href) {
-    originalFaviconHref = initialLink.getAttribute('href') || '/favicon.svg';
+
+  const pngLink =
+    document.querySelector<HTMLLinkElement>("link[rel='icon'][type='image/png'][sizes='96x96']") ||
+    document.querySelector<HTMLLinkElement>("link[rel='icon'][type='image/png'][sizes='48x48']") ||
+    document.querySelector<HTMLLinkElement>("link[rel='icon'][type='image/png']");
+  if (pngLink) {
+    originalFaviconHref = pngLink.getAttribute('href') || '/favicon-96x96.png';
   }
 
-  // Preload image
   preloadBaseFavicon();
 }
 
@@ -168,14 +170,45 @@ function createBadgedFaviconDataUrl(count: number): string | null {
   return canvas.toDataURL('image/png');
 }
 
+function captureOriginalIconSnapshots() {
+  if (typeof document === 'undefined' || originalIconSnapshots !== null) return;
+  const existingLinks = Array.from(document.querySelectorAll<HTMLLinkElement>("link[rel='icon'], link[rel='shortcut icon']"));
+  originalIconSnapshots = existingLinks.map((link) => ({
+    rel: link.getAttribute('rel') || 'icon',
+    type: link.getAttribute('type') || '',
+    sizes: link.getAttribute('sizes') || '',
+    href: link.getAttribute('href') || '/favicon.ico',
+  }));
+}
+
+function restoreOriginalFaviconLinks() {
+  if (typeof document === 'undefined' || !hasActiveBadgeIcon) return;
+  const head = document.head || document.getElementsByTagName('head')[0];
+  const existingLinks = document.querySelectorAll<HTMLLinkElement>("link[rel='icon'], link[rel='shortcut icon']");
+  existingLinks.forEach((link) => link.parentNode?.removeChild(link));
+
+  if (originalIconSnapshots && originalIconSnapshots.length > 0) {
+    originalIconSnapshots.forEach((snap) => {
+      const link = document.createElement('link');
+      link.rel = snap.rel;
+      if (snap.type) link.type = snap.type;
+      if (snap.sizes) link.setAttribute('sizes', snap.sizes);
+      link.href = snap.href;
+      head.appendChild(link);
+    });
+  }
+  hasActiveBadgeIcon = false;
+}
+
 /**
- * Updates or replaces the <link rel="icon"> tags in <head>
+ * Updates or replaces the <link rel="icon"> tags in <head> when showing a badge
  */
 function updateFaviconLink(href: string, type: string) {
   if (typeof document === 'undefined') return;
+  captureOriginalIconSnapshots();
 
   const head = document.head || document.getElementsByTagName('head')[0];
-  const existingLinks = document.querySelectorAll<HTMLLinkElement>("link[rel*='icon']");
+  const existingLinks = document.querySelectorAll<HTMLLinkElement>("link[rel='icon'], link[rel='shortcut icon']");
 
   if (existingLinks.length > 0) {
     existingLinks.forEach((link) => {
@@ -191,11 +224,12 @@ function updateFaviconLink(href: string, type: string) {
     newLink.href = href;
     head.appendChild(newLink);
   }
+  hasActiveBadgeIcon = true;
 }
 
 function applyBadgeToFavicon(count: number) {
   if (count <= 0) {
-    updateFaviconLink(originalFaviconHref, 'image/svg+xml');
+    restoreOriginalFaviconLinks();
     return;
   }
 

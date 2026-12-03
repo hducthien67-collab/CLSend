@@ -97,9 +97,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     logout,
     changePassword,
     updateDisplayName,
-    linkEmail,
     linkPhoneNumber,
-    linkWithGoogleAccount,
     sendEmailVerificationCode,
     verifyEmailCodeAndLink,
     getLoginSessions,
@@ -215,7 +213,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [displayNameSuccess, setDisplayNameSuccess] = useState<string | null>(null);
   const [displayNameError, setDisplayNameError] = useState<string | null>(null);
 
-  // Gmail Verification & Linking
+  // Gmail OTP Verification & Linking
+  const isSocialOnlyAccount = Boolean(
+    !userProfile?.username &&
+      auth.currentUser?.providerData?.some(
+        (p: any) => p.providerId === 'google.com' || p.providerId === 'facebook.com' || p.providerId === 'github.com'
+      )
+  );
   const isGoogleUser = Boolean(
     auth.currentUser?.providerData?.some((p: any) => p.providerId === 'google.com')
   );
@@ -229,10 +233,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [otpExpiresTimestamp, setOtpExpiresTimestamp] = useState<number | null>(null);
   const [otpTimeLeftSeconds, setOtpTimeLeftSeconds] = useState<number>(0);
   const [isOtpExpired, setIsOtpExpired] = useState(false);
+  const [otpServerNote, setOtpServerNote] = useState<string | null>(null);
+  const [otpBackupCode, setOtpBackupCode] = useState<string | null>(null);
   const [isEditingLinkedEmail, setIsEditingLinkedEmail] = useState(false);
   const [linkEmailSuccess, setLinkEmailSuccess] = useState<string | null>(null);
   const [linkEmailError, setLinkEmailError] = useState<string | null>(null);
-  const [isLinkingEmailDirect, setIsLinkingEmailDirect] = useState(false);
 
   // Phone Number Linking
   const currentLinkedPhone = userProfile?.phone || userProfile?.linkedPhone || userProfile?.phoneNumber || currentUser?.phone || '';
@@ -282,6 +287,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPhoneInput(currentLinkedPhone);
       setLinkEmailError(null);
       setLinkEmailSuccess(null);
+      setOtpServerNote(null);
+      setOtpBackupCode(null);
+      setIsOtpSent(false);
+      setOtpCodeInput('');
+      setOtpExpiresTimestamp(null);
+      setIsOtpExpired(false);
+      setIsEditingLinkedEmail(false);
       setPhoneLinkError(null);
       setPhoneLinkSuccess(null);
       setMediaError(null);
@@ -532,38 +544,77 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleLinkEmailSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendEmailOtp = async () => {
     setLinkEmailError(null);
     setLinkEmailSuccess(null);
-    setIsLinkingEmailDirect(true);
+    setIsSendingOtp(true);
     try {
-      await linkEmail(linkEmailInput);
-      setLinkEmailSuccess(pick('Đã liên kết Email {val} thành công!', 'Linked Email {val} successfully!', '已成功绑定邮箱 {val}！').replace('{val}', linkEmailInput.trim().toLowerCase()));
-      setTimeout(() => setLinkEmailSuccess(null), 4000);
+      const res = await sendEmailVerificationCode(linkEmailInput);
+      setIsOtpSent(true);
+      setOtpCodeInput('');
+      setOtpExpiresTimestamp(res.expiresTimestamp);
+      setOtpTimeLeftSeconds(Math.max(0, Math.floor((res.expiresTimestamp - Date.now()) / 1000)));
+      setIsOtpExpired(false);
+      if (res.isRealSmtp) {
+        setOtpServerNote(null);
+        setOtpBackupCode(null);
+      } else {
+        setOtpServerNote(
+          res.serverMessage ||
+            pick(
+              'Hệ thống đã tạo mã xác thực OTP 6 chữ số (hiệu lực 15 phút).',
+              'Generated a 6-digit OTP verification code (valid for 15 minutes).',
+              '已生成 6 位 OTP 验证码（有效期 15 分钟）。'
+            )
+        );
+        setOtpBackupCode(res.code);
+      }
     } catch (err: any) {
-      setLinkEmailError(err?.message || pick('Không thể liên kết Email.', 'Unable to link email.', '无法绑定邮箱。'));
+      setLinkEmailError(err?.message || pick('Không thể gửi mã OTP.', 'Could not send OTP code.', '无法发送 OTP 验证码。'));
     } finally {
-      setIsLinkingEmailDirect(false);
+      setIsSendingOtp(false);
     }
   };
 
-  const handleLinkGoogleSubmit = async () => {
+  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
     setLinkEmailError(null);
     setLinkEmailSuccess(null);
-    setIsLinkingEmailDirect(true);
+    setIsVerifyingOtp(true);
     try {
-      const res = await linkWithGoogleAccount();
-      if (res?.email) {
-        setLinkEmailInput(res.email);
-        setLinkEmailSuccess(pick('Đã đồng bộ Google ({val}) thành công!', 'Synced Google ({val}) successfully!', '已成功同步 Google ({val})！').replace('{val}', res.email));
-        setTimeout(() => setLinkEmailSuccess(null), 4000);
-      }
+      await verifyEmailCodeAndLink(linkEmailInput, otpCodeInput);
+      setIsOtpSent(false);
+      setOtpCodeInput('');
+      setOtpExpiresTimestamp(null);
+      setIsOtpExpired(false);
+      setOtpServerNote(null);
+      setOtpBackupCode(null);
+      setIsEditingLinkedEmail(false);
+      setLinkEmailSuccess(
+        pick('Xác thực OTP và liên kết Email {val} thành công!', 'Verified OTP and linked {val} successfully!', 'OTP 验证并绑定邮箱 {val} 成功！').replace(
+          '{val}',
+          linkEmailInput.trim().toLowerCase()
+        )
+      );
+      setTimeout(() => setLinkEmailSuccess(null), 5000);
     } catch (err: any) {
-      setLinkEmailError(err?.message || pick('Không thể liên kết Google.', 'Unable to link Google account.', '无法绑定 Google 账号。'));
+      if (err?.code === 'OTP_EXPIRED') {
+        setIsOtpExpired(true);
+      }
+      setLinkEmailError(err?.message || pick('Mã xác thực OTP không hợp lệ.', 'Invalid OTP verification code.', 'OTP 验证码无效。'));
     } finally {
-      setIsLinkingEmailDirect(false);
+      setIsVerifyingOtp(false);
     }
+  };
+
+  const handleCancelEmailOtp = () => {
+    setIsOtpSent(false);
+    setOtpCodeInput('');
+    setOtpExpiresTimestamp(null);
+    setIsOtpExpired(false);
+    setOtpServerNote(null);
+    setOtpBackupCode(null);
+    setLinkEmailError(null);
   };
 
   const formatSessionTime = (isoString?: string) => {
@@ -910,14 +961,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               phoneLinkSuccess={phoneLinkSuccess}
               onLinkPhoneSubmit={handleLinkPhoneSubmit}
               isLinkedEmail={isLinkedEmail}
+              isEmailFullyVerified={isEmailFullyVerified}
+              isEditingLinkedEmail={isEditingLinkedEmail}
+              setIsEditingLinkedEmail={setIsEditingLinkedEmail}
               linkEmailInput={linkEmailInput}
               setLinkEmailInput={setLinkEmailInput}
-              isLinkingEmailDirect={isLinkingEmailDirect}
               linkEmailError={linkEmailError}
               linkEmailSuccess={linkEmailSuccess}
-              onLinkEmailSubmit={handleLinkEmailSubmit}
-              onLinkGoogleSubmit={handleLinkGoogleSubmit}
+              otpCodeInput={otpCodeInput}
+              setOtpCodeInput={setOtpCodeInput}
+              isOtpSent={isOtpSent}
+              isSendingOtp={isSendingOtp}
+              isVerifyingOtp={isVerifyingOtp}
+              otpTimeLeftSeconds={otpTimeLeftSeconds}
+              isOtpExpired={isOtpExpired}
+              otpServerNote={otpServerNote}
+              otpBackupCode={otpBackupCode}
+              formatOtpCountdown={formatOtpCountdown}
+              onSendEmailOtp={handleSendEmailOtp}
+              onVerifyEmailOtp={handleVerifyEmailOtp}
+              onCancelEmailOtp={handleCancelEmailOtp}
               isGoogleUser={isGoogleUser}
+              canChangePassword={!isSocialOnlyAccount}
               currentPassword={currentPassword}
               setCurrentPassword={setCurrentPassword}
               newPassword={newPassword}

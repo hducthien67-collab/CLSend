@@ -42,7 +42,9 @@ import {
   Unlock,
   Languages,
   Bell,
-  Bug
+  Bug,
+  Clock,
+  Loader2
 } from 'lucide-react';
 import { LoginSession } from '../types';
 import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../../utils/device';
@@ -125,9 +127,9 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     logout,
     changePassword,
     updateDisplayName,
-    linkEmail,
     linkPhoneNumber,
-    linkWithGoogleAccount,
+    sendEmailVerificationCode,
+    verifyEmailCodeAndLink,
     getLoginSessions,
     logoutSession,
     logoutAllDevices
@@ -218,19 +220,32 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  // Email / Google Linking
-  const isGoogleUser = Boolean(
-    auth.currentUser?.providerData?.some((p: any) => p.providerId === 'google.com')
+  // Email OTP Linking
+  const isSocialOnlyAccount = Boolean(
+    !userProfile?.username &&
+      auth.currentUser?.providerData?.some(
+        (p: any) => p.providerId === 'google.com' || p.providerId === 'facebook.com' || p.providerId === 'github.com'
+      )
   );
   const isLinkedEmail = Boolean(
     currentUser?.email && !currentUser.email.includes('@cloudsend.local') && !currentUser.email.startsWith('guest_')
   );
+  const isEmailFullyVerified = Boolean(userProfile?.isEmailVerified || (isLinkedEmail && userProfile?.linkedEmail));
   const [linkEmailInput, setLinkEmailInput] = useState(
     isLinkedEmail ? currentUser?.email || userProfile?.linkedEmail || '' : ''
   );
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+  const [isOtpSent, setIsOtpSent] = useState(false);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [otpExpiresTimestamp, setOtpExpiresTimestamp] = useState<number | null>(null);
+  const [otpTimeLeftSeconds, setOtpTimeLeftSeconds] = useState<number>(0);
+  const [isOtpExpired, setIsOtpExpired] = useState(false);
+  const [otpServerNote, setOtpServerNote] = useState<string | null>(null);
+  const [otpBackupCode, setOtpBackupCode] = useState<string | null>(null);
+  const [isEditingLinkedEmail, setIsEditingLinkedEmail] = useState(false);
   const [linkEmailSuccess, setLinkEmailSuccess] = useState<string | null>(null);
   const [linkEmailError, setLinkEmailError] = useState<string | null>(null);
-  const [isLinkingEmailDirect, setIsLinkingEmailDirect] = useState(false);
 
   // Phone Linking
   const currentLinkedPhone =
@@ -286,6 +301,13 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       setPhoneInput(currentLinkedPhone);
       setLinkEmailError(null);
       setLinkEmailSuccess(null);
+      setOtpServerNote(null);
+      setOtpBackupCode(null);
+      setIsOtpSent(false);
+      setOtpCodeInput('');
+      setOtpExpiresTimestamp(null);
+      setIsOtpExpired(false);
+      setIsEditingLinkedEmail(false);
       setPhoneLinkError(null);
       setPhoneLinkSuccess(null);
       setPasswordError(null);
@@ -312,6 +334,27 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       fetchSessions();
     }
   }, [isOpen, screen]);
+
+  useEffect(() => {
+    if (!isOtpSent || !otpExpiresTimestamp) return;
+    const updateTimer = () => {
+      const diffMs = otpExpiresTimestamp - Date.now();
+      const secondsLeft = Math.max(0, Math.floor(diffMs / 1000));
+      setOtpTimeLeftSeconds(secondsLeft);
+      if (secondsLeft <= 0) {
+        setIsOtpExpired(true);
+      }
+    };
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
+    return () => clearInterval(interval);
+  }, [isOtpSent, otpExpiresTimestamp]);
+
+  const formatOtpCountdown = (totalSec: number) => {
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
 
   const handleProfileMediaFile = async (file: File, target: ProfileMediaTarget) => {
     setIsUploadingMedia(target);
@@ -447,38 +490,76 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     }
   };
 
-  const handleLinkEmailSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendEmailOtp = async () => {
     setLinkEmailError(null);
     setLinkEmailSuccess(null);
-    setIsLinkingEmailDirect(true);
+    setIsSendingOtp(true);
     try {
-      await linkEmail(linkEmailInput);
-      setLinkEmailSuccess(
-        pick('Đã liên kết {val}!', 'Linked {val}!', '已绑定 {val}！').replace('{val}', linkEmailInput.trim().toLowerCase())
-      );
+      const res = await sendEmailVerificationCode(linkEmailInput);
+      setIsOtpSent(true);
+      setOtpCodeInput('');
+      setOtpExpiresTimestamp(res.expiresTimestamp);
+      setOtpTimeLeftSeconds(Math.max(0, Math.floor((res.expiresTimestamp - Date.now()) / 1000)));
+      setIsOtpExpired(false);
+      if (res.isRealSmtp) {
+        setOtpServerNote(null);
+        setOtpBackupCode(null);
+      } else {
+        setOtpServerNote(
+          res.serverMessage ||
+            pick(
+              'Hệ thống đã tạo mã OTP 6 chữ số (hiệu lực 15 phút).',
+              'Generated a 6-digit OTP code (valid for 15 minutes).',
+              '已生成 6 位 OTP 验证码（15 分钟内有效）。'
+            )
+        );
+        setOtpBackupCode(res.code);
+      }
     } catch (err: any) {
-      setLinkEmailError(err?.message || pick('Không thể liên kết Email.', 'Unable to link email.', '无法绑定邮箱。'));
+      setLinkEmailError(err?.message || pick('Không thể gửi mã OTP.', 'Could not send OTP code.', '无法发送 OTP 验证码。'));
     } finally {
-      setIsLinkingEmailDirect(false);
+      setIsSendingOtp(false);
     }
   };
 
-  const handleLinkGoogleSubmit = async () => {
+  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
     setLinkEmailError(null);
     setLinkEmailSuccess(null);
-    setIsLinkingEmailDirect(true);
+    setIsVerifyingOtp(true);
     try {
-      const res = await linkWithGoogleAccount();
-      if (res?.email) {
-        setLinkEmailInput(res.email);
-        setLinkEmailSuccess(pick('Đã đồng bộ {val}!', 'Synced {val}!', '已同步 {val}！').replace('{val}', res.email));
-      }
+      await verifyEmailCodeAndLink(linkEmailInput, otpCodeInput);
+      setIsOtpSent(false);
+      setOtpCodeInput('');
+      setOtpExpiresTimestamp(null);
+      setIsOtpExpired(false);
+      setOtpServerNote(null);
+      setOtpBackupCode(null);
+      setIsEditingLinkedEmail(false);
+      setLinkEmailSuccess(
+        pick('Xác thực OTP và liên kết {val} thành công!', 'Verified OTP and linked {val}!', 'OTP 验证并绑定 {val} 成功！').replace(
+          '{val}',
+          linkEmailInput.trim().toLowerCase()
+        )
+      );
     } catch (err: any) {
-      setLinkEmailError(err?.message || pick('Không thể đồng bộ Google.', 'Unable to sync Google.', '无法同步 Google。'));
+      if (err?.code === 'OTP_EXPIRED') {
+        setIsOtpExpired(true);
+      }
+      setLinkEmailError(err?.message || pick('Mã xác thực OTP không hợp lệ.', 'Invalid OTP verification code.', 'OTP 验证码无效。'));
     } finally {
-      setIsLinkingEmailDirect(false);
+      setIsVerifyingOtp(false);
     }
+  };
+
+  const handleCancelEmailOtp = () => {
+    setIsOtpSent(false);
+    setOtpCodeInput('');
+    setOtpExpiresTimestamp(null);
+    setIsOtpExpired(false);
+    setOtpServerNote(null);
+    setOtpBackupCode(null);
+    setLinkEmailError(null);
   };
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
@@ -1938,20 +2019,30 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                 </button>
               </form>
 
-              {/* Email & Google Sync */}
-              <form onSubmit={handleLinkEmailSubmit} className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+              {/* Email / Gmail + OTP Verification (Full-width directly below Phone, OTP popup modal) */}
+              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 text-sm font-bold text-white">
                     <Mail className="w-4 h-4 text-sky-400" />
-                    <span>{pick('Email / Gmail liên kết', 'Linked Email / Gmail', '绑定邮箱 / Gmail')}</span>
+                    <span>{pick('Email / Gmail & Xác thực OTP', 'Email / Gmail & OTP', '邮箱 / Gmail 与 OTP 验证')}</span>
                   </div>
-                  {isLinkedEmail && (
-                    <span className="text-xs font-semibold text-sky-400">
-                      {pick('Đã liên kết', 'Linked', '已绑定')}
+                  {isEmailFullyVerified ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {t('settings.email_verified_badge')}
+                    </span>
+                  ) : isLinkedEmail ? (
+                    <span className="text-[11px] font-semibold text-sky-400">
+                      {t('settings.email_linked_badge')}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-amber-400">
+                      {t('settings.email_unverified_badge')}
                     </span>
                   )}
                 </div>
-                {linkEmailError && (
+
+                {linkEmailError && !isOtpSent && (
                   <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{linkEmailError}</span>
@@ -1963,32 +2054,159 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     <span>{linkEmailSuccess}</span>
                   </div>
                 )}
-                <input
-                  type="email"
-                  value={linkEmailInput}
-                  onChange={(e) => setLinkEmailInput(e.target.value)}
-                  placeholder="yourname@gmail.com"
-                  className="w-full h-11 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white font-mono outline-none focus:border-sky-500"
-                />
-                <button
-                  type="submit"
-                  disabled={isLinkingEmailDirect}
-                  className="w-full h-11 rounded-xl bg-sky-600/25 border border-sky-500/35 text-sky-300 text-xs font-bold active:scale-[0.98] transition-transform cursor-pointer disabled:opacity-50"
+
+                {isEmailFullyVerified && !isEditingLinkedEmail ? (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-emerald-500/25 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">{t('settings.secure_email_label')}</div>
+                      <div className="text-xs font-mono font-bold text-emerald-300 truncate mt-0.5">{linkEmailInput}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingLinkedEmail(true)}
+                      className="px-3 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      {t('settings.change_email')}
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendEmailOtp();
+                    }}
+                    className="space-y-2.5"
+                  >
+                    <input
+                      type="email"
+                      value={linkEmailInput}
+                      onChange={(e) => setLinkEmailInput(e.target.value)}
+                      placeholder="yourname@gmail.com"
+                      className="w-full h-11 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white font-mono outline-none focus:border-emerald-500"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isSendingOtp}
+                        className="flex-1 h-11 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendingOtp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                        <span>{isSendingOtp ? t('settings.sending_otp') : pick('Liên kết', 'Link', '绑定')}</span>
+                      </button>
+                      {isEditingLinkedEmail && (
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingLinkedEmail(false)}
+                          className="h-11 px-4 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold cursor-pointer"
+                        >
+                          {t('settings.cancel_btn')}
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Compact OTP Verification Modal on Mobile */}
+              {isOtpSent && (
+                <div
+                  className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-150"
+                  onClick={handleCancelEmailOtp}
                 >
-                  {isLinkingEmailDirect ? '...' : pick('Lưu Email Liên Kết', 'Save Linked Email', '保存邮箱')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLinkGoogleSubmit}
-                  disabled={isLinkingEmailDirect}
-                  className="w-full h-11 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold active:scale-[0.98] transition-transform cursor-pointer disabled:opacity-50"
-                >
-                  {pick('Đồng bộ trực tiếp tài khoản Google', 'Sync with Google Account', '同步 Google 账号')}
-                </button>
-              </form>
+                  <form
+                    onSubmit={handleVerifyEmailOtp}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-sm bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl p-5 space-y-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                          <KeyRound className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-white leading-tight">
+                            {pick('Nhập mã xác thực OTP', 'Enter OTP Code', '输入 OTP 验证码')}
+                          </h4>
+                          <p className="text-[11px] text-slate-400 font-mono truncate max-w-[200px]">
+                            {linkEmailInput.trim().toLowerCase()}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCancelEmailOtp}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="text-[11px] text-slate-300 leading-relaxed bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+                      {otpServerNote || t('settings.otp_sent_note').replace('{email}', linkEmailInput.trim().toLowerCase())}
+                    </div>
+
+                    {otpBackupCode && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-amber-200">
+                          {pick('Mã OTP dự phòng:', 'Backup OTP:', '备用 OTP：')}
+                        </span>
+                        <span className="font-mono font-black text-sm tracking-widest text-emerald-300 bg-slate-950 px-2.5 py-0.5 rounded border border-emerald-500/30">
+                          {otpBackupCode}
+                        </span>
+                      </div>
+                    )}
+
+                    {linkEmailError && (
+                      <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{linkEmailError}</span>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400 font-medium">{t('settings.enter_otp_label')}</span>
+                        <span className={`inline-flex items-center gap-1 font-mono font-bold ${isOtpExpired ? 'text-rose-400' : 'text-amber-300'}`}>
+                          <Clock className="w-3 h-3" />
+                          {isOtpExpired ? pick('Hết hạn', 'Expired', '已过期') : formatOtpCountdown(otpTimeLeftSeconds)}
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoFocus
+                        maxLength={6}
+                        value={otpCodeInput}
+                        onChange={(e) => setOtpCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="000000"
+                        className="w-full h-12 px-3 bg-slate-950 border border-slate-700 rounded-xl text-center text-lg text-white font-mono tracking-[0.35em] font-bold outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isVerifyingOtp || isOtpExpired || otpCodeInput.trim().length !== 6}
+                        className="flex-1 h-11 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {isVerifyingOtp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{isVerifyingOtp ? t('settings.verifying_btn') : t('settings.verify_and_link_btn')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSendEmailOtp}
+                        disabled={isSendingOtp}
+                        className="h-11 px-3.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendingOtp ? '...' : t('settings.resend_otp_btn')}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
 
               {/* Change Password */}
-              {!isGoogleUser && (
+              {!isSocialOnlyAccount && (
                 <form onSubmit={handleChangePasswordSubmit} className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
                   <div className="flex items-center gap-2 text-sm font-bold text-white">
                     <KeyRound className="w-4 h-4 text-amber-400" />

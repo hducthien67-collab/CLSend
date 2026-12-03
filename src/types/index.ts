@@ -33,6 +33,8 @@ export interface UserDevice {
   googleUid?: string;
   facebookUid?: string;
   githubUid?: string;
+  facebookName?: string;
+  githubUsername?: string;
   authProvider?: AuthProviderType;
   lastBrowser?: string;
   lastLocation?: string;
@@ -274,6 +276,9 @@ export interface AppUser {
   phone?: string | null;
   linkedPhone?: string | null;
   linkedUids?: string[];
+  googleUid?: string;
+  facebookUid?: string;
+  githubUid?: string;
 }
 
 export interface LoginSession {

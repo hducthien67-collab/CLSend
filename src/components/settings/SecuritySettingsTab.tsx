@@ -1,15 +1,21 @@
 import React from 'react';
 import {
   Bell,
+  CheckCircle2,
+  Clock,
+  KeyRound,
   Laptop,
+  Loader2,
   LogOut,
   Mail,
   Monitor,
   Phone,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Tablet,
   Tv,
+  X,
 } from 'lucide-react';
 import { LoginSession } from '../types';
 import {
@@ -32,14 +38,30 @@ interface SecuritySettingsTabProps {
   phoneLinkSuccess: string | null;
   onLinkPhoneSubmit: (e: React.FormEvent) => void;
   isLinkedEmail: boolean;
+  isEmailFullyVerified: boolean;
+  isEditingLinkedEmail: boolean;
+  setIsEditingLinkedEmail: (v: boolean) => void;
   linkEmailInput: string;
   setLinkEmailInput: (v: string) => void;
-  isLinkingEmailDirect: boolean;
   linkEmailError: string | null;
   linkEmailSuccess: string | null;
-  onLinkEmailSubmit: (e: React.FormEvent) => void;
-  onLinkGoogleSubmit: () => void;
+  // Email OTP state & handlers
+  otpCodeInput: string;
+  setOtpCodeInput: (v: string) => void;
+  isOtpSent: boolean;
+  isSendingOtp: boolean;
+  isVerifyingOtp: boolean;
+  otpTimeLeftSeconds: number;
+  isOtpExpired: boolean;
+  otpServerNote: string | null;
+  otpBackupCode: string | null;
+  formatOtpCountdown: (sec: number) => string;
+  onSendEmailOtp: () => void;
+  onVerifyEmailOtp: (e: React.FormEvent) => void;
+  onCancelEmailOtp: () => void;
+  // Password & sessions
   isGoogleUser: boolean;
+  canChangePassword?: boolean;
   currentPassword: string;
   setCurrentPassword: (v: string) => void;
   newPassword: string;
@@ -72,14 +94,28 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
   phoneLinkSuccess,
   onLinkPhoneSubmit,
   isLinkedEmail,
+  isEmailFullyVerified,
+  isEditingLinkedEmail,
+  setIsEditingLinkedEmail,
   linkEmailInput,
   setLinkEmailInput,
-  isLinkingEmailDirect,
   linkEmailError,
   linkEmailSuccess,
-  onLinkEmailSubmit,
-  onLinkGoogleSubmit,
+  otpCodeInput,
+  setOtpCodeInput,
+  isOtpSent,
+  isSendingOtp,
+  isVerifyingOtp,
+  otpTimeLeftSeconds,
+  isOtpExpired,
+  otpServerNote,
+  otpBackupCode,
+  formatOtpCountdown,
+  onSendEmailOtp,
+  onVerifyEmailOtp,
+  onCancelEmailOtp,
   isGoogleUser,
+  canChangePassword,
   currentPassword,
   setCurrentPassword,
   newPassword,
@@ -114,6 +150,8 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
     }
   };
 
+  const showChangePassword = canChangePassword ?? !isGoogleUser;
+
   return (
     <div className="space-y-4 animate-in fade-in duration-150">
       <div>
@@ -123,9 +161,9 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
         </h2>
         <p className="text-xs text-slate-400 mt-0.5">
           {pick(
-            'Quản lý thông báo góc màn hình, mật khẩu, Email / SĐT liên kết và phiên đăng nhập.',
-            'Manage OS corner notifications, password, linked Email / Phone and login sessions.',
-            '管理桌面通知、密码、绑定邮箱/手机号及登录会话。'
+            'Quản lý thông báo góc màn hình, SĐT, xác thực Email bằng mã OTP và phiên đăng nhập.',
+            'Manage corner notifications, phone number, Email OTP verification and login sessions.',
+            '管理桌面通知、手机号、邮箱 OTP 验证与登录会话。'
           )}
         </p>
       </div>
@@ -241,83 +279,244 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
         </div>
       </div>
 
-      {/* Liên kết Số điện thoại & Email đồng bộ bảo mật */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <form onSubmit={onLinkPhoneSubmit} className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{pick('Số điện thoại liên kết', 'Linked Phone Number', '绑定手机号')}</span>
-            </h3>
-            {currentLinkedPhone && (
-              <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">
-                {pick('Đã lưu', 'Saved', '已绑定')}
-              </span>
-            )}
+      {/* 1. Số điện thoại liên kết (Full-width kéo dài hết khung) */}
+      <form onSubmit={onLinkPhoneSubmit} className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+            <Phone className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{pick('Số điện thoại liên kết', 'Linked Phone Number', '绑定手机号')}</span>
+          </h3>
+          {currentLinkedPhone ? (
+            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">
+              {pick('Đã lưu', 'Saved', '已绑定')}
+            </span>
+          ) : (
+            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+              {pick('Chưa liên kết', 'Not linked', '未绑定')}
+            </span>
+          )}
+        </div>
+        {phoneLinkError && (
+          <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[11px]">
+            {phoneLinkError}
           </div>
-          {phoneLinkError && <div className="p-2 rounded bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[11px]">{phoneLinkError}</div>}
-          {phoneLinkSuccess && <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px]">{phoneLinkSuccess}</div>}
-          <div className="flex gap-2">
-            <input
-              type="tel"
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(e.target.value)}
-              placeholder="09xx xxx xxx / +84..."
-              className="flex-1 min-w-0 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono"
-            />
-            <button
-              type="submit"
-              disabled={isLinkingPhone}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/30 text-emerald-300 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
-            >
-              {isLinkingPhone ? '...' : pick('Lưu SĐT', 'Save', '保存')}
-            </button>
+        )}
+        {phoneLinkSuccess && (
+          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px]">
+            {phoneLinkSuccess}
           </div>
-        </form>
-
-        <form onSubmit={onLinkEmailSubmit} className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-              <Mail className="w-3.5 h-3.5 text-sky-400" />
-              <span>{pick('Email / Gmail liên kết', 'Linked Email / Gmail', '绑定邮箱 / Gmail')}</span>
-            </h3>
-            {isLinkedEmail && (
-              <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono">
-                {pick('Đã liên kết', 'Linked', '已绑定')}
-              </span>
-            )}
-          </div>
-          {linkEmailError && <div className="p-2 rounded bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[11px]">{linkEmailError}</div>}
-          {linkEmailSuccess && <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px]">{linkEmailSuccess}</div>}
-          <div className="flex gap-2">
-            <input
-              type="email"
-              value={linkEmailInput}
-              onChange={(e) => setLinkEmailInput(e.target.value)}
-              placeholder="yourname@gmail.com"
-              className="flex-1 min-w-0 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono"
-            />
-            <button
-              type="submit"
-              disabled={isLinkingEmailDirect}
-              className="px-3 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/30 text-sky-300 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
-            >
-              {isLinkingEmailDirect ? '...' : pick('Lưu Email', 'Save', '保存')}
-            </button>
-          </div>
+        )}
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="tel"
+            value={phoneInput}
+            onChange={(e) => setPhoneInput(e.target.value)}
+            placeholder="09xx xxx xxx / +84..."
+            className="flex-1 min-w-0 w-full px-3.5 py-2 bg-slate-900 border border-slate-700 focus:border-emerald-500 outline-none rounded-lg text-xs text-white font-mono"
+          />
           <button
-            type="button"
-            onClick={onLinkGoogleSubmit}
-            disabled={isLinkingEmailDirect}
-            className="w-full py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+            type="submit"
+            disabled={isLinkingPhone}
+            className="px-4 py-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/35 text-emerald-300 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
           >
-            {pick('Đồng bộ trực tiếp với tài khoản Google', 'Sync directly with Google account', '直接同步 Google 账号')}
+            {isLinkingPhone ? '...' : pick('Lưu SĐT', 'Save Phone', '保存手机号')}
           </button>
-        </form>
+        </div>
+      </form>
+
+      {/* 2. Email / Gmail liên kết & Xác thực OTP 6 số (Bắt buộc qua OTP, mở bảng nhỏ nhập mã) */}
+      <div className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+            <Mail className="w-3.5 h-3.5 text-sky-400" />
+            <span>{pick('Email / Gmail liên kết (Xác thực OTP)', 'Linked Email / Gmail (OTP Required)', '绑定邮箱 / Gmail（需 OTP 验证）')}</span>
+          </h3>
+          {isEmailFullyVerified ? (
+            <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+              <ShieldCheck className="w-3 h-3" />
+              {t('settings.email_verified_badge')}
+            </span>
+          ) : isLinkedEmail ? (
+            <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono">
+              {t('settings.email_linked_badge')}
+            </span>
+          ) : (
+            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+              {t('settings.email_unverified_badge')}
+            </span>
+          )}
+        </div>
+
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          {t('settings.gmail_link_desc')}
+        </p>
+
+        {linkEmailError && !isOtpSent && (
+          <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[11px]">
+            {linkEmailError}
+          </div>
+        )}
+        {linkEmailSuccess && (
+          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px]">
+            {linkEmailSuccess}
+          </div>
+        )}
+
+        {isEmailFullyVerified && !isEditingLinkedEmail ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg bg-slate-900/90 border border-emerald-500/25">
+            <div className="min-w-0">
+              <div className="text-[10px] text-slate-400">{t('settings.secure_email_label')}</div>
+              <div className="text-xs font-mono font-bold text-emerald-300 truncate mt-0.5">{linkEmailInput}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsEditingLinkedEmail(true)}
+              className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold shrink-0 cursor-pointer"
+            >
+              {t('settings.change_email')}
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSendEmailOtp();
+            }}
+            className="space-y-2.5"
+          >
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="email"
+                value={linkEmailInput}
+                onChange={(e) => setLinkEmailInput(e.target.value)}
+                placeholder={t('settings.input_gmail_placeholder')}
+                className="flex-1 min-w-0 w-full px-3.5 py-2 bg-slate-900 border border-slate-700 focus:border-emerald-500 outline-none rounded-lg text-xs text-white font-mono"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  disabled={isSendingOtp}
+                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  {isSendingOtp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                  <span>{isSendingOtp ? t('settings.sending_otp') : pick('Liên kết', 'Link', '绑定')}</span>
+                </button>
+                {isEditingLinkedEmail && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingLinkedEmail(false)}
+                    className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                  >
+                    {t('settings.cancel_btn')}
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        )}
       </div>
 
+      {/* Bảng nhỏ xác thực mã OTP 6 chữ số */}
+      {isOtpSent && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={onCancelEmailOtp}
+        >
+          <form
+            onSubmit={onVerifyEmailOtp}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl p-5 space-y-3.5 animate-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-white leading-tight">
+                    {pick('Nhập mã xác thực OTP', 'Enter OTP Code', '输入 OTP 验证码')}
+                  </h4>
+                  <p className="text-[11px] text-slate-400 font-mono truncate max-w-[210px]">
+                    {linkEmailInput.trim().toLowerCase()}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onCancelEmailOtp}
+                aria-label={t('settings.cancel_btn')}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-[11px] text-slate-300 leading-relaxed bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+              {otpServerNote ||
+                t('settings.otp_sent_note').replace('{email}', linkEmailInput.trim().toLowerCase())}
+            </div>
+
+            {otpBackupCode && (
+              <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-amber-200">
+                  {pick('Mã OTP dự phòng:', 'Backup OTP:', '备用 OTP：')}
+                </span>
+                <span className="font-mono font-black text-sm tracking-widest text-emerald-300 bg-slate-950 px-2.5 py-0.5 rounded border border-emerald-500/30">
+                  {otpBackupCode}
+                </span>
+              </div>
+            )}
+
+            {linkEmailError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px]">
+                {linkEmailError}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400 font-medium">{t('settings.enter_otp_label')}</span>
+                <span className={`inline-flex items-center gap-1 font-mono font-bold ${isOtpExpired ? 'text-rose-400' : 'text-amber-300'}`}>
+                  <Clock className="w-3 h-3" />
+                  {isOtpExpired ? pick('Đã hết hạn', 'Expired', '已过期') : formatOtpCountdown(otpTimeLeftSeconds)}
+                </span>
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoFocus
+                maxLength={6}
+                value={otpCodeInput}
+                onChange={(e) => setOtpCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="000000"
+                className="w-full py-2.5 px-3 bg-slate-950 border border-slate-700 focus:border-emerald-500 outline-none rounded-xl text-center text-lg text-white font-mono tracking-[0.38em] font-bold"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={isVerifyingOtp || isOtpExpired || otpCodeInput.trim().length !== 6}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+              >
+                {isVerifyingOtp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isVerifyingOtp ? t('settings.verifying_btn') : t('settings.verify_and_link_btn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSendEmailOtp}
+                disabled={isSendingOtp}
+                className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {isSendingOtp ? '...' : isOtpExpired ? t('settings.resend_new_otp_btn') : t('settings.resend_otp_btn')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Đổi mật khẩu */}
-      {!isGoogleUser && (
+      {showChangePassword && (
         <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
           <h3 className="text-xs font-bold text-white">{pick('Đổi Mật Khẩu', 'Change Password', '修改密码')}</h3>
           {passwordError && <div className="p-2 rounded bg-rose-500/10 text-rose-300 text-xs">{passwordError}</div>}

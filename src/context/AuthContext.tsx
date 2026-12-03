@@ -11,6 +11,7 @@ import {
   GithubAuthProvider,
   OAuthProvider,
   linkWithCredential,
+  linkWithPopup,
   fetchSignInMethodsForEmail,
   updateProfile,
   getRedirectResult,
@@ -115,7 +116,9 @@ interface AuthContextType {
   logoutSession: (sessionId: string) => Promise<void>;
   logoutAllDevices: () => Promise<void>;
   syncGoogleProfilePhoto: () => Promise<string | null>;
-  linkWithGoogleAccount: () => Promise<{ email: string; photoURL: string | null } | null>;
+  linkWithGoogleAccount: () => Promise<{ email: string; photoURL: string | null; displayName?: string | null } | null>;
+  linkWithFacebookAccount: () => Promise<{ email: string; photoURL: string | null; displayName?: string | null } | null>;
+  linkWithGithubAccount: () => Promise<{ email: string; photoURL: string | null; displayName?: string | null } | null>;
   updatePresence: (uid?: string, profile?: Partial<UserDevice>) => Promise<void>;
   loginWithSyncPayload: (payload: { userSession: AppUser; profileData: UserDevice; settings?: Partial<AppSettings> }) => Promise<void>;
 }
@@ -2550,41 +2553,178 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const linkWithGoogleAccount = async (): Promise<{ email: string; photoURL: string | null } | null> => {
-    isLinkingAccountRef.current = true;
-    try {
-      const res = await signInWithPopup(auth, googleProvider);
-      if (res.user) {
-        const photoUrl = res.user.photoURL;
-        const email = (res.user.email || '').trim().toLowerCase();
-        const googleUid = res.user.uid;
+  const linkSocialProvider = async (
+    providerKey: 'google' | 'facebook' | 'github'
+  ): Promise<{ email: string; photoURL: string | null; displayName?: string | null } | null> => {
+    const providerObj =
+      providerKey === 'google'
+        ? googleProvider
+        : providerKey === 'facebook'
+        ? facebookProvider
+        : githubProvider;
+    const providerId =
+      providerKey === 'google'
+        ? 'google.com'
+        : providerKey === 'facebook'
+        ? 'facebook.com'
+        : 'github.com';
+    const providerLabel =
+      providerKey === 'google' ? 'Google' : providerKey === 'facebook' ? 'Facebook' : 'GitHub';
 
-        const googleBanCheck = await checkUserBanStatus(email, googleUid, { linkedEmail: email });
-        if (googleBanCheck.isBanned) {
-          await signOut(auth).catch(() => {});
-          throw new Error(googleBanCheck.message || pickAuth('Tài khoản Google / Email này đã bị DEV CẤM. Không thể liên kết!', 'This Google account / Email has been BANNED by DEV. Cannot link!', '此 Google 账号 / 邮箱已被 DEV 封禁，无法关联！'));
+    isLinkingAccountRef.current = true;
+    isSuppressingAuthListenerRef.current = true;
+    try {
+      const currentUsr = currentUserRef.current;
+      const isCustomOrGuest = Boolean(
+        !currentUsr || currentUsr.authProvider === 'account' || currentUsr.uid.startsWith('u_') || currentUsr.uid.startsWith('guest_')
+      );
+
+      let resUser: FirebaseUser | null = null;
+      let resAdditionalInfo: ReturnType<typeof getAdditionalUserInfo> = null;
+      let fbAccessToken: string | undefined;
+
+      if (!isCustomOrGuest && auth.currentUser) {
+        const alreadyLinked = auth.currentUser.providerData?.some((p) => p.providerId === providerId);
+        if (alreadyLinked) {
+          resUser = auth.currentUser;
+        } else {
+          try {
+            const linkedRes = await linkWithPopup(auth.currentUser, providerObj);
+            resUser = linkedRes.user;
+            resAdditionalInfo = getAdditionalUserInfo(linkedRes);
+            if (providerKey === 'facebook') {
+              const fbCred =
+                FacebookAuthProvider.credentialFromResult(linkedRes) ||
+                OAuthProvider.credentialFromResult(linkedRes);
+              fbAccessToken = (fbCred as any)?.accessToken;
+            }
+          } catch (linkErr: any) {
+            if (linkErr?.code === 'auth/provider-already-linked') {
+              resUser = auth.currentUser;
+            } else if (linkErr?.code === 'auth/credential-already-in-use') {
+              throw new Error(
+                pickAuth(
+                  `Tài khoản ${providerLabel} này đã được gắn với một tài khoản ClSend khác trên hệ thống.`,
+                  `This ${providerLabel} account is already linked to another ClSend account.`,
+                  `该 ${providerLabel} 账号已绑定到其他 ClSend 账号。`
+                )
+              );
+            } else {
+              throw linkErr;
+            }
+          }
+        }
+      } else {
+        const popupRes = await signInWithPopup(auth, providerObj);
+        resUser = popupRes.user;
+        resAdditionalInfo = getAdditionalUserInfo(popupRes);
+        if (providerKey === 'facebook') {
+          const fbCred =
+            FacebookAuthProvider.credentialFromResult(popupRes) ||
+            OAuthProvider.credentialFromResult(popupRes);
+          fbAccessToken = (fbCred as any)?.accessToken;
+        }
+      }
+
+      if (resUser) {
+        const matchedProviderInfo = resUser.providerData?.find((p) => p.providerId === providerId);
+        const rawEmail = (matchedProviderInfo?.email || resUser.email || '').trim().toLowerCase();
+        const providerUid = matchedProviderInfo?.uid || resUser.uid;
+        const socialDisplayName =
+          (resAdditionalInfo?.profile as any)?.name ||
+          (resAdditionalInfo?.profile as any)?.login ||
+          matchedProviderInfo?.displayName ||
+          resUser.displayName ||
+          null;
+
+        let photoUrl: string | null = matchedProviderInfo?.photoURL || resUser.photoURL || null;
+        if (providerKey === 'facebook') {
+          const resolvedFbPhoto = await resolveFacebookAvatarFromAuth(
+            resUser,
+            fbAccessToken,
+            resAdditionalInfo?.profile as Record<string, any> | undefined
+          );
+          if (resolvedFbPhoto) photoUrl = resolvedFbPhoto;
+        } else {
+          photoUrl = sanitizeSocialAvatarUrl(photoUrl) || photoUrl;
+        }
+
+        const banCheck = await checkUserBanStatus(rawEmail || null, resUser.uid, {
+          linkedEmail: rawEmail || null,
+        });
+        if (banCheck.isBanned) {
+          if (isCustomOrGuest) {
+            await signOut(auth).catch(() => {});
+          }
+          throw new Error(
+            banCheck.message ||
+              pickAuth(
+                `Tài khoản ${providerLabel} này đã bị DEV CẤM. Không thể liên kết!`,
+                `This ${providerLabel} account has been BANNED by DEV. Cannot link!`,
+                `此 ${providerLabel} 账号已被 DEV 封禁，无法绑定！`
+              )
+          );
         }
 
         const nowIso = new Date().toISOString();
-        const currentUsr = currentUserRef.current;
 
         if (currentUsr) {
-          const mergedLinkedUids = Array.from(new Set([
-            ...(currentUsr.linkedUids || []),
-            ...(userProfile?.linkedUids || []),
-            ...(googleUid && googleUid !== currentUsr.uid ? [googleUid] : []),
-          ].filter(Boolean)));
+          const mergedLinkedUids = Array.from(
+            new Set(
+              [
+                ...(currentUsr.linkedUids || []),
+                ...(userProfile?.linkedUids || []),
+                ...(resUser.uid && resUser.uid !== currentUsr.uid ? [resUser.uid] : []),
+                ...(providerUid && providerUid !== currentUsr.uid ? [providerUid] : []),
+              ].filter(Boolean)
+            )
+          );
+
+          const hasRealExistingEmail = Boolean(
+            currentUsr.email && !currentUsr.email.includes('@cloudsend.local') && !currentUsr.email.startsWith('guest_')
+          );
+          const nextEmail =
+            providerKey === 'google'
+              ? rawEmail || currentUsr.email
+              : hasRealExistingEmail
+              ? currentUsr.email
+              : rawEmail || currentUsr.email;
+          const nextLinkedEmail =
+            providerKey === 'google'
+              ? rawEmail || currentUsr.linkedEmail
+              : currentUsr.linkedEmail || rawEmail || null;
+
+          const existingCustomAvatar = settingsRef.current.customAvatarUrl || userProfile?.customAvatarUrl;
+          const nextAvatar = existingCustomAvatar || photoUrl || currentUsr.photoURL || null;
+
+          const providerUidPatch: Record<string, any> = {};
+          if (providerKey === 'google') providerUidPatch.googleUid = resUser.uid;
+          if (providerKey === 'facebook') {
+            providerUidPatch.facebookUid = resUser.uid;
+            if (socialDisplayName) providerUidPatch.facebookName = socialDisplayName;
+          }
+          if (providerKey === 'github') {
+            providerUidPatch.githubUid = resUser.uid;
+            if (socialDisplayName) providerUidPatch.githubUsername = socialDisplayName;
+          }
 
           const updatedUser: AppUser = {
             ...currentUsr,
-            email: email || currentUsr.email,
-            linkedEmail: email || currentUsr.linkedEmail,
+            email: nextEmail,
+            linkedEmail: nextLinkedEmail,
             linkedUids: mergedLinkedUids,
-            photoURL: photoUrl || currentUsr.photoURL,
+            photoURL: nextAvatar,
+            ...(providerKey === 'google' ? { googleUid: resUser.uid } : {}),
+            ...(providerKey === 'facebook' ? { facebookUid: resUser.uid } : {}),
+            ...(providerKey === 'github' ? { githubUid: resUser.uid } : {}),
           };
           setCurrentUser(updatedUser);
           currentUserRef.current = updatedUser;
           localStorage.setItem('cloudsend_custom_session', JSON.stringify(updatedUser));
+
+          const emailVerifiedPatch = rawEmail
+            ? { isEmailVerified: true, emailVerifiedAt: nowIso }
+            : {};
 
           const updatedProf: UserDevice = {
             ...(userProfile || {
@@ -2595,65 +2735,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               avatarColor: settings.avatarColor || '#10B981',
               createdAt: nowIso,
             }),
-            email: email || currentUsr.email || '',
-            linkedEmail: email || currentUsr.email || '',
+            email: nextEmail || currentUsr.email || '',
+            linkedEmail: nextLinkedEmail || currentUsr.email || '',
             linkedUids: mergedLinkedUids,
-            googleUid: googleUid || userProfile?.googleUid,
-            isEmailVerified: true,
-            emailVerifiedAt: nowIso,
-            customAvatarUrl: photoUrl || userProfile?.customAvatarUrl,
+            ...providerUidPatch,
+            ...emailVerifiedPatch,
+            customAvatarUrl: nextAvatar || userProfile?.customAvatarUrl,
           };
+          userProfileRef.current = updatedProf;
           setUserProfile(updatedProf);
           localStorage.setItem('cloudsend_user_profile', JSON.stringify(updatedProf));
 
-          if (photoUrl) {
-            setSettings((prev) => ({ ...prev, customAvatarUrl: photoUrl }));
+          if (!existingCustomAvatar && photoUrl) {
+            setSettings((prev) => ({ ...prev, customAvatarUrl: photoUrl || undefined }));
           }
 
           try {
-            await setDoc(doc(db, 'users', currentUsr.uid), {
-              email: email,
-              linkedEmail: email,
-              linkedUids: mergedLinkedUids,
-              googleUid: googleUid || null,
-              isEmailVerified: true,
-              emailVerifiedAt: nowIso,
-              customAvatarUrl: photoUrl || null,
-            }, { merge: true });
+            await setDoc(
+              doc(db, 'users', currentUsr.uid),
+              {
+                email: nextEmail || currentUsr.email || '',
+                linkedEmail: nextLinkedEmail || '',
+                linkedUids: mergedLinkedUids,
+                ...providerUidPatch,
+                ...emailVerifiedPatch,
+                ...(nextAvatar ? { customAvatarUrl: nextAvatar } : {}),
+              },
+              { merge: true }
+            );
           } catch (e) {
             console.warn('Firestore set user notice:', e);
           }
 
-          // Update accounts record by username key OR fallback query by uid
           try {
             const identifier = userProfile?.username || currentUsr.displayName || '';
             let updatedAccount = false;
+            const accPatch = {
+              ...(nextEmail ? { email: nextEmail } : {}),
+              ...(nextLinkedEmail ? { linkedEmail: nextLinkedEmail } : {}),
+              linkedUids: mergedLinkedUids,
+              ...providerUidPatch,
+              ...emailVerifiedPatch,
+            };
             if (identifier) {
               const accountKey = await getAccountKey(identifier.trim().toLowerCase());
               const accSnap = await getDoc(doc(db, 'accounts', accountKey));
               if (accSnap.exists()) {
-                await setDoc(accSnap.ref, {
-                  email: email,
-                  linkedEmail: email,
-                  linkedUids: mergedLinkedUids,
-                  googleUid: googleUid || null,
-                  isEmailVerified: true,
-                  emailVerifiedAt: nowIso,
-                }, { merge: true });
+                await setDoc(accSnap.ref, accPatch, { merge: true });
                 updatedAccount = true;
               }
             }
             if (!updatedAccount) {
               const byUid = await getDocs(query(collection(db, 'accounts'), where('uid', '==', currentUsr.uid)));
               for (const d of byUid.docs) {
-                await setDoc(d.ref, {
-                  email: email,
-                  linkedEmail: email,
-                  linkedUids: mergedLinkedUids,
-                  googleUid: googleUid || null,
-                  isEmailVerified: true,
-                  emailVerifiedAt: nowIso,
-                }, { merge: true });
+                await setDoc(d.ref, accPatch, { merge: true });
               }
             }
           } catch (e) {
@@ -2662,26 +2797,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           await updatePresence(currentUsr.uid, updatedProf).catch(() => {});
 
-          // Keep the custom ClSend account active instead of leaving Firebase Google Auth signed in
           if (currentUsr.authProvider === 'account' || currentUsr.uid.startsWith('u_')) {
             await signOut(auth).catch(() => {});
           }
         }
-        return { email, photoURL: photoUrl };
+        return { email: rawEmail, photoURL: photoUrl, displayName: socialDisplayName };
       }
       return null;
     } catch (err: any) {
       if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
         return null;
       }
-      console.warn('Link Google account error:', err);
+      if (err?.code === 'auth/operation-not-allowed') {
+        throw new Error(
+          pickAuth(
+            `Phương thức liên kết ${providerLabel} chưa được bật trong Firebase Console (Authentication → Sign-in method).`,
+            `${providerLabel} sign-in provider is not enabled yet in Firebase Console.`,
+            `Firebase 控制台中尚未启用 ${providerLabel} 登录方式。`
+          )
+        );
+      }
+      if (err?.code === 'auth/unauthorized-domain') {
+        throw new Error(
+          pickAuth(
+            `Tên miền hiện tại chưa được cấp phép trong Firebase Console → Authentication → Authorized domains.`,
+            `This domain is not authorized in Firebase Console → Authentication → Authorized domains.`,
+            `当前域名尚未添加到 Firebase Console → Authentication → Authorized domains。`
+          )
+        );
+      }
+      console.warn(`Link ${providerLabel} account error:`, err);
       throw err;
     } finally {
       setTimeout(() => {
         isLinkingAccountRef.current = false;
+        isSuppressingAuthListenerRef.current = false;
       }, 1500);
     }
   };
+
+  const linkWithGoogleAccount = async () => linkSocialProvider('google');
+  const linkWithFacebookAccount = async () => linkSocialProvider('facebook');
+  const linkWithGithubAccount = async () => linkSocialProvider('github');
 
   const authMethodsRef = useRef({
     loginWithGoogle,
@@ -2707,6 +2864,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     logoutAllDevices,
     syncGoogleProfilePhoto,
     linkWithGoogleAccount,
+    linkWithFacebookAccount,
+    linkWithGithubAccount,
     updatePresence,
     loginWithSyncPayload,
   });
@@ -2735,6 +2894,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     logoutAllDevices,
     syncGoogleProfilePhoto,
     linkWithGoogleAccount,
+    linkWithFacebookAccount,
+    linkWithGithubAccount,
     updatePresence,
     loginWithSyncPayload,
   };
@@ -2764,6 +2925,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       logoutAllDevices: (...args: Parameters<typeof logoutAllDevices>) => authMethodsRef.current.logoutAllDevices(...args),
       syncGoogleProfilePhoto: (...args: Parameters<typeof syncGoogleProfilePhoto>) => authMethodsRef.current.syncGoogleProfilePhoto(...args),
       linkWithGoogleAccount: (...args: Parameters<typeof linkWithGoogleAccount>) => authMethodsRef.current.linkWithGoogleAccount(...args),
+      linkWithFacebookAccount: (...args: Parameters<typeof linkWithFacebookAccount>) => authMethodsRef.current.linkWithFacebookAccount(...args),
+      linkWithGithubAccount: (...args: Parameters<typeof linkWithGithubAccount>) => authMethodsRef.current.linkWithGithubAccount(...args),
       updatePresence: (...args: Parameters<typeof updatePresence>) => authMethodsRef.current.updatePresence(...args),
       loginWithSyncPayload: (...args: Parameters<typeof loginWithSyncPayload>) => authMethodsRef.current.loginWithSyncPayload(...args),
     }),

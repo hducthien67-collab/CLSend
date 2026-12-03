@@ -1068,28 +1068,6 @@ export function registerStorageEngineRoutes(app: express.Express, opts: StorageE
       let storageType: 'b2_s3' | 'local_disk' = 'local_disk';
       let objectKey = localId;
 
-      // If B2 is configured and browser used server proxy fallback (e.g. CORS issue), stream file up to Backblaze B2 from server!
-      const client = getS3Client();
-      if (client && !registry.blobs[computedSha256] && actualSize <= 250 * 1024 * 1024) {
-        try {
-          const b2Key = `blobs/${computedSha256.slice(0, 2)}/${computedSha256}`;
-          await client.send(
-            new PutObjectCommand({
-              Bucket: B2_BUCKET,
-              Key: b2Key,
-              Body: fs.createReadStream(resolvedLocal),
-              ContentLength: actualSize,
-              ContentType: mimeType,
-            })
-          );
-          storageType = 'b2_s3';
-          objectKey = b2Key;
-          try { fs.unlinkSync(resolvedLocal); } catch {}
-        } catch (b2Err) {
-          console.warn('[StorageEngine] Server-to-B2 relay notice, keeping local disk copy:', b2Err);
-        }
-      }
-
       const existingBlob = registry.blobs[computedSha256];
       if (existingBlob) {
         existingBlob.refCount += 1;
@@ -1137,6 +1115,43 @@ export function registerStorageEngineRoutes(app: express.Express, opts: StorageE
       quota.updatedAt = new Date().toISOString();
       persistRegistry();
 
+      // Replicate to Backblaze B2 asynchronously in background without stalling sender completion
+      const client = getS3Client();
+      if (client && !existingBlob && actualSize <= 250 * 1024 * 1024) {
+        void (async () => {
+          try {
+            const b2Key = `blobs/${computedSha256.slice(0, 2)}/${computedSha256}`;
+            await client.send(
+              new PutObjectCommand({
+                Bucket: B2_BUCKET,
+                Key: b2Key,
+                Body: fs.createReadStream(resolvedLocal),
+                ContentLength: actualSize,
+                ContentType: mimeType,
+              })
+            );
+            const blobEntry = registry.blobs[computedSha256];
+            if (blobEntry) {
+              blobEntry.storageType = 'b2_s3';
+              blobEntry.objectKey = b2Key;
+            }
+            for (const o of Object.values(registry.objects)) {
+              if (o.sha256 === computedSha256 && o.storageType === 'local_disk') {
+                o.storageType = 'b2_s3';
+                o.objectKey = b2Key;
+              }
+            }
+            persistRegistry();
+            // Wait briefly so any immediate in-flight download finishes cleanly before deleting local copy
+            setTimeout(() => {
+              try { fs.unlinkSync(resolvedLocal); } catch {}
+            }, 15000);
+          } catch (b2Err) {
+            console.warn('[StorageEngine] Background server-to-B2 replication notice, keeping local disk copy:', b2Err);
+          }
+        })();
+      }
+
       return res.json({
         success: true,
         file: {
@@ -1179,7 +1194,8 @@ export function registerStorageEngineRoutes(app: express.Express, opts: StorageE
         res.setHeader('Content-Type', obj.mimeType || 'application/octet-stream');
         res.setHeader('Content-Disposition', contentDisposition);
         res.setHeader('X-Storage-Backend', obj.storageType);
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+        res.setHeader('X-ClSend-Stream', 'express');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
         return res.status(200).end();
       }
 
@@ -1248,7 +1264,8 @@ export function registerStorageEngineRoutes(app: express.Express, opts: StorageE
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Content-Type', obj.mimeType || 'application/octet-stream');
         res.setHeader('Content-Disposition', contentDisposition);
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+        res.setHeader('X-ClSend-Stream', 'express');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
         if (parsedRange) {
           res.status(206);
           res.setHeader('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${obj.size}`);
@@ -1272,7 +1289,8 @@ export function registerStorageEngineRoutes(app: express.Express, opts: StorageE
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Content-Type', obj.mimeType || 'application/octet-stream');
       res.setHeader('Content-Disposition', contentDisposition);
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+      res.setHeader('X-ClSend-Stream', 'express');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
 
       if (parsedRange) {
         res.status(206);

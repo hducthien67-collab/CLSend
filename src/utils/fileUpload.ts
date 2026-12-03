@@ -8,7 +8,7 @@ export { isGifFile };
 
 async function cacheAndReturn(file: File, fileInfo: UploadedFileInfo): Promise<UploadedFileInfo> {
   try {
-    // Cache up to 25MB on desktop (12MB mobile) in IndexedDB for instant playback/download without PWA bloat
+    // Fire-and-forget IDB cache up to 25MB on desktop (12MB mobile) without blocking upload completion
     const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
     const maxIdbBytes = isMobile ? 12 * 1024 * 1024 : 25 * 1024 * 1024;
     if (file.size <= maxIdbBytes) {
@@ -26,7 +26,7 @@ async function cacheAndReturn(file: File, fileInfo: UploadedFileInfo): Promise<U
         fileId = fileInfo.id;
       }
       if (fileId) {
-        await storeFileBlobLocally(fileId, file);
+        void storeFileBlobLocally(fileId, file).catch(() => {});
       }
     }
   } catch (e) {
@@ -627,8 +627,12 @@ export async function uploadViaChunks(
   let assembledFile: UploadedFileInfo | null = null;
   const chunkLoadedBytes = new Array<number>(totalChunks).fill(0);
 
+  let lastEmitAt = 0;
   const emitSmoothProgress = () => {
     if (!onProgress) return;
+    const now = performance.now();
+    if (now - lastEmitAt < 80) return;
+    lastEmitAt = now;
     const totalLoaded = chunkLoadedBytes.reduce((sum, b) => sum + b, 0);
     const pct = Math.min(98, Math.max(5, Math.round((totalLoaded / Math.max(1, file.size)) * 100)));
     onProgress(pct);
@@ -789,7 +793,7 @@ export async function uploadViaChunks(
         idleChecks++;
         if (idleChecks >= 25) break;
       }
-      await new Promise(r => setTimeout(r, 800));
+      await new Promise(r => setTimeout(r, check < 10 ? 250 : 600));
     }
   }
 
@@ -909,7 +913,8 @@ function createPolicyError(message: string, code?: string): Error & { code?: str
   return err;
 }
 
-const MAX_READABLE_SNAPSHOT_BYTES = 85 * 1024 * 1024;
+const MAX_READABLE_SNAPSHOT_BYTES = 4 * 1024 * 1024;
+const verifiedReadableFileCache = new WeakSet<File>();
 
 function isNotReadableDomError(err: any): boolean {
   const name = String(err?.name || '');
@@ -1011,24 +1016,31 @@ export async function tryMaterializeReadableFileSnapshot(
   if (!rawFile || rawFile.size <= 0) {
     return { file: rawFile, readable: true };
   }
+  if (verifiedReadableFileCache.has(rawFile)) {
+    return { file: rawFile, readable: true };
+  }
 
   const attemptMaterialize = async (): Promise<File> => {
     if (rawFile.size <= MAX_READABLE_SNAPSHOT_BYTES) {
       const buf = await readBlobBytesWithFallback(rawFile);
-      return new File([buf], rawFile.name, {
+      const cloned = new File([buf], rawFile.name, {
         type: rawFile.type || 'application/octet-stream',
         lastModified: rawFile.lastModified || Date.now(),
       });
+      verifiedReadableFileCache.add(cloned);
+      return cloned;
     }
+    // Probe a tiny head slice (<= 16KB) in <1ms without copying tens of MB into JS RAM
     const probeLen = Math.min(16384, rawFile.size);
     await readBlobBytesWithFallback(rawFile.slice(0, probeLen));
+    verifiedReadableFileCache.add(rawFile);
     return rawFile;
   };
 
   try {
     return { file: await attemptMaterialize(), readable: true };
   } catch {
-    await new Promise((resolve) => setTimeout(resolve, 180));
+    await new Promise((resolve) => setTimeout(resolve, 120));
     try {
       return { file: await attemptMaterialize(), readable: true };
     } catch {
@@ -1130,12 +1142,13 @@ export async function uploadFileToServer(
     if (onProgress) onProgress(Math.min(99, Math.max(2, Math.round(realPct))));
   };
 
-  // Compute streaming O(1)-RAM SHA-256 fingerprint (progress 2% -> 8%) when JS can read file bytes
+  // Compute hardware WebCrypto SHA-256 fast for dedup, skipping heavy pre-upload hashing on large temporary transfers (>32MB) so uploads start at t=0ms
   let sha256 = '';
-  if (isJsReadable) {
+  const shouldPreHash = isJsReadable && (!isTemporary || file.size <= 32 * 1024 * 1024);
+  if (shouldPreHash) {
     try {
       sha256 = await calculateFullFileSha256(file, (hashPct) => {
-        reportProgress(2 + Math.round(hashPct * 0.06));
+        reportProgress(2 + Math.round(hashPct * 0.05));
       });
     } catch (hashErr) {
       if (!isNotReadableDomError(hashErr)) {
@@ -1443,8 +1456,8 @@ export async function uploadFileToServer(
 
   if (!localRes) {
     const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
-    const primaryChunkSize = file.size > 20 * 1024 * 1024 ? 8 * 1024 * 1024 : 3 * 1024 * 1024;
-    const primaryConcurrency = file.size >= 32 * 1024 * 1024 && !isMobile ? 6 : 4;
+    const primaryChunkSize = file.size > 32 * 1024 * 1024 ? 10 * 1024 * 1024 : file.size > 10 * 1024 * 1024 ? 6 * 1024 * 1024 : 3 * 1024 * 1024;
+    const primaryConcurrency = file.size >= 24 * 1024 * 1024 && !isMobile ? 6 : 4;
     try {
       localRes = await uploadViaChunks(file, (pct) => reportProgress(10 + Math.round(pct * 0.78)), {
         chunkSize: primaryChunkSize,

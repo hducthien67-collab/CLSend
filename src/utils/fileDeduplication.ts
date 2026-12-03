@@ -148,7 +148,9 @@ export async function calculateFullFileSha256(
   file: Blob,
   onProgress?: (percent: number) => void
 ): Promise<string> {
-  if (file.size <= 48 * 1024 * 1024 && typeof crypto !== 'undefined' && crypto.subtle) {
+  const isMobile = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+  const webCryptoLimit = isMobile ? 48 * 1024 * 1024 : 128 * 1024 * 1024;
+  if (file.size <= webCryptoLimit && typeof crypto !== 'undefined' && crypto.subtle) {
     const ab = await file.arrayBuffer();
     const hashBuffer = await crypto.subtle.digest('SHA-256', ab);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
@@ -157,16 +159,19 @@ export async function calculateFullFileSha256(
   }
 
   const hasher = new IncrementalSha256();
-  const SLICE_SIZE = 2 * 1024 * 1024;
+  const SLICE_SIZE = 8 * 1024 * 1024;
   let offset = 0;
+  let lastYield = performance.now();
   while (offset < file.size) {
     const end = Math.min(file.size, offset + SLICE_SIZE);
     const buf = new Uint8Array(await file.slice(offset, end).arrayBuffer());
     hasher.update(buf);
     offset = end;
     onProgress?.(Math.min(99, Math.round((offset / Math.max(1, file.size)) * 100)));
-    // Yield occasionally so UI remains completely responsive during multi-GB hashing
-    await new Promise((r) => setTimeout(r, 0));
+    if (performance.now() - lastYield >= 32) {
+      lastYield = performance.now();
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
   onProgress?.(100);
   return hasher.digestHex();

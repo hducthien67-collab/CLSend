@@ -794,8 +794,16 @@ function recordFloodCooldown(token: string, chatId: string, retryAfterSec: numbe
   }
 }
 
-// Remember if direct browser->api.telegram.org calls are blocked/slow so subsequent chunks skip straight to relay
-let preferTelegramRelay = false;
+// Remember if direct browser->api.telegram.org calls are blocked/slow so subsequent uploads skip straight to relay
+let preferTelegramRelay =
+  typeof window !== 'undefined' &&
+  (() => {
+    try {
+      return window.sessionStorage?.getItem('clsend_tg_relay_pref') === '1';
+    } catch {
+      return false;
+    }
+  })();
 
 export function isGifFile(fileName: string, mimeType?: string): boolean {
   const lower = (fileName || '').toLowerCase();
@@ -1000,6 +1008,9 @@ async function uploadFormToTelegramEndpoint(
     // Only latch relay mode if direct browser->Telegram call was fast-blocked (CORS/DNS/firewall)
     if (!err?.isAbort && Date.now() - startedAt < 8000) {
       preferTelegramRelay = true;
+      try {
+        window.sessionStorage?.setItem('clsend_tg_relay_pref', '1');
+      } catch {}
     }
     onBytesProgress?.(0, blob.size);
     return await sendViaRelay();
@@ -1171,23 +1182,30 @@ export async function uploadToTelegram(
     const partLoadedBytes = new Array<number>(totalParts).fill(0);
     let nextPartIndex = 0;
 
+    let lastProgressEmit = 0;
     const emitSmoothByteProgress = () => {
       if (!onProgress) return;
+      const now = performance.now();
+      if (now - lastProgressEmit < 80) return;
+      lastProgressEmit = now;
       const totalLoaded = partLoadedBytes.reduce((sum, b) => sum + b, 0);
       const pct = Math.min(94, Math.max(6, 7 + Math.round((totalLoaded / Math.max(1, file.size)) * 87)));
       onProgress(pct);
     };
 
-    // Up to 5 parallel streams across all 5 channels per facility (File / Images / Video / Audio)
+    const isMobileDevice = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    // Up to 6 parallel streams on desktop across dedicated facility bots
     const CONCURRENCY =
-      isVid || candidates.length >= 5
+      !isMobileDevice && candidates.length >= 5
+        ? Math.min(6, totalParts)
+        : isVid || candidates.length >= 5
         ? Math.min(5, totalParts)
         : candidates.length >= 4
         ? Math.min(4, totalParts)
         : Math.min(3, totalParts);
     const runWorker = async (workerIdx: number) => {
       if (workerIdx > 0) {
-        await new Promise(r => setTimeout(r, workerIdx * 120));
+        await new Promise(r => setTimeout(r, workerIdx * 20));
       }
       while (nextPartIndex < totalParts) {
         const partIndex = nextPartIndex++;
@@ -1256,13 +1274,17 @@ export async function uploadToTelegram(
     const fileId = manifestUpload.fileId;
     const manifestToken = manifestUpload.botToken;
 
-    // Pre-register manifest with backend cache so first <video> Range 206 playback starts instantly!
+    // Pre-register manifest with backend cache (race with 1.2s timeout so slow cache calls never stall transfer finish)
     try {
-      await fetch('/api/telegram/register-manifest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileId, botToken: manifestToken, manifest })
-      });
+      await Promise.race([
+        fetch('/api/telegram/register-manifest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileId, botToken: manifestToken, manifest }),
+          keepalive: true,
+        }),
+        new Promise((r) => setTimeout(r, 1200)),
+      ]);
     } catch {}
 
     const baseProxy = `/api/telegram/download?fileId=${encodeURIComponent(fileId)}&botToken=${encodeURIComponent(manifestToken)}&name=${encodeURIComponent(file.name)}`;

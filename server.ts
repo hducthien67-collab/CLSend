@@ -1170,8 +1170,9 @@ async function startServer() {
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-ClSend-Stream', 'express');
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
       res.setHeader(
         'Content-Disposition',
         `attachment; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(customName)}`
@@ -1200,9 +1201,10 @@ async function startServer() {
           'Accept-Ranges': 'bytes',
           'Content-Length': chunksize,
           'Content-Type': mimeType,
+          'X-ClSend-Stream': 'express',
           'Content-Disposition': `attachment; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(customName)}`,
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type'
+          'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream'
         });
         req.on('close', () => { try { stream.destroy(); } catch {} });
         stream.on('error', () => { try { if (!res.headersSent) res.status(500).end(); else res.destroy(); } catch {} });
@@ -1375,7 +1377,12 @@ async function startServer() {
       const fieldName = endpoint === 'sendAudio' ? 'audio' : endpoint === 'sendVideo' ? 'video' : 'document';
       const form = new FormData();
       form.append('chat_id', chatId);
-      form.append(fieldName, new Blob([new Uint8Array(file.buffer)], { type: file.mimetype || 'application/octet-stream' }), file.originalname);
+      const zeroCopyView = new Uint8Array(
+        file.buffer.buffer as ArrayBuffer,
+        file.buffer.byteOffset,
+        file.buffer.byteLength
+      );
+      form.append(fieldName, new Blob([zeroCopyView], { type: file.mimetype || 'application/octet-stream' }), file.originalname);
       if (caption) form.append('caption', caption);
       if (endpoint === 'sendVideo') form.append('supports_streaming', 'true');
 
@@ -1837,8 +1844,9 @@ async function startServer() {
           res.setHeader('Content-Type', smallMime);
           res.setHeader('Accept-Ranges', 'bytes');
           res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.setHeader('X-ClSend-Stream', 'express');
           res.setHeader('Access-Control-Allow-Origin', '*');
-          res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+          res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
           res.setHeader(
             'Content-Disposition',
             `${dispositionType}; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(originalName)}`
@@ -1882,8 +1890,9 @@ async function startServer() {
         res.setHeader('Content-Type', manifestMime);
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('X-ClSend-Stream', 'express');
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
         res.setHeader(
           'Content-Disposition',
           `${dispositionType}; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(manifestName)}`
@@ -2463,8 +2472,9 @@ async function startServer() {
           res.setHeader('Content-Type', mimeType);
           res.setHeader('Accept-Ranges', 'bytes');
           res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.setHeader('X-ClSend-Stream', 'express');
           res.setHeader('Access-Control-Allow-Origin', '*');
-          res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+          res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
           res.setHeader(
             'Content-Disposition',
             `${dispositionType}; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(originalName)}`
@@ -2492,10 +2502,11 @@ async function startServer() {
               'Accept-Ranges': 'bytes',
               'Content-Length': chunksize,
               'Content-Type': mimeType,
+              'X-ClSend-Stream': 'express',
               'Content-Disposition': `${dispositionType}; filename="${safeAscii || 'file'}"; filename*=UTF-8''${encodeURIComponent(originalName)}`,
               'Cache-Control': 'public, max-age=3600',
               'Access-Control-Allow-Origin': '*',
-              'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type'
+              'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream'
             });
             res.on('close', () => { try { stream.destroy(); } catch {} });
             stream.on('error', () => { try { if (!res.headersSent) res.status(500).end(); else res.end(); } catch {} });
@@ -2555,10 +2566,11 @@ async function startServer() {
       res.status(upstreamRes.status);
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-ClSend-Stream', 'express');
       if (contentLength) res.setHeader('Content-Length', contentLength);
       if (contentRange) res.setHeader('Content-Range', contentRange);
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, Content-Type, X-ClSend-Stream');
       res.setHeader('Cache-Control', 'public, max-age=3600');
       const dispositionType = isInline ? 'inline' : 'attachment';
       res.setHeader(

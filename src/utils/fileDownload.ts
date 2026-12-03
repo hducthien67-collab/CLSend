@@ -381,7 +381,8 @@ export async function fetchVerifiedBlobFromUrl(
     let nextIdx = 0;
     let detectedManifest: any = null;
     let fatalProbeErr: Error | null = null;
-    const CONCURRENCY = Math.min(8, Math.max(1, windows.length));
+    const isMobileDev = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    const CONCURRENCY = Math.min(isMobileDev ? 6 : 10, Math.max(1, windows.length));
 
     const runFastWorker = async () => {
       while (nextIdx < windows.length && !detectedManifest && !fatalProbeErr) {
@@ -572,7 +573,8 @@ export async function fetchVerifiedBlobFromUrl(
     collected[0] = firstBuf;
 
     let nextIdx = 0;
-    const CONCURRENCY = Math.min(8, Math.max(1, windows.length));
+    const isMobileDev = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    const CONCURRENCY = Math.min(isMobileDev ? 6 : 10, Math.max(1, windows.length));
 
     const runSliceWorker = async () => {
       while (nextIdx < windows.length) {
@@ -696,9 +698,12 @@ async function downloadTelegramManifestBlob(
     while (nextIdx < shards.length) {
       const idx = nextIdx++;
       const s = shards[idx];
+      const shardSize = Number(s.size) || 0;
       const shardUrl = `${window.location.origin}/api/telegram/download?fileId=${encodeURIComponent(String(s.fileId || ''))}&botToken=${encodeURIComponent(String(s.botToken || ''))}&name=${encodeURIComponent(`${targetFileName}.part${idx}`)}`;
-      shardBlobs[idx] = await fetchVerifiedBlobFromUrl(shardUrl, `${targetFileName}.part${idx}`, Number(s.size) || undefined, {
-        forceRangeProbe: true
+      shardBlobs[idx] = await fetchVerifiedBlobFromUrl(shardUrl, `${targetFileName}.part${idx}`, shardSize || undefined, {
+        forceRangeProbe: shardSize > MAX_PROXY_RANGE_SLICE_BYTES,
+        acceptsRanges: shardSize > MAX_PROXY_RANGE_SLICE_BYTES,
+        knownTotalSize: shardSize || undefined,
       });
       loadedBytes += shardBlobs[idx].size;
       if (totalBytes > 0) {
@@ -844,8 +849,8 @@ async function tryStreamLargeFileToSavePicker(
       throw lastErr || new Error('Failed streaming slice to disk');
     };
 
-    // Keep up to 6 slices in flight (<= 48MB RAM) while writing strictly sequentially to disk
-    const PREFETCH_DEPTH = 6;
+    // Keep up to 8 slices in flight while writing sequentially to disk
+    const PREFETCH_DEPTH = 8;
     const pending = new Map<number, Promise<ArrayBuffer>>();
     for (let k = 0; k < Math.min(PREFETCH_DEPTH, windows.length); k++) {
       pending.set(k, fetchRangeSlice(windows[k]));
@@ -881,7 +886,7 @@ async function tryStreamLargeFileToSavePicker(
 export async function downloadFileSafely(
   source: string,
   fileName: string,
-  onProgress?: (status: 'starting' | 'downloading' | 'completed' | 'error') => void,
+  onProgress?: (status: 'starting' | 'downloading' | 'completed' | 'error', pct?: number) => void,
   fallbackCacheKeys?: string[]
 ): Promise<boolean> {
   if (!source || !source.trim()) {
@@ -957,8 +962,10 @@ export async function downloadFileSafely(
     let acceptsRanges = false;
     let lastProgressBucket = -1;
     const handleSliceProgress = (loadedBytes: number, totalBytes: number) => {
-      if (!totalBytes || totalBytes <= 8 * 1024 * 1024) return;
+      if (!totalBytes) return;
       const pct = Math.min(99, Math.floor((loadedBytes / totalBytes) * 100));
+      if (onProgress) onProgress('downloading', pct);
+      if (totalBytes <= 8 * 1024 * 1024) return;
       const bucket = Math.floor(pct / 20);
       if (bucket > lastProgressBucket && pct > 0) {
         lastProgressBucket = bucket;
@@ -972,7 +979,7 @@ export async function downloadFileSafely(
     };
 
     try {
-      const headRes = await fetchWithTimeout(fetchUrl, { method: 'HEAD', cache: 'no-cache' }, 15000);
+      const headRes = await fetchWithTimeout(fetchUrl, { method: 'HEAD', cache: 'no-cache' }, 5000);
       if (headRes.ok) {
         const headCt = (headRes.headers.get('content-type') || '').toLowerCase();
         if (headCt.includes('text/html') && !isHtmlOrMarkupFilename(safeFileName)) {
@@ -980,19 +987,38 @@ export async function downloadFileSafely(
         }
         headSize = Number(headRes.headers.get('content-length') || 0);
         acceptsRanges = (headRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes');
+        const isExpressStream = (headRes.headers.get('x-clsend-stream') || '').toLowerCase() === 'express';
 
-        const isSameOriginRangeEndpoint =
+        const isSameOriginStreamEndpoint =
           fetchUrl.startsWith(window.location.origin) &&
           (fetchUrl.includes('/api/files/download/') ||
             fetchUrl.includes('/api/storage/download/') ||
-            fetchUrl.includes('/api/telegram/download')) &&
-          (acceptsRanges || headSize > 0);
+            fetchUrl.includes('/api/telegram/download'));
 
-        // Zero-RAM disk streaming for huge 150MB+ files in top-level Chromium/Edge browsers
-        if (isSameOriginRangeEndpoint && headSize > 150 * 1024 * 1024) {
+        // Fast Path: Express backend handles full parallel streaming & Content-Disposition natively.
+        // For files > 8MB, delegate straight to browser's C++ download manager at t=0ms (0 JS RAM overhead, instant start).
+        if (
+          isSameOriginStreamEndpoint &&
+          isExpressStream &&
+          headSize > 8 * 1024 * 1024 &&
+          !headCt.includes('application/json')
+        ) {
+          triggerBrowserSaveHref(fetchUrl, safeFileName, 0);
+          if (onProgress) onProgress('completed', 100);
+          notifyDownload(
+            pickActiveLang('Đang tải xuống "{name}"...', 'Downloading "{name}"...', '正在下载“{name}”...').replace('{name}', safeFileName),
+            'success'
+          );
+          return true;
+        }
+
+        const isSameOriginRangeEndpoint = isSameOriginStreamEndpoint && (acceptsRanges || headSize > 0);
+
+        // Zero-RAM disk streaming for huge 150MB+ files when running on capped serverless proxies (non-Express)
+        if (isSameOriginRangeEndpoint && !isExpressStream && headSize > 150 * 1024 * 1024) {
           const pickerOutcome = await tryStreamLargeFileToSavePicker(fetchUrl, safeFileName, headSize, handleSliceProgress);
           if (pickerOutcome === 'saved') {
-            if (onProgress) onProgress('completed');
+            if (onProgress) onProgress('completed', 100);
             notifyDownload(
               pickActiveLang('Đã tải về thành công "{name}"!', 'Successfully downloaded "{name}"!', '“{name}”下载成功！').replace('{name}', safeFileName),
               'success'
@@ -1008,14 +1034,11 @@ export async function downloadFileSafely(
         const isMobileDevice = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
         const directStreamThreshold = isMobileDevice ? 250 * 1024 * 1024 : 500 * 1024 * 1024;
         const isUltraHugeDirectStream =
-          fetchUrl.startsWith(window.location.origin) &&
-          (fetchUrl.includes('/api/files/download/') ||
-            fetchUrl.includes('/api/storage/download/') ||
-            fetchUrl.includes('/api/telegram/download')) &&
+          isSameOriginStreamEndpoint &&
           headSize > directStreamThreshold;
         if (isUltraHugeDirectStream) {
           triggerBrowserSaveHref(fetchUrl, safeFileName, 0);
-          if (onProgress) onProgress('completed');
+          if (onProgress) onProgress('completed', 100);
           notifyDownload(
             pickActiveLang('Đang tải xuống "{name}"...', 'Downloading "{name}"...', '正在下载“{name}”...').replace('{name}', safeFileName),
             'success'

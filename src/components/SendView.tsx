@@ -561,30 +561,28 @@ const SendViewComponent: React.FC = () => {
       return [...prev, ...nonDuplicates];
     });
 
-    // Generate thumbnails for image & video files when JS bytes are readable
-    for (const item of prepared) {
-      if (!item.readable) continue;
-      const file = item.file;
-      if (isImageFile(file)) {
-        try {
-          const thumb = await generateImageThumbnail(file, 480, 0.75);
-          if (thumb) {
-            setFileThumbnails(prev => ({ ...prev, [file.name]: thumb }));
-          }
-        } catch {
-          // ignore thumbnail errors
-        }
-      } else if (isVideoFile(file)) {
-        try {
-          const thumb = await generateVideoThumbnail(file);
-          if (thumb) {
-            setFileThumbnails(prev => ({ ...prev, [file.name]: thumb }));
-          }
-        } catch {
-          // ignore video thumbnail errors
+    // Generate thumbnails asynchronously in the background so auto-send starts at t=0ms
+    void (async () => {
+      for (const item of prepared) {
+        if (!item.readable) continue;
+        const file = item.file;
+        if (isImageFile(file)) {
+          try {
+            const thumb = await generateImageThumbnail(file, 480, 0.75);
+            if (thumb) {
+              setFileThumbnails(prev => ({ ...prev, [file.name]: thumb }));
+            }
+          } catch {}
+        } else if (isVideoFile(file)) {
+          try {
+            const thumb = await generateVideoThumbnail(file);
+            if (thumb) {
+              setFileThumbnails(prev => ({ ...prev, [file.name]: thumb }));
+            }
+          } catch {}
         }
       }
-    }
+    })();
 
     // Tự động gửi ngay lập tức tới thiết bị đã chọn nếu được kích hoạt qua 1-click
     if (pendingAutoSendTargetRef.current) {
@@ -592,7 +590,7 @@ const SendViewComponent: React.FC = () => {
       pendingAutoSendTargetRef.current = null;
       setTimeout(() => {
         sendToPeer(autoTarget, newItems);
-      }, 120);
+      }, 30);
     }
   };
 
@@ -921,170 +919,232 @@ const SendViewComponent: React.FC = () => {
     try {
       if (hasFiles) {
         const totalFiles = targetFiles.length;
-        for (let i = 0; i < totalFiles; i++) {
-          const item = targetFiles[i];
-          const currentNumber = i + 1;
-          
-          let currentDisplayPct = Math.min(92, Math.round((i / totalFiles) * 100) + 5);
-          setUploadProgress(currentDisplayPct);
-          const progressInterval = setInterval(() => {
-            currentDisplayPct += Math.floor(Math.random() * 5) + 2;
-            if (currentDisplayPct > 92) currentDisplayPct = 92;
-            setUploadProgress(currentDisplayPct);
-          }, 150);
+        const filePercents = new Array<number>(totalFiles).fill(0);
+        const senderDisplay = userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户');
 
-          setUploadProgressText(pick(
-            'Đang xử lý tệp {current}/{total}: "{name}"...',
-            'Processing file {current}/{total}: "{name}"...',
-            '正在处理文件 {current}/{total}：“{name}”...'
-          ).replace('{current}', String(currentNumber)).replace('{total}', String(totalFiles)).replace('{name}', item.name));
+        const refreshBatchProgress = (statusLine: string) => {
+          const totalPct = filePercents.reduce((s, n) => s + n, 0) / Math.max(1, totalFiles);
+          setUploadProgress(Math.min(99, Math.max(2, Math.round(totalPct))));
+          setUploadProgressText(statusLine);
+        };
 
-          let fileUrl = '';
-          let serverThumbnail = fileThumbnails[item.name] || item.thumbnail || '';
+        refreshBatchProgress(
+          pick(
+            'Đang kết nối truyền tải {total} tệp...',
+            'Connecting transfer for {total} file(s)...',
+            '正在建立 {total} 个文件的传输连接...'
+          ).replace('{total}', String(totalFiles))
+        );
 
-          if ((item.isFromCloud || item.isUrlLink) && item.cloudUrl) {
-            clearInterval(progressInterval);
-            // Stored in Cloud Drive or external TeraBox / URL
-            fileUrl = item.cloudUrl;
-            const fileShare = 100 / totalFiles;
-            const overall = Math.min(99, Math.round((i + 1) * fileShare));
-            setUploadProgress(overall);
-            setUploadProgressText(pick(
-              'Đã chuẩn bị tệp {source} {current}/{total}: "{name}"...',
-              'Prepared {source} file {current}/{total}: "{name}"...',
-              '已准备好 {source} 文件 {current}/{total}：“{name}”...'
-            ).replace('{source}', item.isTeraBox ? 'TeraBox' : pick('Cloud', 'cloud', '云端')).replace('{current}', String(currentNumber)).replace('{total}', String(totalFiles)).replace('{name}', item.name));
-          } else if (item.file) {
-            // Strategy 1: Real WebRTC P2P DataChannel direct device-to-device (0 Cloud quota used!)
-            const p2pAttempt = await clsendWebRtcClient
-              .sendFileToPeer({
-                file: item.file,
-                targetUid: target.uid,
-                targetDeviceId: target.deviceId,
-                senderUid: currentUser.uid,
-                senderName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
-                senderDevice: settings.deviceName,
-                onProgress: (pct) => {
-                  const fileShare = 100 / totalFiles;
-                  const overall = Math.min(99, Math.round(i * fileShare + (pct / 100) * fileShare));
-                  setUploadProgress(overall);
-                  setUploadProgressText(
-                    `⚡ P2P ${currentNumber}/${totalFiles}: "${item.name}" (${pct}%)...`
-                  );
-                },
-              })
-              .catch(() => ({ ok: false, reason: 'p2p_error' }));
+        const localEntries: Array<{ origIdx: number; item: SendFileItem; file: File }> = [];
+        targetFiles.forEach((item, origIdx) => {
+          if (!(item.isFromCloud || item.isUrlLink) && item.file) {
+            localEntries.push({ origIdx, item, file: item.file });
+          }
+        });
 
-            if (p2pAttempt.ok) {
-              clearInterval(progressInterval);
-              const safeP2PThumb =
-                serverThumbnail && serverThumbnail.length < 400000
-                  ? serverThumbnail
-                  : isImageFile(item.file)
-                  ? await generateImageThumbnail(item.file, 360, 0.72).catch(() => '')
-                  : '';
+        const p2pSucceededIndices = new Set<number>();
+        const p2pAuditPromises: Promise<unknown>[] = [];
 
-              await addDoc(collection(db, 'transfers'), {
-                senderId: currentUser.uid,
-                senderName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
-                senderDevice: settings.deviceName,
-                receiverId: target.uid,
-                receiverName: target.displayName || target.deviceName,
-                status: 'completed',
-                transferMode: 'p2p_webrtc',
-                createdAt: new Date().toISOString(),
-                fileName: item.name,
-                fileSize: item.size,
-                fileType: item.type || (isImageFile(item) ? 'image/jpeg' : 'application/octet-stream'),
-                fileUrl: '',
-                fileData: safeP2PThumb && safeP2PThumb.length < 400000 ? safeP2PThumb : '',
-                isTeraBox: false,
-                isUrlLink: false,
-              });
-              trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
-              trackAchievementActivity(currentUser.uid, 'file').catch(() => {});
-              continue;
+        // Strategy 1: Single-connection Batch WebRTC P2P DataChannels (LocalSend-speed direct LAN/Direct transfer!)
+        if (localEntries.length > 0) {
+          const batchOutcome = await clsendWebRtcClient
+            .sendFilesBatchToPeer({
+              files: localEntries.map((e) => e.file),
+              targetUid: target.uid,
+              targetDeviceId: target.deviceId,
+              senderUid: currentUser.uid,
+              senderName: senderDisplay,
+              senderDevice: settings.deviceName,
+              onFileProgress: (localIdx, pct) => {
+                const entry = localEntries[localIdx];
+                if (!entry) return;
+                filePercents[entry.origIdx] = pct;
+                refreshBatchProgress(
+                  `⚡ P2P ${entry.origIdx + 1}/${totalFiles}: "${entry.item.name}" (${pct}%)...`
+                );
+              },
+              onFileComplete: (localIdx, ok) => {
+                if (!ok) return;
+                const entry = localEntries[localIdx];
+                if (!entry) return;
+                p2pSucceededIndices.add(entry.origIdx);
+                filePercents[entry.origIdx] = 100;
+                const cachedThumb = fileThumbnails[entry.item.name] || entry.item.thumbnail || '';
+                const p2pAuditPromise = (async () => {
+                  const safeP2PThumb =
+                    cachedThumb && cachedThumb.length < 400000
+                      ? cachedThumb
+                      : isImageFile(entry.file) && entry.file.size <= 8 * 1024 * 1024
+                      ? await Promise.race([
+                          generateImageThumbnail(entry.file, 360, 0.72).catch(() => ''),
+                          new Promise<string>((r) => setTimeout(() => r(''), 250)),
+                        ])
+                      : '';
+                  await addDoc(collection(db, 'transfers'), {
+                    senderId: currentUser.uid,
+                    senderName: senderDisplay,
+                    senderDevice: settings.deviceName,
+                    receiverId: target.uid,
+                    receiverName: target.displayName || target.deviceName,
+                    status: 'completed',
+                    transferMode: 'p2p_webrtc',
+                    createdAt: new Date().toISOString(),
+                    fileName: entry.item.name,
+                    fileSize: entry.item.size,
+                    fileType: entry.item.type || (isImageFile(entry.item) ? 'image/jpeg' : 'application/octet-stream'),
+                    fileUrl: '',
+                    fileData: safeP2PThumb && safeP2PThumb.length < 400000 ? safeP2PThumb : '',
+                    isTeraBox: false,
+                    isUrlLink: false,
+                  });
+                  trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
+                  trackAchievementActivity(currentUser.uid, 'file').catch(() => {});
+                })();
+                p2pAuditPromises.push(p2pAuditPromise);
+              },
+            })
+            .catch(() => ({ connected: false, results: [] }));
+
+          if (!batchOutcome.connected) {
+            for (const e of localEntries) {
+              filePercents[e.origIdx] = 0;
             }
+          }
+        }
 
-            // Strategy 2: Cloud Relay Fallback (Telegram Primary -> Backblaze B2 Secondary / Local Disk 72h TTL)
-            try {
-              const uploaded = await uploadFileToServer(
-                item.file,
-                (pct) => {
-                  const fileShare = 100 / totalFiles;
-                  const overall = Math.min(99, Math.round(i * fileShare + (pct / 100) * fileShare));
-                  setUploadProgress(overall);
-                  setUploadProgressText(pick(
-                    'Đang gửi tệp {current}/{total}: "{name}" ({pct}%)...',
-                    'Sending file {current}/{total}: "{name}" ({pct}%)...',
-                    '正在发送文件 {current}/{total}：“{name}” ({pct}%)...'
-                  ).replace('{current}', String(currentNumber)).replace('{total}', String(totalFiles)).replace('{name}', item.name).replace('{pct}', String(pct)));
-                },
-                { userId: currentUser.uid, isTemporary: true }
+        // Strategy 2: Parallel Cloud Relay & Cloud/URL items for anything not delivered directly via P2P
+        const remainingIndices = targetFiles
+          .map((_, idx) => idx)
+          .filter((idx) => !p2pSucceededIndices.has(idx));
+
+        if (remainingIndices.length > 0) {
+          let cursor = 0;
+          const isMobileClient = typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+          const UPLOAD_CONCURRENCY = Math.min(isMobileClient ? 2 : 3, remainingIndices.length);
+
+          const processCloudIndex = async (i: number) => {
+            const item = targetFiles[i];
+            const currentNumber = i + 1;
+            let fileUrl = '';
+            let serverThumbnail = fileThumbnails[item.name] || item.thumbnail || '';
+
+            if ((item.isFromCloud || item.isUrlLink) && item.cloudUrl) {
+              fileUrl = item.cloudUrl;
+              filePercents[i] = 100;
+              refreshBatchProgress(
+                pick(
+                  'Đã chuẩn bị tệp {source} {current}/{total}: "{name}"...',
+                  'Prepared {source} file {current}/{total}: "{name}"...',
+                  '已准备好 {source} 文件 {current}/{total}：“{name}”...'
+                )
+                  .replace('{source}', item.isTeraBox ? 'TeraBox' : pick('Cloud', 'cloud', '云端'))
+                  .replace('{current}', String(currentNumber))
+                  .replace('{total}', String(totalFiles))
+                  .replace('{name}', item.name)
               );
-              clearInterval(progressInterval);
-              fileUrl = uploaded.url;
-              if (uploaded.thumbnail) {
-                serverThumbnail = uploaded.thumbnail;
+            } else if (item.file) {
+              try {
+                const uploaded = await uploadFileToServer(
+                  item.file,
+                  (pct) => {
+                    filePercents[i] = pct;
+                    refreshBatchProgress(
+                      pick(
+                        'Đang gửi tệp {current}/{total}: "{name}" ({pct}%)...',
+                        'Sending file {current}/{total}: "{name}" ({pct}%)...',
+                        '正在发送文件 {current}/{total}：“{name}” ({pct}%)...'
+                      )
+                        .replace('{current}', String(currentNumber))
+                        .replace('{total}', String(totalFiles))
+                        .replace('{name}', item.name)
+                        .replace('{pct}', String(pct))
+                    );
+                  },
+                  { userId: currentUser.uid, isTemporary: true }
+                );
+                fileUrl = uploaded.url;
+                if (uploaded.thumbnail) {
+                  serverThumbnail = uploaded.thumbnail;
+                }
+              } catch (uploadErr: any) {
+                if (uploadErr?.isPolicyError) {
+                  setStatusMessage(uploadErr.message);
+                  throw uploadErr;
+                }
+                console.warn(`Server upload notice for ${item.name}, using resilient direct fallback:`, uploadErr);
+                const fallback = await createClientFallbackFileInfo(item.file);
+                fileUrl = fallback.url || '';
+                serverThumbnail = fallback.thumbnail || (isImageFile(item.file) ? fallback.url : '');
               }
-            } catch (uploadErr: any) {
-              clearInterval(progressInterval);
-              if (uploadErr?.isPolicyError) {
-                setStatusMessage(uploadErr.message);
-                throw uploadErr;
-              }
-              console.warn(`Server upload notice for ${item.name}, using resilient direct fallback:`, uploadErr);
-              const fallback = await createClientFallbackFileInfo(item.file);
-              fileUrl = fallback.url || '';
-              serverThumbnail = fallback.thumbnail || (isImageFile(item.file) ? fallback.url : '');
             }
-          }
 
-          // Safety guard: Ensure properties never exceed Firestore limits (1,048,487 bytes)
-          const safeUrl = (fileUrl && fileUrl.length < 700000) ? fileUrl : '';
-          const safeData = (serverThumbnail && serverThumbnail.length < 700000) ? serverThumbnail : '';
+            const safeUrl = (fileUrl && fileUrl.length < 700000) ? fileUrl : '';
+            const safeData = (serverThumbnail && serverThumbnail.length < 700000) ? serverThumbnail : '';
 
-          if (!safeUrl || !safeUrl.trim()) {
-            console.error(`Không thể gửi tệp "${item.name}" do lỗi kết nối lưu trữ.`);
-            setStatusMessage(pick(
-              'Không thể gửi tệp "{name}" do không thể kết nối lưu trữ lên máy chủ. Vui lòng thử lại.',
-              'Unable to send "{name}" due to storage upload failure. Please try again.',
-              '由于存储上传失败，无法发送 “{name}”，请重试。'
-            ).replace('{name}', item.name));
-            continue;
-          }
+            if (!safeUrl || !safeUrl.trim()) {
+              console.error(`Không thể gửi tệp "${item.name}" do lỗi kết nối lưu trữ.`);
+              setStatusMessage(
+                pick(
+                  'Không thể gửi tệp "{name}" do không thể kết nối lưu trữ lên máy chủ. Vui lòng thử lại.',
+                  'Unable to send "{name}" due to storage upload failure. Please try again.',
+                  '由于存储上传失败，无法发送 “{name}”，请重试。'
+                ).replace('{name}', item.name)
+              );
+              return;
+            }
 
-          const shouldSetB2Ttl = !item.isUrlLink && !item.isTeraBox && !safeUrl.includes('/api/telegram/') && (safeUrl.includes('/api/storage/') || safeUrl.includes('/api/files/'));
-          const payload: any = {
-            senderId: currentUser.uid,
-            senderName: userProfile?.displayName || currentUser.displayName || pick('Người dùng', 'User', '用户'),
-            senderDevice: settings.deviceName,
-            receiverId: target.uid,
-            receiverName: target.displayName || target.deviceName,
-            status: 'pending',
-            transferMode: 'cloud_relay',
-            ...(shouldSetB2Ttl ? { expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString() } : {}),
-            createdAt: new Date().toISOString(),
-            fileName: item.name,
-            fileSize: item.size,
-            fileType: item.type || (isImageFile(item) ? 'image/jpeg' : 'application/octet-stream'),
-            fileUrl: safeUrl,
-            fileData: safeData,
-            isTeraBox: item.isTeraBox || false,
-            isUrlLink: item.isUrlLink || false
+            filePercents[i] = 100;
+            const shouldSetB2Ttl =
+              !item.isUrlLink &&
+              !item.isTeraBox &&
+              !safeUrl.includes('/api/telegram/') &&
+              (safeUrl.includes('/api/storage/') || safeUrl.includes('/api/files/'));
+            const payload: any = {
+              senderId: currentUser.uid,
+              senderName: senderDisplay,
+              senderDevice: settings.deviceName,
+              receiverId: target.uid,
+              receiverName: target.displayName || target.deviceName,
+              status: 'pending',
+              transferMode: 'cloud_relay',
+              ...(shouldSetB2Ttl ? { expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString() } : {}),
+              createdAt: new Date().toISOString(),
+              fileName: item.name,
+              fileSize: item.size,
+              fileType: item.type || (isImageFile(item) ? 'image/jpeg' : 'application/octet-stream'),
+              fileUrl: safeUrl,
+              fileData: safeData,
+              isTeraBox: item.isTeraBox || false,
+              isUrlLink: item.isUrlLink || false,
+            };
+
+            await addDoc(collection(db, 'transfers'), payload);
+            trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
+            trackAchievementActivity(currentUser.uid, 'file').catch(() => {});
           };
 
-          await addDoc(collection(db, 'transfers'), payload);
-          trackAchievementActivity(currentUser.uid, 'p2p_transfer').catch(() => {});
-          trackAchievementActivity(currentUser.uid, 'file').catch(() => {});
+          const workers = Array.from({ length: UPLOAD_CONCURRENCY }, async () => {
+            while (cursor < remainingIndices.length) {
+              const idx = remainingIndices[cursor++];
+              await processCloudIndex(idx);
+            }
+          });
+          await Promise.all(workers);
+        }
+
+        if (p2pAuditPromises.length > 0) {
+          await Promise.allSettled(p2pAuditPromises);
         }
 
         setUploadProgress(100);
-        setUploadProgressText(pick(
-          'Hoàn tất gửi {total} tệp!',
-          'Completed sending {total} file(s)!',
-          '已完成发送 {total} 个文件！'
-        ).replace('{total}', String(totalFiles)));
+        setUploadProgressText(
+          pick(
+            'Hoàn tất gửi {total} tệp!',
+            'Completed sending {total} file(s)!',
+            '已完成发送 {total} 个文件！'
+          ).replace('{total}', String(totalFiles))
+        );
       }
 
       if (hasText) {

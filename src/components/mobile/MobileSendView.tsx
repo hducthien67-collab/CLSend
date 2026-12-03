@@ -174,102 +174,153 @@ export const MobileSendView: React.FC = () => {
     setIsActionSheetOpen(false);
 
     try {
-      const readableFiles: File[] = [];
-      for (const sf of safeFiles) {
-        readableFiles.push(await ensureReadableFileSnapshot(sf));
+      const readableFiles = await Promise.all(safeFiles.map((sf) => ensureReadableFileSnapshot(sf)));
+      const totalCount = readableFiles.length;
+      const senderDisplay =
+        userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile');
+      const filePercents = new Array<number>(totalCount).fill(0);
+      const updateOverallPct = () => {
+        const avg = filePercents.reduce((s, n) => s + n, 0) / Math.max(1, totalCount);
+        setSendProgress(Math.min(98, Math.max(5, Math.round(avg))));
+      };
+
+      const p2pSucceeded = new Set<number>();
+      const p2pAudits: Promise<unknown>[] = [];
+
+      // Strategy 1: Single-connection Batch WebRTC P2P DataChannels
+      const batchOutcome = await clsendWebRtcClient
+        .sendFilesBatchToPeer({
+          files: readableFiles,
+          targetUid: target.uid,
+          targetDeviceId: target.deviceId,
+          senderUid: currentUser.uid,
+          senderName: senderDisplay,
+          senderDevice: settings?.deviceName || t('mobile_send.phone'),
+          onFileProgress: (idx, pct) => {
+            filePercents[idx] = pct;
+            updateOverallPct();
+          },
+          onFileComplete: (idx, ok) => {
+            if (!ok) return;
+            p2pSucceeded.add(idx);
+            filePercents[idx] = 100;
+            updateOverallPct();
+            const file = readableFiles[idx];
+            p2pAudits.push(
+              (async () => {
+                const thumbP2P =
+                  isImageFile(file) && file.size <= 8 * 1024 * 1024
+                    ? await Promise.race([
+                        generateImageThumbnail(file, 360, 0.72).catch(() => null),
+                        new Promise<null>((r) => setTimeout(() => r(null), 250)),
+                      ])
+                    : null;
+                await addDoc(collection(db, 'transfers'), {
+                  senderId: currentUser.uid,
+                  senderName: senderDisplay,
+                  senderDevice: settings?.deviceName || t('mobile_send.phone'),
+                  receiverId: target.uid,
+                  receiverName: target.displayName || target.deviceName || t('mobile_send.receiver'),
+                  fileName: file.name,
+                  fileSize: file.size,
+                  fileType: file.type || 'application/octet-stream',
+                  fileUrl: '',
+                  fileData: thumbP2P && thumbP2P.length < 400000 ? thumbP2P : null,
+                  status: 'completed',
+                  transferMode: 'p2p_webrtc',
+                  createdAt: new Date().toISOString(),
+                });
+              })()
+            );
+          },
+        })
+        .catch(() => ({ connected: false, results: [] }));
+
+      if (!batchOutcome.connected) {
+        filePercents.fill(0);
       }
 
-      for (let i = 0; i < readableFiles.length; i++) {
-        const file = readableFiles[i];
+      // Strategy 2: Parallel Cloud Relay Fallback for remaining files
+      const remainingIndices = readableFiles
+        .map((_, idx) => idx)
+        .filter((idx) => !p2pSucceeded.has(idx));
 
-        // Strategy 1: Direct WebRTC P2P DataChannel
-        const p2pAttempt = await clsendWebRtcClient
-          .sendFileToPeer({
-            file,
-            targetUid: target.uid,
-            targetDeviceId: target.deviceId,
-            senderUid: currentUser.uid,
-            senderName: userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile'),
-            senderDevice: settings?.deviceName || t('mobile_send.phone'),
-            onProgress: (pct) => {
-              setSendProgress(Math.min(95, Math.round((i * 100 + pct) / files.length)));
-            },
-          })
-          .catch(() => ({ ok: false, reason: 'p2p_error' }));
+      if (remainingIndices.length > 0) {
+        let cursor = 0;
+        const CONCURRENCY = Math.min(2, remainingIndices.length);
 
-        if (p2pAttempt.ok) {
-          const thumbP2P = isImageFile(file) ? await generateImageThumbnail(file, 360, 0.72).catch(() => null) : null;
+        const uploadOne = async (idx: number) => {
+          const file = readableFiles[idx];
+          let fileUrl = '';
+          let thumbnail: string | null = null;
+          const thumbPromise: Promise<string | null> = isImageFile(file)
+            ? generateImageThumbnail(file, 480, 0.75).catch(() => null)
+            : isVideoFile(file)
+            ? generateVideoThumbnail(file).catch(() => null)
+            : Promise.resolve(null);
+
+          try {
+            const uploaded = await uploadFileToServer(
+              file,
+              (pct) => {
+                filePercents[idx] = pct;
+                updateOverallPct();
+              },
+              { userId: currentUser.uid, isTemporary: true }
+            );
+            fileUrl = uploaded.url;
+            thumbnail =
+              uploaded.thumbnail ||
+              (await Promise.race([thumbPromise, new Promise<null>((res) => setTimeout(() => res(null), 500))]));
+          } catch (err: any) {
+            if (err?.isPolicyError) {
+              throw err;
+            }
+            const fallback = await createClientFallbackFileInfo(file);
+            fileUrl = fallback.url;
+            thumbnail = fallback.thumbnail || (await thumbPromise);
+          }
+
+          filePercents[idx] = 100;
+          updateOverallPct();
+          const safeUrl = fileUrl && fileUrl.length < 700000 ? fileUrl : '';
+          const safeThumb = thumbnail && thumbnail.length < 700000 ? thumbnail : null;
+          const shouldSetB2Ttl = !safeUrl.includes('/api/telegram/');
+
           await addDoc(collection(db, 'transfers'), {
             senderId: currentUser.uid,
-            senderName: userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile'),
+            senderName: senderDisplay,
             senderDevice: settings?.deviceName || t('mobile_send.phone'),
             receiverId: target.uid,
             receiverName: target.displayName || target.deviceName || t('mobile_send.receiver'),
             fileName: file.name,
             fileSize: file.size,
             fileType: file.type || 'application/octet-stream',
-            fileUrl: '',
-            fileData: thumbP2P && thumbP2P.length < 400000 ? thumbP2P : null,
-            status: 'completed',
-            transferMode: 'p2p_webrtc',
-            createdAt: new Date().toISOString()
+            fileUrl: safeUrl,
+            fileData: safeThumb,
+            status: 'pending',
+            transferMode: 'cloud_relay',
+            ...(shouldSetB2Ttl ? { expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString() } : {}),
+            createdAt: new Date().toISOString(),
           });
-          continue;
-        }
+        };
 
-        let fileUrl = '';
-        let thumbnail: string | null = null;
-        const thumbPromise: Promise<string | null> = isImageFile(file)
-          ? generateImageThumbnail(file, 480, 0.75).catch(() => null)
-          : isVideoFile(file)
-          ? generateVideoThumbnail(file).catch(() => null)
-          : Promise.resolve(null);
-
-        try {
-          const uploaded = await uploadFileToServer(
-            file,
-            (pct) => {
-              setSendProgress(Math.min(95, Math.round((i * 100 + pct) / files.length)));
-            },
-            { userId: currentUser.uid, isTemporary: true }
-          );
-          fileUrl = uploaded.url;
-          thumbnail = uploaded.thumbnail || await Promise.race([
-            thumbPromise,
-            new Promise<null>((res) => setTimeout(() => res(null), 800))
-          ]);
-        } catch (err: any) {
-          if (err?.isPolicyError) {
-            throw err;
-          }
-          const fallback = await createClientFallbackFileInfo(file);
-          fileUrl = fallback.url;
-          thumbnail = fallback.thumbnail || await thumbPromise;
-        }
-
-        const safeUrl = (fileUrl && fileUrl.length < 700000) ? fileUrl : '';
-        const safeThumb = (thumbnail && thumbnail.length < 700000) ? thumbnail : null;
-
-        const shouldSetB2Ttl = !safeUrl.includes('/api/telegram/');
-        await addDoc(collection(db, 'transfers'), {
-          senderId: currentUser.uid,
-          senderName: userProfile?.displayName || currentUser.displayName || settings?.deviceName || t('mobile_send.device_mobile'),
-          senderDevice: settings?.deviceName || t('mobile_send.phone'),
-          receiverId: target.uid,
-          receiverName: target.displayName || target.deviceName || t('mobile_send.receiver'),
-          fileName: file.name,
-          fileSize: file.size,
-          fileType: file.type || 'application/octet-stream',
-          fileUrl: safeUrl,
-          fileData: safeThumb,
-          status: 'pending',
-          transferMode: 'cloud_relay',
-          ...(shouldSetB2Ttl ? { expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString() } : {}),
-          createdAt: new Date().toISOString()
-        });
+        await Promise.all(
+          Array.from({ length: CONCURRENCY }, async () => {
+            while (cursor < remainingIndices.length) {
+              const idx = remainingIndices[cursor++];
+              await uploadOne(idx);
+            }
+          })
+        );
       }
 
-      showToast(t('mobile_send.send_files_success').replace('{count}', String(files.length)).replace('{name}', target.displayName || target.deviceName || ''), 'success');
+      if (p2pAudits.length > 0) {
+        await Promise.allSettled(p2pAudits);
+      }
+
+      setSendProgress(100);
+      showToast(t('mobile_send.send_files_success').replace('{count}', String(totalCount)).replace('{name}', target.displayName || target.deviceName || ''), 'success');
     } catch (err: any) {
       console.error('Send file error:', err);
       showToast(err.message || t('mobile_send.send_files_error'), 'error');

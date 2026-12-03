@@ -12,7 +12,7 @@ import {
   deleteDoc 
 } from 'firebase/firestore';
 import { DirectTransfer } from '../../types';
-import { P2PReceivedFile } from '../../utils/webrtcP2P';
+import { P2PReceivedFile, clsendWebRtcClient } from '../../utils/webrtcP2P';
 import { 
   Download, 
   FileText, 
@@ -58,7 +58,17 @@ export const MobileReceiveView: React.FC = () => {
   };
 
   const mergedTransfers = React.useMemo(() => {
-    const combined = [...p2pTransfers, ...transfers].filter((item) => {
+    const p2pKeys = new Set(
+      p2pTransfers.map((p) => `${p.senderId || ''}|${p.fileName || ''}|${p.fileSize || 0}`)
+    );
+    const filteredCloud = transfers.filter((item) => {
+      if (item.transferMode === 'p2p_webrtc' && !item.fileUrl && !item.fileData) {
+        const k = `${item.senderId || ''}|${item.fileName || ''}|${item.fileSize || 0}`;
+        if (p2pKeys.has(k)) return false;
+      }
+      return true;
+    });
+    const combined = [...p2pTransfers, ...filteredCloud].filter((item) => {
       if (item.senderId && blockedSet.has(item.senderId)) return false;
       if (guardMode === 'verified_only' && item.senderId?.startsWith('guest_')) return false;
       return true;
@@ -93,31 +103,42 @@ export const MobileReceiveView: React.FC = () => {
 
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUser) return;
+    const mapP2PToTransfer = (detail: P2PReceivedFile): DirectTransfer => ({
+      id: detail.id,
+      senderId: detail.senderUid,
+      senderName: detail.senderName,
+      senderDevice: detail.senderDevice,
+      receiverId: currentUser.uid,
+      receiverName: settings.deviceName,
+      fileName: detail.fileName,
+      fileSize: detail.fileSize,
+      fileType: detail.fileType,
+      fileUrl: detail.blobUrl,
+      transferMode: 'p2p_webrtc',
+      status: 'completed',
+      createdAt: detail.receivedAt,
+    });
+
+    const recent = clsendWebRtcClient.getRecentReceivedFiles().filter((d) => Boolean(d.blobUrl));
+    if (recent.length > 0) {
+      setP2pTransfers((prev) => {
+        const existingIds = new Set(prev.map((x) => x.id));
+        const added = recent.filter((d) => !existingIds.has(d.id)).map(mapP2PToTransfer);
+        return added.length > 0 ? [...added, ...prev].slice(0, 30) : prev;
+      });
+    }
+
     const onP2PReceived = (ev: Event) => {
       const detail = (ev as CustomEvent<P2PReceivedFile>).detail;
       if (!detail || !detail.blobUrl) return;
-      const item: DirectTransfer = {
-        id: detail.id,
-        senderId: detail.senderUid,
-        senderName: detail.senderName,
-        senderDevice: detail.senderDevice,
-        receiverId: currentUser.uid,
-        receiverName: settings.deviceName,
-        fileName: detail.fileName,
-        fileSize: detail.fileSize,
-        fileType: detail.fileType,
-        fileUrl: detail.blobUrl,
-        transferMode: 'p2p_webrtc',
-        status: 'completed',
-        createdAt: detail.receivedAt,
-      };
+      const item = mapP2PToTransfer(detail);
       setP2pTransfers((prev) => [item, ...prev.filter((x) => x.id !== item.id)].slice(0, 30));
     };
     window.addEventListener('clsend:p2p-received', onP2PReceived as EventListener);
     return () => window.removeEventListener('clsend:p2p-received', onP2PReceived as EventListener);
   }, [currentUser?.uid, settings.deviceName]);
 
-  const handleDownload = async (transfer: DirectTransfer) => {
+  const handleDownload = (transfer: DirectTransfer) => {
     if (transfer.fileName) {
       const safety = inspectFileSecurity({ name: transfer.fileName, type: transfer.fileType });
       if (!safety.isSafe) {
@@ -130,12 +151,10 @@ export const MobileReceiveView: React.FC = () => {
     if (!source || !transfer.fileName) return;
 
     if (!transfer.id.startsWith('p2p_')) {
-      try {
-        await updateDoc(doc(db, 'transfers', transfer.id), { status: 'completed' });
-      } catch {}
+      void updateDoc(doc(db, 'transfers', transfer.id), { status: 'completed' }).catch(() => {});
     }
 
-    downloadFileSafely(source, transfer.fileName, undefined, [transfer.id]);
+    void downloadFileSafely(source, transfer.fileName, undefined, [transfer.id]);
   };
 
   const handleBlockSender = (item: DirectTransfer) => {

@@ -82,7 +82,17 @@ function getFileCategory(mimeType: string, fileName: string): 'image' | 'video' 
 }
 
 const ReceiveViewComponent: React.FC = () => {
-  const { currentUser, settings, updateSettings } = useAuth();
+  const { currentUser, userProfile, settings, updateSettings } = useAuth();
+  const activeAvatarUrl = settings.customAvatarUrl || userProfile?.customAvatarUrl || currentUser?.photoURL;
+  const activeAvatarInitial = (
+    userProfile?.displayName ||
+    currentUser?.displayName ||
+    currentUser?.email ||
+    settings.deviceName ||
+    'U'
+  )
+    .charAt(0)
+    .toUpperCase();
   const { t, currentLang } = useLanguage();
   const pick = <T,>(vi: T, en: T, zh: T): T => pickLang(currentLang, vi, en, zh);
   const { blockedSet, guardMode, blockPeer } = usePeerSafety();
@@ -679,76 +689,80 @@ const ReceiveViewComponent: React.FC = () => {
         </div>
       )}
 
-      {/* Ready to Receive Status Card & Storage Quick Settings */}
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xl relative overflow-hidden space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-center gap-4 min-w-0">
-            <div 
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-white shadow-xl shrink-0 ring-2 ring-white/10"
+      {/* Ready to Receive Header & Quick Controls (Single-Elevation, Zero Nested Card Clutter) */}
+      <div className="bg-slate-900/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div
+              className="w-12 h-12 rounded-2xl flex items-center justify-center text-white text-lg font-bold shrink-0 ring-2 ring-emerald-500/35 shadow-md overflow-hidden relative"
               style={{ backgroundColor: settings.avatarColor }}
             >
-              <Download className="w-7 h-7 sm:w-8 sm:h-8" />
+              <span>{activeAvatarInitial}</span>
+              {activeAvatarUrl && (
+                <img
+                  src={activeAvatarUrl}
+                  alt={userProfile?.displayName || currentUser?.displayName || 'Avatar'}
+                  className="absolute inset-0 w-full h-full object-cover z-10"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+              )}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-lg sm:text-xl font-black text-white tracking-tight truncate">
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight truncate">
                   {settings.deviceName}
-                </span>
-                <span className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
-                  <Radio className="w-3 h-3 animate-pulse" />
-                  {t('receive.ready')}
+                </h2>
+                <span className="text-xs font-medium text-emerald-400">
+                  · {t('receive.ready')}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-slate-400 mt-0.5 truncate">
                 {t('receive.ready_sub')}
               </p>
             </div>
           </div>
 
-          {/* Quick Storage & Auto Save toggles */}
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Toggle 1: Auto Accept */}
-            <div className="flex items-center gap-3 bg-slate-950/70 p-3 rounded-2xl border border-slate-800/90 shadow-sm">
-              <div className="text-left">
-                <span className="text-xs font-bold text-white block">{t('receive.auto_accept')}</span>
-                <span className="text-[10px] text-slate-400 block">{t('receive.auto_accept_sub')}</span>
-              </div>
+          {/* Compact Inline Toggles */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-950/75 border border-slate-800">
+              <span className="text-xs font-semibold text-slate-200">{t('receive.auto_accept')}</span>
               <button
                 id="toggle-quick-save-btn"
                 type="button"
                 onClick={() => updateSettings({ autoAccept: !settings.autoAccept })}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                  settings.autoAccept ? 'bg-emerald-600' : 'bg-slate-700'
+                title={t('receive.auto_accept_sub')}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                  settings.autoAccept ? 'bg-emerald-500' : 'bg-slate-700'
                 }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                    settings.autoAccept ? 'translate-x-5' : 'translate-x-0'
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition duration-200 ${
+                    settings.autoAccept ? 'translate-x-4' : 'translate-x-0'
                   }`}
                 />
               </button>
             </div>
 
-            {/* Toggle 2: Auto Save to Cloud */}
-            <div className="flex items-center gap-3 bg-slate-950/70 p-3 rounded-2xl border border-sky-500/30 shadow-sm">
-              <div className="text-left">
-                <span className="text-xs font-bold text-sky-300 flex items-center gap-1">
-                  <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                  {t('receive.auto_cloud')}
-                </span>
-                <span className="text-[10px] text-slate-400 block">{t('receive.auto_cloud_sub')}</span>
-              </div>
+            <div className="flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-950/75 border border-slate-800">
+              <span className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                {t('receive.auto_cloud')}
+              </span>
               <button
                 id="toggle-auto-cloud-btn"
                 type="button"
                 onClick={() => toggleAutoSaveToCloud(!autoSaveToCloud)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                  autoSaveToCloud ? 'bg-sky-600' : 'bg-slate-700'
+                title={t('receive.auto_cloud_sub')}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                  autoSaveToCloud ? 'bg-sky-500' : 'bg-slate-700'
                 }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                    autoSaveToCloud ? 'translate-x-5' : 'translate-x-0'
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition duration-200 ${
+                    autoSaveToCloud ? 'translate-x-4' : 'translate-x-0'
                   }`}
                 />
               </button>
@@ -756,32 +770,31 @@ const ReceiveViewComponent: React.FC = () => {
           </div>
         </div>
 
-        {/* Live Quick Stats Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80">
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
-            <span className="text-[11px] text-slate-400 block">{t('receive.stat_total')}</span>
-            <span className="text-sm font-bold text-white font-mono mt-0.5 block">
-              {allTransfers.length}
-            </span>
+        {/* Clean Hairline Summary Metrics (No nested boxes) */}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-3 border-t border-slate-800/80 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">{t('receive.stat_total')}</span>
+            <span className="font-mono font-bold text-white tabular-nums">{allTransfers.length}</span>
           </div>
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
-            <span className="text-[11px] text-slate-400 block">{t('receive.stat_size')}</span>
-            <span className="text-sm font-bold text-emerald-400 font-mono mt-0.5 block">
-              {formatFileSize(totalReceivedBytes)}
-            </span>
+          <span className="hidden sm:inline text-slate-800">|</span>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">{t('receive.stat_size')}</span>
+            <span className="font-mono font-bold text-emerald-400 tabular-nums">{formatFileSize(totalReceivedBytes)}</span>
           </div>
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
-            <span className="text-[11px] text-slate-400 block">{t('receive.stat_saved')}</span>
-            <span className="text-sm font-bold text-sky-300 font-mono mt-0.5 block">
-              {tabCounts.saved_cloud}
-            </span>
+          <span className="hidden sm:inline text-slate-800">|</span>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">{t('receive.stat_saved')}</span>
+            <span className="font-mono font-bold text-sky-300 tabular-nums">{tabCounts.saved_cloud}</span>
           </div>
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
-            <span className="text-[11px] text-slate-400 block">{t('receive.stat_pending')}</span>
-            <span className="text-sm font-bold text-amber-400 font-mono mt-0.5 block">
-              {tabCounts.pending}
-            </span>
-          </div>
+          {tabCounts.pending > 0 && (
+            <>
+              <span className="hidden sm:inline text-slate-800">|</span>
+              <div className="flex items-center gap-2">
+                <span className="text-amber-300">{t('receive.stat_pending')}</span>
+                <span className="font-mono font-bold text-amber-400 tabular-nums">{tabCounts.pending}</span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -814,157 +827,122 @@ const ReceiveViewComponent: React.FC = () => {
         </div>
       )}
 
-      {/* ============================================================ */}
-      {/* TABS & SEARCH BAR (DANH MỤC TAB NHẬN) */}
-      {/* ============================================================ */}
-      <div className="space-y-4">
+      {/* Segmented Filter Bar & Search */}
+      <div className="space-y-3.5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          
-          {/* 5 SUB-TABS LIKE IMAGE */}
-          <div className="flex items-center gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto no-scrollbar">
-            {/* TAB 1: TẤT CẢ */}
+          {/* Segmented Category Filter */}
+          <div className="flex items-center gap-1 p-1 bg-slate-900/90 border border-slate-800 rounded-xl overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('all')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'all'
-                  ? 'bg-emerald-500 text-slate-950 shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  ? 'bg-emerald-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
               }`}
             >
-              <Layers className="w-3.5 h-3.5" />
               <span>{t('receive.tab_all')}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                activeTab === 'all' ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-800 text-slate-300'
-              }`}>
-                {tabCounts.all}
-              </span>
+              <span className="font-mono tabular-nums opacity-80">{tabCounts.all}</span>
             </button>
 
-            {/* TAB 2: TỆP TIN & ẢNH */}
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('files')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'files'
-                  ? 'bg-emerald-500 text-slate-950 shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  ? 'bg-emerald-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
               }`}
             >
               <Files className="w-3.5 h-3.5 shrink-0" />
               <span>{t('receive.tab_files')}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                activeTab === 'files' ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-800 text-slate-300'
-              }`}>
-                {tabCounts.files}
-              </span>
+              <span className="font-mono tabular-nums opacity-80">{tabCounts.files}</span>
             </button>
 
-            {/* TAB 3: VĂN BẢN & LIÊN KẾT */}
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('text')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'text'
-                  ? 'bg-teal-500 text-slate-950 shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  ? 'bg-teal-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
               }`}
             >
-              <Copy className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5 shrink-0" />
               <span>{t('receive.tab_text')}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                activeTab === 'text' ? 'bg-slate-950/30 text-slate-950' : 'bg-slate-800 text-slate-300'
-              }`}>
-                {tabCounts.text}
-              </span>
+              <span className="font-mono tabular-nums opacity-80">{tabCounts.text}</span>
             </button>
 
-            {/* TAB 4: ĐÃ LƯU KHO CLOUD */}
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('saved_cloud')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'saved_cloud'
-                  ? 'bg-sky-500 text-slate-950 shadow-md'
-                  : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800'
+                  ? 'bg-sky-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/70'
               }`}
             >
-              <Cloud className="w-3.5 h-3.5 text-sky-400" />
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
               <span>{t('receive.tab_saved')}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                activeTab === 'saved_cloud' ? 'bg-slate-950/30 text-slate-950' : 'bg-sky-950 text-sky-300 border border-sky-500/30'
-              }`}>
-                {tabCounts.saved_cloud}
-              </span>
+              <span className="font-mono tabular-nums opacity-80">{tabCounts.saved_cloud}</span>
             </button>
 
-            {/* TAB 5: CHỜ DUYỆT (NẾU CÓ) */}
             {tabCounts.pending > 0 && (
               <button
                 type="button"
                 onClick={() => handleSelectReceiveTab('pending')}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                   activeTab === 'pending'
-                    ? 'bg-amber-500 text-slate-950 shadow-md'
-                    : 'text-amber-400 hover:bg-slate-800'
+                    ? 'bg-amber-500 text-slate-950 font-bold'
+                    : 'text-amber-300 hover:bg-slate-800/70'
                 }`}
               >
-                <Clock className="w-3.5 h-3.5" />
+                <Clock className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('receive.tab_pending')}</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold bg-amber-500 text-slate-950 animate-pulse">
-                  {tabCounts.pending}
-                </span>
+                <span className="font-mono tabular-nums">{tabCounts.pending}</span>
               </button>
             )}
           </div>
 
-          {/* SEARCH & ACTIONS */}
+          {/* Search & Compact Actions */}
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Search Input */}
-            <div className="relative flex-1 sm:w-64">
+            <div className="relative flex-1 sm:w-60">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('receive.search_placeholder')}
-                className="w-full pl-9 pr-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                className="w-full pl-9 pr-7 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
               )}
             </div>
 
-            {/* SAVE ALL TO CLOUD BUTTON */}
             {transfers.length > 0 && (
               <>
                 <button
                   type="button"
                   onClick={handleSaveAllToCloudDrive}
                   disabled={isSavingAllToCloud}
-                  className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-sky-700/60 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-sky-600/20 transition-all active:scale-95 cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 disabled:bg-sky-700/60 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   title={t('receive.save_all')}
                 >
                   {isSavingAllToCloud ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>{t('receive.saved')}...</span>
-                    </>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <>
-                      <Cloud className="w-3.5 h-3.5" />
-                      <span>{t('receive.save_all')}</span>
-                    </>
+                    <Cloud className="w-3.5 h-3.5" />
                   )}
+                  <span>{isSavingAllToCloud ? `${t('receive.saved')}...` : t('receive.save_all')}</span>
                 </button>
 
-                {/* EXPORT JSON */}
                 <button
                   type="button"
                   onClick={handleExportHistory}
@@ -974,7 +952,6 @@ const ReceiveViewComponent: React.FC = () => {
                   <Database className="w-4 h-4 text-teal-400" />
                 </button>
 
-                {/* CLEAR ALL BUTTON */}
                 <button
                   type="button"
                   onClick={() => setShowClearConfirm(true)}
@@ -1023,42 +1000,34 @@ const ReceiveViewComponent: React.FC = () => {
           </div>
         )}
 
-        {/* Transfer Item List */}
+        {/* Transfer Item List (Clean & Simplified) */}
         {filteredTransfers.length === 0 ? (
-          <div className="bg-slate-900/60 border border-slate-800/80 rounded-3xl p-10 sm:p-14 text-center space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-slate-800/80 text-slate-400 mx-auto flex items-center justify-center shadow-inner">
-              <Download className="w-8 h-8" />
+          <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-10 sm:p-14 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-slate-800/80 text-slate-400 mx-auto flex items-center justify-center">
+              <Download className="w-6 h-6" />
             </div>
-            <div className="space-y-1.5">
-              <h3 className="text-base font-bold text-white">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-white">
                 {t('receive.empty_title')}
               </h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
                 {t('receive.empty_sub')}
               </p>
             </div>
-            
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-400">
-              <span className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-sky-300">
-                <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                <span>{t('drive.desc')}</span>
-              </span>
-            </div>
           </div>
         ) : (
-          <div className="space-y-3.5">
+          <div className="space-y-2.5">
             {filteredTransfers.map((item) => {
               const isPending = item.status === 'pending';
-              const isCompleted = item.status === 'completed';
               const isDeclined = item.status === 'declined';
               const hasFile = !!(item.fileData || item.fileUrl);
+              const isTextOnly = Boolean(item.textContent) && !hasFile && !item.fileName;
               const isImage = (item.fileType?.startsWith('image/') || isImageFile({ name: item.fileName, type: item.fileType })) && hasFile;
               const isVideo = (item.fileType?.startsWith('video/') || isVideoFile({ name: item.fileName, type: item.fileType })) && hasFile;
               const viewUrl = item.fileUrl
                 ? item.fileUrl.replace('/api/files/download/', '/api/files/view/').replace('/api/storage/download/', '/api/storage/view/')
                 : '';
               const mediaSrc = item.fileData || viewUrl || item.fileUrl;
-              const imageSrc = mediaSrc;
               const isSavedInCloud = savedCloudIds[item.id] === 'saved';
               const isSavingInCloud = savedCloudIds[item.id] === 'saving';
               const fileSafety = item.fileName
@@ -1066,297 +1035,272 @@ const ReceiveViewComponent: React.FC = () => {
                 : { isSafe: true, sanitizedName: '' };
               const isUnsafeFile = !fileSafety.isSafe;
               const isGuestSender = Boolean(item.senderId?.startsWith('guest_'));
+              const isTeraBox = Boolean(item.isTeraBox || /terabox|1024tera|mirrobox|nephobox|teraboxapp/i.test(item.fileUrl || ''));
+              const timeStr = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              const senderLabel = item.senderDevice || item.senderName || pick('Thiết bị', 'Device', '设备');
+              const firstUrl = item.textContent ? extractUrls(item.textContent)[0] : undefined;
 
               return (
                 <div
                   key={item.id}
                   id={`transfer-item-${item.id}`}
-                  className={`bg-slate-900 border rounded-2xl p-4 sm:p-5 transition-all shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                  className={`bg-slate-900/95 border rounded-2xl p-4 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
                     isUnsafeFile
                       ? 'border-rose-500/50 bg-rose-950/20'
-                      : isPending 
-                      ? 'border-emerald-500/50 bg-emerald-500/5' 
-                      : 'border-slate-800 hover:border-slate-700'
+                      : isPending
+                      ? 'border-amber-500/45 bg-amber-500/5'
+                      : 'border-slate-800/90 hover:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-start gap-3.5 min-w-0">
-                    {/* Actual Image / Video Thumbnail or Document Icon */}
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    {/* Left Visual: Media Thumbnail / File Icon / Text Icon */}
                     {isImage ? (
-                      <div 
+                      <button
+                        type="button"
                         onClick={() => mediaSrc && setPreviewMedia({ type: 'image', url: mediaSrc, name: item.fileName })}
-                        className="relative group/thumb cursor-pointer w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border border-slate-700 bg-slate-950 shrink-0 shadow-md hover:ring-2 hover:ring-emerald-500 transition-all"
-                        title={pick('Nhấn để xem ảnh phóng to', 'Click to view enlarged image', '点击查看大图')}
+                        className="relative group/thumb w-12 h-12 rounded-xl overflow-hidden border border-slate-700 bg-slate-950 shrink-0 cursor-pointer hover:ring-2 hover:ring-emerald-500/70 transition-all"
+                        title={pick('Xem ảnh', 'View image', '查看图片')}
                       >
-                        <img 
-                          src={mediaSrc} 
-                          alt={item.fileName || pick('Ảnh', 'Image', '图片')} 
-                          className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform"
+                        <img
+                          src={mediaSrc}
+                          alt={item.fileName || pick('Ảnh', 'Image', '图片')}
+                          className="w-full h-full object-cover"
                         />
-                        <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                          <Eye className="w-4 h-4 text-white drop-shadow" />
-                        </div>
-                      </div>
+                      </button>
                     ) : isVideo ? (
-                      <div 
+                      <button
+                        type="button"
                         onClick={() => mediaSrc && setPreviewMedia({ type: 'video', url: mediaSrc, name: item.fileName })}
-                        className="relative group/thumb cursor-pointer w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden border border-emerald-500/40 bg-black shrink-0 shadow-md hover:ring-2 hover:ring-emerald-400 transition-all flex items-center justify-center"
-                        title={pick('Nhấn để phát video', 'Click to play video', '点击播放视频')}
+                        className="relative group/thumb w-12 h-12 rounded-xl overflow-hidden border border-emerald-500/35 bg-slate-950 shrink-0 cursor-pointer flex items-center justify-center hover:ring-2 hover:ring-emerald-400/70 transition-all"
+                        title={pick('Phát video', 'Play video', '播放视频')}
                       >
-                        <Film className="w-6 h-6 text-emerald-400" />
-                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover/thumb:opacity-100 transition-opacity">
-                          <Play className="w-4 h-4 text-white fill-white drop-shadow" />
-                        </div>
-                      </div>
+                        <Play className="w-5 h-5 text-emerald-400 fill-current" />
+                      </button>
                     ) : item.fileName ? (
                       <FileDocIcon fileName={item.fileName} mimeType={item.fileType} size="md" />
                     ) : (
-                      <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-teal-400 flex items-center justify-center shrink-0 border border-slate-700/50">
-                        <Copy className="w-5 h-5" />
+                      <div className="w-10 h-10 rounded-xl bg-teal-500/12 border border-teal-500/25 text-teal-400 flex items-center justify-center shrink-0">
+                        {firstUrl ? <LinkIcon className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
                       </div>
                     )}
 
+                    {/* Middle Clean Content */}
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-bold text-white truncate max-w-xs sm:max-w-md">
-                          {item.fileName || pick('Đoạn văn bản / Liên kết', 'Text / Link', '文本 / 链接')}
-                        </span>
-                        {item.fileSize && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
-                            {formatFileSize(item.fileSize)}
-                          </span>
-                        )}
-                        {isPending && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 font-semibold animate-pulse">
-                            {pick('Yêu cầu gửi tệp', 'Incoming transfer', '文件传输请求')}
-                          </span>
-                        )}
-                        {isCompleted && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-semibold flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" /> {pick('Đã nhận', 'Received', '已接收')}
-                          </span>
-                        )}
-                        {isDeclined && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-300 border border-rose-500/20 font-semibold">
-                            {pick('Đã từ chối', 'Declined', '已拒绝')}
-                          </span>
-                        )}
-                        {isSavedInCloud && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold flex items-center gap-1">
-                            <Cloud className="w-3 h-3 text-sky-400" /> {pick('Đã lưu Kho Cloud', 'Saved to Cloud', '已存至云盘')}
-                          </span>
-                        )}
-                        {(item.isTeraBox || /terabox|1024tera|mirrobox|nephobox|teraboxapp/i.test(item.fileUrl || '')) && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold flex items-center gap-1">
-                            <HardDrive className="w-3 h-3 text-blue-400" /> TeraBox 1TB
-                          </span>
-                        )}
-                        {isUnsafeFile && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/40 font-semibold flex items-center gap-1">
-                            <ShieldAlert className="w-3 h-3" /> {pick('Tệp không hợp lệ', 'Unsafe blocked', '已拦截危险文件')}
-                          </span>
-                        )}
-                      </div>
+                      {isTextOnly ? (
+                        <>
+                          {/* Simplified Text Header: Sender · Time · Status */}
+                          <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
+                            <span className="font-semibold text-white">{senderLabel}</span>
+                            {isGuestSender && <span className="text-amber-400 font-medium">· {pick('Khách', 'Guest', '访客')}</span>}
+                            <span>·</span>
+                            <span className="tabular-nums">{timeStr}</span>
+                            {isSavedInCloud && (
+                              <span className="text-sky-400 inline-flex items-center gap-1 font-medium">
+                                · <Cloud className="w-3 h-3" /> {pick('Đã lưu Cloud', 'Cloud', '已存云盘')}
+                              </span>
+                            )}
+                            {isPending && <span className="text-amber-400 font-semibold">· {pick('Chờ duyệt', 'Pending', '待确认')}</span>}
+                          </div>
 
-                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
-                        <span>{t('receive.from')} <strong className="text-slate-200">{item.senderDevice}</strong> ({item.senderName})</span>
-                        <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${isGuestSender ? 'text-amber-400' : 'text-emerald-400'}`}>
-                          {isGuestSender ? (
-                            <><ShieldAlert className="w-3 h-3" /> {pick('Khách', 'Guest', '访客')}</>
-                          ) : (
-                            <><ShieldCheck className="w-3 h-3" /> {pick('Xác minh', 'Verified', '已验证')}</>
-                          )}
-                        </span>
-                        <span>·</span>
-                        <span className="flex items-center gap-1 tabular-nums">
-                          <Clock className="w-3 h-3 text-slate-500" />
-                          {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                      </p>
-
-                      {/* Image preview hint if image */}
-                      {isImage && imageSrc && (
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewImage(imageSrc)}
-                            className="text-[11px] text-emerald-400 hover:text-emerald-300 hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                          {/* Clean Readable Text */}
+                          <div
+                            className="mt-1.5 text-sm text-slate-100 whitespace-pre-wrap break-words max-h-36 overflow-y-auto leading-relaxed copyable-text select-text cursor-text"
+                            data-copyable="true"
                           >
-                            <Eye className="w-3 h-3" />
-                            {t('receive.preview')}
-                          </button>
-                        </div>
-                      )}
+                            {renderClickableText(item.textContent || '', false)}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {/* Simplified File Title */}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-sm font-semibold text-white truncate">
+                              {item.fileName || pick('Tệp nhận được', 'Received file', '收到的文件')}
+                            </span>
+                            {isPending && (
+                              <span className="text-[11px] font-semibold text-amber-400 shrink-0">
+                                · {pick('Chờ duyệt', 'Pending', '待确认')}
+                              </span>
+                            )}
+                            {isDeclined && (
+                              <span className="text-[11px] font-semibold text-rose-400 shrink-0">
+                                · {pick('Đã từ chối', 'Declined', '已拒绝')}
+                              </span>
+                            )}
+                            {isUnsafeFile && (
+                              <span className="text-[11px] font-semibold text-rose-400 shrink-0 inline-flex items-center gap-1">
+                                <ShieldAlert className="w-3 h-3" /> {pick('Đã chặn', 'Blocked', '已拦截')}
+                              </span>
+                            )}
+                          </div>
 
-                      {/* Snippet preview if text */}
-                      {item.textContent && (
-                        <div 
-                          className="mt-2.5 p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap break-words max-h-36 overflow-y-auto leading-relaxed copyable-text select-text cursor-text"
-                          data-copyable="true"
-                        >
-                          {renderClickableText(item.textContent, false)}
-                        </div>
+                          {/* Clean Typographic Metadata Line (Zero Pill Clutter) */}
+                          <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400 flex-wrap">
+                            {item.fileSize ? (
+                              <>
+                                <span className="font-mono text-slate-300 tabular-nums">{formatFileSize(item.fileSize)}</span>
+                                <span>·</span>
+                              </>
+                            ) : null}
+                            <span className="truncate max-w-[180px]">{senderLabel}</span>
+                            <span>·</span>
+                            <span className="tabular-nums">{timeStr}</span>
+                            {isGuestSender && <span className="text-amber-400">· {pick('Khách', 'Guest', '访客')}</span>}
+                            {isTeraBox && <span className="text-sky-400 font-medium">· TeraBox</span>}
+                            {isSavedInCloud && (
+                              <span className="text-sky-400 inline-flex items-center gap-1">
+                                · <Cloud className="w-3 h-3" /> {pick('Cloud', 'Cloud', '云盘')}
+                              </span>
+                            )}
+                          </div>
+
+                          {item.textContent && (
+                            <div
+                              className="mt-2 text-xs text-slate-300 whitespace-pre-wrap break-words max-h-24 overflow-y-auto select-text"
+                              data-copyable="true"
+                            >
+                              {renderClickableText(item.textContent, false)}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex items-center gap-2 self-end sm:self-center shrink-0 flex-wrap">
+                  {/* Clean Streamlined Actions */}
+                  <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0 flex-wrap">
                     {isPending ? (
                       <>
                         <button
                           id={`accept-transfer-${item.id}`}
                           type="button"
                           onClick={() => handleAccept(item.id)}
-                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          {t('receive.accept')}
+                          <span>{t('receive.accept')}</span>
                         </button>
                         <button
                           id={`decline-transfer-${item.id}`}
                           type="button"
                           onClick={() => handleDecline(item.id)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 text-xs font-medium flex items-center gap-1 active:scale-95 cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center gap-1 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
-                          {t('receive.reject')}
+                          <span>{t('receive.reject')}</span>
                         </button>
                       </>
                     ) : (
                       <>
-                        {/* 1. NÚT LƯU VÀO KHO CLOUD */}
-                        {!isUnsafeFile && (
-                          <button
-                            type="button"
-                            onClick={() => handleSaveToCloudDrive(item)}
-                            disabled={isSavingInCloud || isSavedInCloud}
-                            title={t('receive.save_cloud')}
-                            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer ${
-                              isSavedInCloud
-                                ? 'bg-sky-500/20 border-sky-500/40 text-sky-300'
-                                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200 hover:text-white'
-                            }`}
-                          >
-                            {isSavingInCloud ? (
-                              <>
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
-                                <span>{t('receive.saved')}...</span>
-                              </>
-                            ) : isSavedInCloud ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-sky-400 stroke-[3]" />
-                                <span>{t('receive.saved')}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                                <span>{t('receive.save_cloud')}</span>
-                              </>
-                            )}
-                          </button>
-                        )}
-
-                        {/* Văn bản actions */}
+                        {/* Text Primary Actions */}
                         {item.textContent && (
                           <>
-                            {extractUrls(item.textContent).map((url, uIdx) => (
+                            {firstUrl && (
                               <a
-                                key={uIdx}
-                                href={url}
+                                href={firstUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 hover:text-white border border-emerald-500/40 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
-                                title={`URL: ${url}`}
+                                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                                title={firstUrl}
                               >
-                                <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>Link</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>{pick('Mở', 'Open', '打开')}</span>
                               </a>
-                            ))}
+                            )}
 
                             <button
                               type="button"
                               onClick={() => handleCopyText(item.id, item.textContent)}
-                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                              className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                copiedId === item.id
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-100'
+                              }`}
                             >
                               {copiedId === item.id ? (
                                 <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                  <span className="text-emerald-400">{t('receive.copied')}</span>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>{t('receive.copied')}</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="w-3.5 h-3.5" />
-                                  <span>{t('receive.copy_text')}</span>
+                                  <span>{pick('Sao chép', 'Copy', '复制')}</span>
                                 </>
                               )}
                             </button>
                           </>
                         )}
 
-                        {/* File actions */}
+                        {/* File Primary Actions */}
                         {hasFile && !isUnsafeFile && (
                           <>
-                            {isImage && imageSrc && (
+                            {(isImage || isVideo) && mediaSrc && (
                               <button
                                 type="button"
-                                onClick={() => setPreviewImage(imageSrc)}
-                                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                                onClick={() => setPreviewMedia({ type: isVideo ? 'video' : 'image', url: mediaSrc, name: item.fileName })}
+                                className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                                title={isVideo ? pick('Xem video', 'Watch video', '观看视频') : t('receive.preview')}
                               >
-                                <Eye className="w-3.5 h-3.5" />
-                                {t('receive.preview')}
+                                {isVideo ? <Play className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                               </button>
                             )}
-                            {(item.isTeraBox || /terabox|1024tera|mirrobox|nephobox|teraboxapp/i.test(item.fileUrl || '')) ? (
+
+                            {isTeraBox ? (
                               <a
                                 href={item.fileUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
-                                title={pick('Mở và tải tệp từ TeraBox', 'Open & download file from TeraBox', '在 TeraBox 中打开并下载')}
+                                className="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                                title={pick('Mở trên TeraBox', 'Open on TeraBox', '在 TeraBox 打开')}
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
-                                <span>{pick('Mở TeraBox (1TB)', 'Open TeraBox (1TB)', '打开 TeraBox (1TB)')}</span>
+                                <span>TeraBox</span>
                               </a>
                             ) : (
-                              <>
-                                {isVideo && mediaSrc && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPreviewMedia({ type: 'video', url: mediaSrc, name: item.fileName })}
-                                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-emerald-400 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm"
-                                    title={pick('Xem và phát video trực tiếp', 'Watch & play video directly', '直接播放观看视频')}
-                                  >
-                                    <Play className="w-3.5 h-3.5 fill-current" />
-                                    <span>{pick('Xem video', 'Watch video', '观看视频')}</span>
-                                  </button>
+                              <button
+                                id={`download-file-${item.id}`}
+                                type="button"
+                                onClick={() => handleDownloadFile(item)}
+                                disabled={downloadingIds[item.id] === 'downloading'}
+                                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-700/60 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                {downloadingIds[item.id] === 'downloading' ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : downloadingIds[item.id] === 'done' ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Download className="w-3.5 h-3.5" />
                                 )}
-                                <button
-                                  id={`download-file-${item.id}`}
-                                  type="button"
-                                  onClick={() => handleDownloadFile(item)}
-                                  disabled={downloadingIds[item.id] === 'downloading'}
-                                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-700/60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
-                                >
-                                  {downloadingIds[item.id] === 'downloading' ? (
-                                    <>
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      {t('receive.download')}...
-                                    </>
-                                  ) : downloadingIds[item.id] === 'done' ? (
-                                    <>
-                                      <Check className="w-3.5 h-3.5 text-white" />
-                                      {t('receive.saved')}
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Download className="w-3.5 h-3.5" />
-                                      {t('receive.download')}
-                                    </>
-                                  )}
-                                </button>
-                              </>
+                                <span>
+                                  {downloadingIds[item.id] === 'done' ? t('receive.saved') : t('receive.download')}
+                                </span>
+                              </button>
                             )}
                           </>
+                        )}
+
+                        {/* Compact Cloud Save Icon Button */}
+                        {!isUnsafeFile && (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveToCloudDrive(item)}
+                            disabled={isSavingInCloud || isSavedInCloud}
+                            title={isSavedInCloud ? t('receive.saved') : t('receive.save_cloud')}
+                            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+                              isSavedInCloud
+                                ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
+                                : 'bg-slate-800/80 hover:bg-slate-700 border-slate-800 text-slate-300 hover:text-sky-300'
+                            }`}
+                          >
+                            {isSavingInCloud ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                            ) : isSavedInCloud ? (
+                              <Check className="w-3.5 h-3.5 text-sky-400" />
+                            ) : (
+                              <Cloud className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                         )}
 
                         {item.senderId && item.senderId !== 'u_clsend_official' && (
@@ -1364,7 +1308,7 @@ const ReceiveViewComponent: React.FC = () => {
                             type="button"
                             title={pick('Chặn người gửi này', 'Block this sender', '屏蔽此发送者')}
                             onClick={() => handleBlockSender(item)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                           >
                             <Ban className="w-3.5 h-3.5" />
                           </button>
@@ -1374,7 +1318,7 @@ const ReceiveViewComponent: React.FC = () => {
                           type="button"
                           title={pick('Xóa khỏi lịch sử', 'Remove from history', '从记录中移除')}
                           onClick={() => handleDelete(item.id)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors cursor-pointer"
+                          className="p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

@@ -23,8 +23,10 @@ import {
   LogOut,
   Check,
   ChevronLeft,
-  Bug
+  Bug,
+  QrCode
 } from 'lucide-react';
+import { AccountSwitcherModal } from './auth/AccountSwitcherModal';
 import { isDevUser } from '../utils/devModeration';
 import { useLogoDevUnlock } from '../utils/localDevMode';
 import { useLanguage, LanguageCode, pickLang } from '../context/LanguageContext';
@@ -43,6 +45,7 @@ interface NavbarProps {
   unreadMessagesCount?: number;
   onResetUnreadChat?: () => void;
   onOpenDesignStudio?: () => void;
+  onOpenQuickLogin?: () => void;
 }
 
 const NavbarComponent: React.FC<NavbarProps> = ({
@@ -58,11 +61,13 @@ const NavbarComponent: React.FC<NavbarProps> = ({
   unreadMessagesCount = 0,
   onResetUnreadChat,
   onOpenDesignStudio,
+  onOpenQuickLogin,
 }) => {
   const { currentUser, settings, userProfile, logout } = useAuth();
   const { currentLang, setLanguage, t, languages } = useLanguage();
   const [isAvatarMenuOpen, setIsAvatarMenuOpen] = React.useState(false);
   const [isLangSubMenuOpen, setIsLangSubMenuOpen] = React.useState(false);
+  const [isAccountSwitcherOpen, setIsAccountSwitcherOpen] = React.useState(false);
   const langHoverCloseTimerRef = React.useRef<number | null>(null);
   const langOpenedViaHoverRef = React.useRef(false);
   const isDev = isDevUser(currentUser?.email);
@@ -396,7 +401,7 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                   }} 
                 />
                 
-                <div className="absolute ltr:right-0 rtl:left-0 top-full mt-2 w-52 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl z-50 p-2 space-y-1 animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute ltr:right-0 rtl:left-0 top-full mt-2 w-60 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl z-50 p-2 space-y-1 animate-in fade-in zoom-in-95 duration-150">
                   <div className="px-3 py-2 border-b border-slate-800 mb-1">
                     <p className="text-xs font-bold text-white truncate">
                       {userProfile?.displayName || currentUser?.displayName || currentUser?.email?.split('@')[0] || pickLang(currentLang, 'Tài khoản', 'Account', '账号')}
@@ -538,13 +543,29 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                     )}
                   </div>
 
+                  {onOpenQuickLogin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAvatarMenuOpen(false);
+                        setIsLangSubMenuOpen(false);
+                        onOpenQuickLogin();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer text-left"
+                    >
+                      <QrCode className="w-4 h-4 text-sky-400 shrink-0" />
+                      <span className="truncate">{pickLang(currentLang, 'Đăng nhập nhanh', 'Quick Sign-In', '快速登录')}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={async () => {
+                    onClick={() => {
                       setIsAvatarMenuOpen(false);
-                      await logout();
+                      setIsLangSubMenuOpen(false);
+                      setIsAccountSwitcherOpen(true);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 transition-colors"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     <Users className="w-4 h-4 text-amber-400" />
                     <span>{t('nav.switch_account')}</span>
@@ -654,6 +675,11 @@ const NavbarComponent: React.FC<NavbarProps> = ({
       </div>
 
 
+      <AccountSwitcherModal
+        isOpen={isAccountSwitcherOpen}
+        onClose={() => setIsAccountSwitcherOpen(false)}
+        onOpenQuickLoginApprover={onOpenQuickLogin}
+      />
     </header>
   );
 };

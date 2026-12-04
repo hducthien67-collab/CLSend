@@ -262,6 +262,26 @@ export interface AppSettings {
   customAvatarUrl?: string;
   bannerUrl?: string;
   customDesignData?: string;
+  customCursorEnabled?: boolean;
+  customCursorVersion?: number;
+  customCursorPreset?:
+    | 'original'
+    | 'white-green'
+    | 'green-white'
+    | 'mint-dark'
+    | 'white-dark'
+    | 'sky-dark'
+    | 'amber-dark'
+    | 'custom';
+  customCursorFill?: string;
+  customCursorStroke?: string;
+  customCursorSize?: 'sm' | 'md' | 'lg';
+  customCursorSizePx?: number;
+  customCursorStrokeWidth?: number;
+  customCursorShadow?: boolean;
+  customCursorOpacity?: number;
+  customCursorImageUrl?: string;
+  customCursorHotspot?: 'top-left' | 'center';
 }
 
 export type AuthProviderType = 'account' | 'google' | 'facebook' | 'phone' | 'github' | 'guest' | 'sync';

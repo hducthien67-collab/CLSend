@@ -18,18 +18,15 @@ import {
   ArrowLeft, 
   Eye, 
   EyeOff,
-  Check,
   Monitor,
   ExternalLink,
   QrCode,
   KeyRound,
-  RefreshCw,
-  Copy,
-  Smartphone
+  Mail
 } from 'lucide-react';
-import { createDesktopSyncSession, formatSyncCode, AuthSyncPayload } from '../../utils/authSync';
+import { QuickLoginModal } from './QuickLoginModal';
+import { EmailOtpLoginModal } from './EmailOtpLoginModal';
 
-type ActiveTab = 'sync' | 'account';
 type AccountSubMode = 'login' | 'register';
 type GenderOption = 'Nam' | 'Nữ' | 'Không Muốn Trả Lời';
 
@@ -48,7 +45,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
     loginWithAccount, 
     registerWithAccount, 
     loginAsGuest, 
-    loginWithSyncPayload,
     settings 
   } = useAuth();
   const { currentLang } = useLanguage();
@@ -56,9 +52,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
 
   const isDesktopApp = typeof window !== 'undefined' && Boolean((window as any).electronAPI?.isElectron);
 
-  // Default to 'sync' tab on Desktop app (since users often have web open), or 'account' on Web
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() => (isDesktopApp ? 'sync' : 'account'));
   const [accountSubMode, setAccountSubMode] = useState<AccountSubMode>('login');
+  const [isQuickLoginModalOpen, setIsQuickLoginModalOpen] = useState(false);
+  const [isEmailOtpModalOpen, setIsEmailOtpModalOpen] = useState(false);
 
   // Form states
   const [username, setUsername] = useState('');
@@ -79,21 +75,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [activeSocialLoading, setActiveSocialLoading] = useState<'google' | 'facebook' | 'github' | null>(null);
   const [showBrowserSyncBtn, setShowBrowserSyncBtn] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
-
-  // Sync session states (Web to Desktop)
-  const [syncCode, setSyncCode] = useState<string>('');
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [isSyncLoading, setIsSyncLoading] = useState(false);
-  const [syncSuccess, setSyncSuccess] = useState(false);
-  const syncCleanupRef = useRef<(() => void) | null>(null);
 
   // Date Picker Wheel Modal
   const [showWheelDatePicker, setShowWheelDatePicker] = useState(false);
+  const [usernameRequiredHighlight, setUsernameRequiredHighlight] = useState(false);
+  const usernameInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetFormErrors = () => {
     setErrorMsg(null);
     setInfoNotice(null);
+    setUsernameRequiredHighlight(false);
     setShowBrowserSyncBtn(false);
     setShowWheelDatePicker(false);
     clearPendingCredentialLink();
@@ -131,74 +122,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
     }
   };
 
-  // Start or restart a Desktop Auth Sync session
-  const initSyncSession = async () => {
-    if (syncCleanupRef.current) {
-      syncCleanupRef.current();
-      syncCleanupRef.current = null;
-    }
-
-    setIsSyncLoading(true);
-    setSyncSuccess(false);
-
-    try {
-      const session = await createDesktopSyncSession(
-        settings.deviceName || pick('Ứng dụng ClSend Desktop', 'ClSend Desktop App', 'ClSend 桌面应用'),
-        async (payload: AuthSyncPayload) => {
-          setSyncSuccess(true);
-          setInfoNotice(
-            pick(
-              'Đã nhận phiên đăng nhập từ {name}! Đang đồng bộ...',
-              'Received login session from {name}! Syncing...',
-              '已收到来自 {name} 的登录会话！正在同步...'
-            ).replace('{name}', payload.authorizedDeviceName || 'Web')
-          );
-          try {
-            await loginWithSyncPayload(payload);
-          } catch (err: any) {
-            console.warn('Sync login apply notice:', err);
-          }
-        },
-        (err) => {
-          console.warn('Sync session error:', err);
-        }
-      );
-
-      setSyncCode(session.code);
-      setQrDataUrl(session.qrDataUrl);
-      syncCleanupRef.current = session.cancel;
-    } catch (err: any) {
-      console.warn('Failed to start sync session:', err);
-    } finally {
-      setIsSyncLoading(false);
-    }
-  };
-
-  // Generate sync code when on 'sync' tab
-  useEffect(() => {
-    if (activeTab === 'sync') {
-      initSyncSession();
-    } else {
-      if (syncCleanupRef.current) {
-        syncCleanupRef.current();
-        syncCleanupRef.current = null;
-      }
-    }
-
-    return () => {
-      if (syncCleanupRef.current) {
-        syncCleanupRef.current();
-        syncCleanupRef.current = null;
-      }
-    };
-  }, [activeTab]);
-
-  const handleCopySyncCode = () => {
-    if (!syncCode) return;
-    navigator.clipboard.writeText(syncCode);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
+  // Sync session cleanup removed — now handled cleanly by QuickLoginTabView
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -434,7 +358,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
       {/* Main Container */}
       <div className="w-full max-w-md my-auto relative z-10 py-2 sm:py-4 shrink-0 transition-all duration-300">
         
-        {/* Back to Landing Page Button */}
+        {/* Back button */}
         {onBackToLanding && (
           <div className="w-full flex items-center justify-between mb-4">
             <button
@@ -469,10 +393,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
           <div className="mt-1.5 min-h-[22px] flex items-center justify-center">
             <SmoothTypewriter
               texts={[
+                pick("Quét mã QR hoặc nhập mã từ máy đã đăng nhập", "Scan QR or enter a code from a signed-in device", "扫码或输入已登录设备的登录码"),
                 pick("Đồng bộ ghi chú, tệp tin và kho Cloud 24/7", "Sync notes, files, and Cloud Drive 24/7", "全天候同步笔记、文件与云端网盘"),
-                pick("Truyền dữ liệu tốc độ cao tới 250MB qua Relay", "High-speed data transfer up to 250MB via Relay", "通过中继实现高达 250MB 的高速数据传输"),
-                pick("Bảo mật đa nền tảng cho Điện thoại & Máy tính", "Cross-platform security for Mobile & Desktop", "支持手机与电脑的多平台安全传输"),
-                pick("Đăng nhập độc lập không cần rời khỏi ứng dụng", "Standalone sign-in without leaving the app", "独立登录，无需离开应用")
+                pick("Bảo mật đa nền tảng cho Điện thoại & Máy tính", "Cross-platform security for Mobile & Desktop", "支持手机与电脑的多平台安全传输")
               ]}
               typingSpeed={40}
               deletingSpeed={20}
@@ -494,48 +417,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
         </div>
 
         {/* ============================================================ */}
-        {/* MAIN CARD WITH 2 FUNCTIONAL TABS */}
+        {/* MAIN ACCOUNT SIGN-IN / REGISTER CARD                         */}
         {/* ============================================================ */}
         <div className="w-full bg-slate-900/95 border border-slate-800/90 backdrop-blur-2xl rounded-3xl p-5 sm:p-7 shadow-2xl space-y-4">
-          
-          {/* Top 2-Tab Bar: [ Đồng bộ Web / QR ] [ Tài khoản ] */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/80 rounded-2xl border border-slate-800">
-            {/* TAB 1: Đồng bộ Web / QR */}
-            <button
-              id="tab-btn-sync"
-              type="button"
-              onClick={() => {
-                resetFormErrors();
-                setActiveTab('sync');
-              }}
-              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeTab === 'sync'
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <QrCode className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{pick('Đồng bộ Web', 'Web Sync', '网页同步')}</span>
-            </button>
-
-            {/* TAB 2: Tài khoản & Mật khẩu */}
-            <button
-              id="tab-btn-account"
-              type="button"
-              onClick={() => {
-                resetFormErrors();
-                setActiveTab('account');
-              }}
-              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeTab === 'account'
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md shadow-emerald-500/20'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{pick('Tài khoản', 'Account', '账号密码')}</span>
-            </button>
-          </div>
 
           {/* Error Message Alert */}
           {errorMsg && (
@@ -601,109 +485,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
             </div>
           )}
 
-          {/* ============================================================ */}
-          {/* TAB 1: ĐỒNG BỘ TỨC THÌ TỪ WEB SANG DESKTOP (MÃ 6 SỐ & QR CODE) */}
-          {/* ============================================================ */}
-          {activeTab === 'sync' && (
-            <div className="space-y-4 animate-tab-switch">
-              <div className="text-center space-y-1">
-                <h3 className="text-sm font-bold text-white flex items-center justify-center gap-2">
-                  <Smartphone className="w-4 h-4 text-emerald-400" />
-                  <span>{pick('Đồng bộ tài khoản từ Web / Điện thoại', 'Sync account from Web / Mobile', '从网页 / 手机同步账号')}</span>
-                </h3>
-                <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-                  {pick(
-                    'Nếu bạn đã đăng nhập trên Web, bạn có thể đồng bộ sang ứng dụng máy tính ngay lập tức mà không cần gõ lại mật khẩu!',
-                    'If you are already signed in on Web, you can sync to the Desktop app instantly without re-entering your password!',
-                    '如果您已在网页端登录，无需重新输入密码即可立即同步至桌面应用！'
-                  )}
-                </p>
-              </div>
-
-              {/* Instructions steps */}
-              <div className="p-3 rounded-2xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-300 space-y-2">
-                <div className="flex items-start gap-2">
-                  <span className="w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">1</span>
-                  <span>{pick('Mở trang web ClSend nơi bạn đã đăng nhập.', 'Open the ClSend website where you are already signed in.', '打开您已登录的 ClSend 网页端。')}</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">2</span>
-                  <span>{pick('Bấm nút [ Đồng bộ Desktop ] ở góc trên thanh công cụ.', 'Click the [ Desktop Sync ] button on the top toolbar.', '点击顶部工具栏中的 [ 桌面同步 ] 按钮。')}</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">3</span>
-                  <span>{pick('Nhập mã 6 chữ số bên dưới để cấp quyền tức thì:', 'Enter the 6-digit code below to authorize instantly:', '输入下方 6 位数字代码以立即授权：')}</span>
-                </div>
-              </div>
-
-              {/* The 6-Digit Sync Code Box */}
-              <div className="p-4 rounded-2xl bg-gradient-to-b from-slate-950 to-slate-900 border-2 border-emerald-500/40 text-center relative group shadow-inner">
-                <div className="text-[10px] uppercase font-mono tracking-wider text-emerald-400 font-bold mb-1">
-                  {pick('Mã kết nối máy tính của bạn', 'Your desktop connection code', '您的桌面连接代码')}
-                </div>
-
-                {isSyncLoading ? (
-                  <div className="py-4 flex items-center justify-center gap-2 text-slate-400 text-xs">
-                    <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
-                    <span>{pick('Đang tạo mã kết nối...', 'Generating connection code...', '正在生成连接代码...')}</span>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-center gap-3">
-                    <span className="text-3xl sm:text-4xl font-black font-mono tracking-widest text-white selection:bg-emerald-500">
-                      {formatSyncCode(syncCode) || '------'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopySyncCode}
-                      title={pick('Sao chép mã 6 số', 'Copy 6-digit code', '复制 6 位代码')}
-                      className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    >
-                      {copiedCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={initSyncSession}
-                      title={pick('Tạo mã mới', 'Generate new code', '生成新代码')}
-                      className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
-
-                {/* Pulsating Radar Status */}
-                <div className="mt-3 flex items-center justify-center gap-2 text-xs text-slate-400">
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-                  </span>
-                  <span>{pick('Đang chờ bạn xác nhận từ Web hoặc Điện thoại...', 'Waiting for confirmation from Web or Mobile...', '正在等待您在网页或手机端确认...')}</span>
-                </div>
-              </div>
-
-              {/* Collapsible QR Code for Phone Camera */}
-              {qrDataUrl && (
-                <div className="flex flex-col items-center justify-center pt-1">
-                  <div className="p-2.5 rounded-2xl bg-white shadow-xl border border-emerald-500/30">
-                    <img 
-                      src={qrDataUrl} 
-                      alt={pick('QR Code đăng nhập nhanh', 'Quick Sign-In QR Code', '快速登录二维码')} 
-                      className="w-36 h-36 rounded-lg object-contain"
-                    />
-                  </div>
-                  <span className="text-[11px] text-slate-400 mt-2">
-                    {pick('Hoặc dùng camera điện thoại quét mã QR để mở trang xác nhận', 'Or scan this QR code with your phone camera to open the confirmation page', '或使用手机相机扫描二维码打开确认页面')}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ============================================================ */}
-          {/* TAB 2: TÀI KHOẢN & MẬT KHẨU (ĐĂNG NHẬP / ĐĂNG KÝ TRỰC TIẾP NHƯ ZALO) */}
-          {/* ============================================================ */}
-          {activeTab === 'account' && (
-            <div className="space-y-4 animate-tab-switch">
+          <div className="space-y-4 animate-tab-switch">
               
               {/* Switcher: Đăng Nhập vs Đăng Ký */}
               <div className="flex items-center justify-between pb-1 border-b border-slate-800">
@@ -751,16 +533,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                       {pick('Tên tài khoản, Email hoặc SĐT', 'Username, Email or Phone', '用户名、邮箱或手机号')}
                     </label>
                     <div className="relative">
-                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <User className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${usernameRequiredHighlight ? 'text-rose-400' : 'text-slate-400'}`} />
                       <input
+                        ref={usernameInputRef}
                         id="input-login-username"
                         type="text"
                         required
                         autoComplete="username"
                         value={username}
-                        onChange={(e) => setUsername(e.target.value)}
+                        onChange={(e) => {
+                          setUsername(e.target.value);
+                          if (usernameRequiredHighlight) setUsernameRequiredHighlight(false);
+                        }}
                         placeholder={pick('Nhập tên tài khoản, email hoặc SĐT', 'Enter username, email or phone', '输入用户名、邮箱或手机号')}
-                        className="smooth-input w-full pl-10 pr-3 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-all"
+                        className={`smooth-input w-full pl-10 pr-3 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none transition-all ${
+                          usernameRequiredHighlight
+                            ? 'bg-rose-950/25 border border-rose-500 text-rose-100 placeholder-rose-300/60 focus:border-rose-400'
+                            : 'bg-slate-950/80 border border-slate-700/80 text-white placeholder-slate-500 focus:border-emerald-500'
+                        }`}
                       />
                     </div>
                   </div>
@@ -810,6 +600,49 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                       </>
                     )}
                   </button>
+
+                  {/* 2 Quick Options below Sign In: Đăng nhập nhanh & Đăng nhập bằng Email */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                    <button
+                      id="btn-open-quick-login"
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        resetFormErrors();
+                        setIsQuickLoginModalOpen(true);
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-700/80 hover:border-emerald-500/45 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
+                    >
+                      <QrCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>{pick('Đăng nhập nhanh', 'Quick Sign-In', '快速登录')}</span>
+                    </button>
+
+                    <button
+                      id="btn-open-email-otp-login"
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        resetFormErrors();
+                        if (!username.trim()) {
+                          setUsernameRequiredHighlight(true);
+                          setErrorMsg(
+                            pick(
+                              'Bạn chưa nhập tên tài khoản! Vui lòng nhập đúng tên tài khoản trước (chỉ cần tên tài khoản, không cần mật khẩu).',
+                              'Please enter your username first (only username is required, no password needed).',
+                              '您尚未输入用户名！请先输入用户名（仅需用户名，无需密码）。'
+                            )
+                          );
+                          usernameInputRef.current?.focus();
+                          return;
+                        }
+                        setIsEmailOtpModalOpen(true);
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-700/80 hover:border-sky-500/45 text-sky-300 hover:text-sky-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>{pick('Đăng nhập bằng Email', 'Sign in with Email', '邮箱验证码登录')}</span>
+                    </button>
+                  </div>
 
                   {/* Quick multi-provider strip */}
                   <div className="pt-2 space-y-2.5">
@@ -1063,7 +896,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                 </form>
               )}
             </div>
-          )}
         </div>
 
         {/* Footer info note */}
@@ -1071,6 +903,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
           {pick('ClSend Relay • Mã hóa đầu cuối E2EE • Hoạt động đa nền tảng', 'ClSend Relay • End-to-End Encrypted E2EE • Cross-Platform', 'ClSend Relay • E2EE 端到端加密 • 多平台支持')}
         </div>
       </div>
+
+      {/* Quick Sign-In QR + Code Frame Modal */}
+      <QuickLoginModal
+        isOpen={isQuickLoginModalOpen}
+        onClose={() => setIsQuickLoginModalOpen(false)}
+      />
+
+      {/* Email OTP Sign-In Modal */}
+      <EmailOtpLoginModal
+        isOpen={isEmailOtpModalOpen}
+        onClose={() => setIsEmailOtpModalOpen(false)}
+        requiredUsername={username.trim()}
+      />
 
       {/* Date Picker Wheel Modal */}
       {showWheelDatePicker && (

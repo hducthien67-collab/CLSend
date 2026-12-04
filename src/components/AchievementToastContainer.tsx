@@ -1,7 +1,6 @@
 import React from 'react';
-import { Award, Check, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useAchievements } from '../context/AchievementContext';
-import { useAuth } from '../context/AuthContext';
 import { useLanguage, pickLang } from '../context/LanguageContext';
 import {
   BADGE_DIFFICULTY_META,
@@ -11,8 +10,7 @@ import {
 } from '../utils/badges';
 
 export const AchievementToastContainer: React.FC = () => {
-  const { toastQueue, dismissToast, equipFromToast } = useAchievements();
-  const { settings } = useAuth();
+  const { toastQueue, dismissToast } = useAchievements();
   const { currentLang } = useLanguage();
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
 
@@ -28,7 +26,6 @@ export const AchievementToastContainer: React.FC = () => {
         const tierLabel = getBadgeTierLabel(badge.difficulty, currentLang);
         const badgeLabel = getBadgeLabel(badge, currentLang);
         const missionText = getBadgeMission(badge, currentLang);
-        const isAlreadyEquipped = settings?.equippedBadgeId === badge.id;
 
         return (
           <div
@@ -73,31 +70,6 @@ export const AchievementToastContainer: React.FC = () => {
                 <p className="text-[11px] text-slate-300 leading-snug line-clamp-2">
                   {missionText}
                 </p>
-
-                <div className="pt-1 flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isAlreadyEquipped}
-                    onClick={() => equipFromToast(badge, toastId)}
-                    className={`min-h-[32px] px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      isAlreadyEquipped
-                        ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 cursor-default'
-                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
-                    }`}
-                  >
-                    {isAlreadyEquipped ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                        <span>{pick('Đang trang bị', 'Equipped', '已装备')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Award className="w-3.5 h-3.5" />
-                        <span>{pick('Trang bị ngay', 'Equip now', '立即装备')}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
               </div>
             </div>
 

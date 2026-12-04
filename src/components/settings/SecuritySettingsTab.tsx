@@ -10,11 +10,13 @@ import {
   Mail,
   Monitor,
   Phone,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Smartphone,
   Tablet,
   Tv,
+  Users,
   X,
 } from 'lucide-react';
 import { LoginSession } from '../types';
@@ -76,6 +78,8 @@ interface SecuritySettingsTabProps {
   onRefreshSessions: () => void;
   onLogoutSession: (sessionId: string) => void;
   onDirectLogout: () => void;
+  onOpenSwitchAccount?: () => void;
+  onOpenQuickLogin?: () => void;
   formatSessionTime: (isoString?: string) => string;
   t: (key: string) => string;
   pick: (vi: string, en: string, zh: string) => string;
@@ -130,6 +134,8 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
   onRefreshSessions,
   onLogoutSession,
   onDirectLogout,
+  onOpenSwitchAccount,
+  onOpenQuickLogin,
   formatSessionTime,
   t,
   pick,
@@ -597,6 +603,49 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
         </div>
       </div>
 
+      {/* Đổi tài khoản & Đăng nhập nhanh QR/OTP */}
+      {(onOpenSwitchAccount || onOpenQuickLogin) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {onOpenSwitchAccount && (
+            <div className="bg-slate-950/60 border border-amber-500/20 rounded-xl p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white">{pick('Đổi tài khoản', 'Switch Account', '切换账号')}</div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {pick('Chuyển nhanh hoặc thêm tài khoản mới', 'Switch quickly or add another', '快速切换或添加账号')}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenSwitchAccount}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>{pick('Đổi', 'Switch', '切换')}</span>
+              </button>
+            </div>
+          )}
+
+          {onOpenQuickLogin && (
+            <div className="bg-slate-950/60 border border-sky-500/20 rounded-xl p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white">{pick('Đăng nhập nhanh', 'Quick Sign-In', '快速登录')}</div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {pick('Nhập mã hoặc quét QR để đăng nhập thiết bị mới', 'Enter code or scan QR for a new device', '输入代码或扫码以登录新设备')}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenQuickLogin}
+                className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>{pick('Nhập mã', 'Enter code', '输入代码')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Đăng xuất */}
       <div className="bg-slate-950/60 border border-rose-500/20 rounded-xl p-4 flex items-center justify-between gap-3">
         <div>
@@ -608,7 +657,7 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
         <button
           type="button"
           onClick={onDirectLogout}
-          className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5"
+          className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>{t('nav.logout')}</span>

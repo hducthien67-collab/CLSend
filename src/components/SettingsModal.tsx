@@ -28,14 +28,17 @@ import { isDevUser } from '../utils/devModeration';
 import { useLocalDevMode } from '../utils/localDevMode';
 import { DeveloperModePanel } from './DeveloperModePanel';
 import { MobileSettingsView } from './mobile/MobileSettingsView';
-import { BadgePickerModal } from './BadgePickerModal';
 import { AchievementsShowcase } from './AchievementsShowcase';
-import { getBadgeLabel, ProfileBadgeDef } from '../utils/badges';
 import { useAchievements } from '../context/AchievementContext';
 import { usePeerSafety } from '../utils/peerSafety';
 import { AccountSettingsTab } from './settings/AccountSettingsTab';
-import { AppearanceSettingsTab, SettingsDropZone } from './settings/AppearanceSettingsTab';
+import {
+  ProfileAppearanceStudio,
+  SettingsDropZone,
+  StudioSectionFilter,
+} from './settings/ProfileAppearanceStudio';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
+import { AccountSwitcherModal } from './auth/AccountSwitcherModal';
 
 import { pushPageRoute } from '../utils/urlRoute';
 
@@ -47,20 +50,34 @@ interface SettingsModalProps {
   onOpenDevPage?: () => void;
   onOpenAchievementsPage?: () => void;
   onOpenBugsPage?: () => void;
+  onOpenQuickLogin?: () => void;
   basePage?: string;
   initialTab?: string;
-  initialBadgePickerOpen?: boolean;
   showDataChannelAvatars?: boolean;
   forceMobileLayout?: boolean;
 }
 
-type SettingsTab = 'account' | 'appearance' | 'notifications' | 'achievements' | 'developer';
+type SettingsTab = 'account' | 'profile_appearance' | 'notifications' | 'achievements' | 'developer';
 
 function normalizeDesktopSettingsTab(raw?: string): SettingsTab {
-  if (raw === 'appearance' || raw === 'profile') return 'appearance';
+  if (
+    raw === 'profile_appearance' ||
+    raw === 'profile-appearance' ||
+    raw === 'profile' ||
+    raw === 'appearance'
+  ) {
+    return 'profile_appearance';
+  }
   if (raw === 'notifications' || raw === 'security' || raw === 'sessions') return 'notifications';
+  if (raw === 'achievements') return 'achievements';
   if (raw === 'developer') return 'developer';
   return 'account';
+}
+
+function getInitialStudioSection(raw?: string): StudioSectionFilter {
+  if (raw === 'profile') return 'profile';
+  if (raw === 'appearance') return 'appearance';
+  return 'all';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ 
@@ -71,11 +88,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenDevPage,
   onOpenAchievementsPage,
   onOpenBugsPage,
+  onOpenQuickLogin,
   basePage = 'send',
   initialTab,
-  initialBadgePickerOpen = false,
   forceMobileLayout = false,
 }) => {
+  const [isAccountSwitcherOpen, setIsAccountSwitcherOpen] = useState(false);
   const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(max-width: 767px)').matches;
@@ -109,39 +127,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   
   // Tab Management
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => normalizeDesktopSettingsTab(initialTab));
+  const [studioInitialSection, setStudioInitialSection] = useState<StudioSectionFilter>(() =>
+    getInitialStudioSection(initialTab)
+  );
   const [isMessageLangExpanded, setIsMessageLangExpanded] = useState(false);
   const activeMessageLangObj = useMemo(
     () => languages.find((l) => l.code === messageLang) || languages[0],
     [languages, messageLang]
   );
   const isDev = isDevUser(currentUser?.email);
-  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count, achievementLevel } = useAchievements();
+  const { unlocked100Count, achievementLevel } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
   const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
 
-  const syncSettingsRoute = (tab: SettingsTab, badgeOpen = false) => {
-    const tabSeg = tab === 'notifications' ? 'security' : tab;
-    const segs = [basePage || 'send', 'settings', tabSeg];
-    if (badgeOpen) segs.push('badges');
-    pushPageRoute(segs);
+  const syncSettingsRoute = (tab: SettingsTab) => {
+    const tabSeg =
+      tab === 'notifications'
+        ? 'security'
+        : tab === 'profile_appearance'
+        ? 'profile-appearance'
+        : tab;
+    pushPageRoute([basePage || 'send', 'settings', tabSeg]);
   };
 
   const handleSelectSettingsTab = (tab: SettingsTab) => {
     setActiveTab(tab);
-    syncSettingsRoute(tab, false);
+    syncSettingsRoute(tab);
   };
 
   useEffect(() => {
     if (isOpen && initialTab) {
       setActiveTab(normalizeDesktopSettingsTab(initialTab));
+      setStudioInitialSection(getInitialStudioSection(initialTab));
     }
   }, [isOpen, initialTab]);
-
-  useEffect(() => {
-    if (isOpen && initialBadgePickerOpen) {
-      setIsBadgeModalOpen(true);
-    }
-  }, [isOpen, initialBadgePickerOpen]);
 
   useEffect(() => {
     if (activeTab === 'developer' && !canAccessDevTab) {
@@ -173,14 +192,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [isOpen]);
   
-  // Profile & Appearance Form States
+  // Profile Form States
   const [avatarColor, setAvatarColor] = useState(settings.avatarColor);
   const [customBadgeText, setCustomBadgeText] = useState<string>(settings.customBadgeText || pick('Thành viên ClSend', 'ClSend Member', 'ClSend 成员'));
   const [customBio, setCustomBio] = useState<string>(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed file transfer.', '随时准备高速收发文件。'));
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | undefined>(settings.customAvatarUrl);
   const [customBannerUrl, setCustomBannerUrl] = useState<string | undefined>(settings.bannerUrl);
-  const [equippedBadgeId, setEquippedBadgeId] = useState<string | null>(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
-  const [isBadgeModalOpen, setIsBadgeModalOpen] = useState(Boolean(initialBadgePickerOpen));
+
+  const [viewMode, setViewMode] = useState<'auto' | 'mobile' | 'desktop'>(settings.viewMode || 'auto');
+
   const [activeDropZone, setActiveDropZone] = useState<SettingsDropZone>(null);
   const [isDraggingOverSettings, setIsDraggingOverSettings] = useState(false);
   const [isUploadingMedia, setIsUploadingMedia] = useState<ProfileMediaTarget | null>(null);
@@ -281,7 +301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomBio(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed file transfer.', '随时准备高速收发文件。'));
       setCustomAvatarUrl(settings.customAvatarUrl);
       setCustomBannerUrl(settings.bannerUrl);
-      setEquippedBadgeId(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
+      setViewMode(settings.viewMode || 'auto');
       setEditDisplayName(userProfile?.displayName || currentUser?.displayName || '');
       setLinkEmailInput(isLinkedEmail ? (currentUser?.email || userProfile?.linkedEmail || '') : '');
       setPhoneInput(currentLinkedPhone);
@@ -443,7 +463,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       customBio: customBio.trim(),
       customAvatarUrl,
       bannerUrl: customBannerUrl,
-      equippedBadgeId: equippedBadgeId || null,
+      viewMode,
     });
     if (nextDisplayName && nextDisplayName !== currentCanonicalName) {
       try {
@@ -645,9 +665,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onOpenDevPage={onOpenDevPage}
         onOpenAchievementsPage={onOpenAchievementsPage}
         onOpenBugsPage={onOpenBugsPage}
+        onOpenQuickLogin={onOpenQuickLogin}
         basePage={basePage}
         initialScreen={initialTab}
-        initialBadgePickerOpen={initialBadgePickerOpen}
       />
     );
   }
@@ -656,15 +676,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const displayUsername = rawUsername || 'hducthien';
   const displayAvatar = customAvatarUrl || currentUser?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(displayName)}`;
 
+  if (activeTab === 'profile_appearance') {
+    return (
+      <ProfileAppearanceStudio
+        currentLang={currentLang}
+        initialSection={studioInitialSection}
+        onBack={() => handleSelectSettingsTab('account')}
+        onCloseAll={onClose}
+        onSave={handleSave}
+        isSaving={isSaving}
+        savedSuccess={savedSuccess}
+        mediaError={mediaError}
+        editDisplayName={editDisplayName}
+        onChangeDisplayName={(val) => {
+          setEditDisplayName(val);
+          setDeviceName(val);
+        }}
+        avatarColor={avatarColor}
+        onChangeAvatarColor={setAvatarColor}
+        customAvatarUrl={customAvatarUrl}
+        onClearAvatarUrl={() => {
+          setCustomAvatarUrl(undefined);
+          updateSettings({ customAvatarUrl: undefined });
+        }}
+        customBannerUrl={customBannerUrl}
+        onClearBannerUrl={() => {
+          setCustomBannerUrl(undefined);
+          updateSettings({ bannerUrl: undefined });
+        }}
+        customBadgeText={customBadgeText}
+        onChangeCustomBadgeText={setCustomBadgeText}
+        customBio={customBio}
+        onChangeCustomBio={setCustomBio}
+        displayName={displayName}
+        displayUsername={displayUsername}
+        activeDropZone={activeDropZone}
+        setActiveDropZone={setActiveDropZone}
+        isDraggingOverSettings={isDraggingOverSettings}
+        setIsDraggingOverSettings={setIsDraggingOverSettings}
+        isUploadingMedia={isUploadingMedia}
+        avatarFileInputRef={avatarFileInputRef}
+        bannerFileInputRef={bannerFileInputRef}
+        onAvatarFileUpload={handleAvatarFileUpload}
+        onBannerFileUpload={handleBannerFileUpload}
+        onProfileMediaFile={handleProfileMediaFile}
+        viewMode={viewMode}
+        onChangeViewMode={(mode) => {
+          setViewMode(mode);
+          updateSettings({ viewMode: mode });
+        }}
+        pick={pick}
+      />
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
       onDragEnter={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (activeTab === 'appearance') {
-          setIsDraggingOverSettings(true);
-        }
       }}
       onDragOver={(e) => {
         e.preventDefault();
@@ -738,16 +809,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
 
               <button
+                id="settings-tab-profile-appearance"
                 type="button"
-                onClick={() => handleSelectSettingsTab('appearance')}
-                className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
-                  activeTab === 'appearance'
-                    ? 'bg-emerald-600 text-white shadow-sm font-bold'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
-                }`}
+                onClick={() => {
+                  setStudioInitialSection('all');
+                  handleSelectSettingsTab('profile_appearance');
+                }}
+                className="w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer text-slate-300 hover:bg-slate-800/60 hover:text-white"
               >
-                <Palette className="w-4 h-4" />
-                <span>{t('settings.tab_appearance')}</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Palette className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="truncate">{pick('Hồ sơ & Giao diện', 'Profile & Appearance', '个人资料与外观')}</span>
+                </div>
               </button>
 
               <button
@@ -896,57 +969,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           )}
 
-          {/* TAB 2: HỒ SƠ & GIAO DIỆN */}
-          {activeTab === 'appearance' && (
-            <AppearanceSettingsTab
-              mediaError={mediaError}
-              editDisplayName={editDisplayName}
-              onChangeDisplayName={(val) => {
-                setEditDisplayName(val);
-                setDeviceName(val);
-              }}
-              avatarColor={avatarColor}
-              onChangeAvatarColor={setAvatarColor}
-              customAvatarUrl={customAvatarUrl}
-              onClearAvatarUrl={() => {
-                setCustomAvatarUrl(undefined);
-                updateSettings({ customAvatarUrl: undefined });
-              }}
-              customBannerUrl={customBannerUrl}
-              onClearBannerUrl={() => {
-                setCustomBannerUrl(undefined);
-                updateSettings({ bannerUrl: undefined });
-              }}
-              customBadgeText={customBadgeText}
-              onChangeCustomBadgeText={setCustomBadgeText}
-              customBio={customBio}
-              onChangeCustomBio={setCustomBio}
-              displayName={displayName}
-              displayUsername={displayUsername}
-              equippedBadgeId={equippedBadgeId}
-              isDev={isDev}
-              isWebAdmin={isWebAdmin}
-              unlockedBadgeIds={unlockedBadgeIds}
-              currentLang={currentLang}
-              activeDropZone={activeDropZone}
-              setActiveDropZone={setActiveDropZone}
-              isDraggingOverSettings={isDraggingOverSettings}
-              setIsDraggingOverSettings={setIsDraggingOverSettings}
-              isUploadingMedia={isUploadingMedia}
-              avatarFileInputRef={avatarFileInputRef}
-              bannerFileInputRef={bannerFileInputRef}
-              onAvatarFileUpload={handleAvatarFileUpload}
-              onBannerFileUpload={handleBannerFileUpload}
-              onProfileMediaFile={handleProfileMediaFile}
-              onOpenBadgePicker={() => {
-                setIsBadgeModalOpen(true);
-                syncSettingsRoute(activeTab, true);
-              }}
-              pick={pick}
-            />
-          )}
-
-          {/* TAB 3: THÔNG BÁO & BẢO MẬT */}
+          {/* TAB 2: THÔNG BÁO & BẢO MẬT */}
           {activeTab === 'notifications' && (
             <SecuritySettingsTab
               desktopNotifPermission={desktopNotifPermission}
@@ -997,6 +1020,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onRefreshSessions={fetchSessions}
               onLogoutSession={handleLogoutSession}
               onDirectLogout={handleDirectLogout}
+              onOpenSwitchAccount={() => setIsAccountSwitcherOpen(true)}
+              onOpenQuickLogin={onOpenQuickLogin ? () => {
+                onClose();
+                onOpenQuickLogin();
+              } : undefined}
               formatSessionTime={formatSessionTime}
               t={t}
               pick={pick}
@@ -1020,30 +1048,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       </div>
 
-      <BadgePickerModal
-        isOpen={isBadgeModalOpen}
-        onClose={() => {
-          setIsBadgeModalOpen(false);
-          syncSettingsRoute(activeTab, false);
-        }}
-        equippedBadgeId={equippedBadgeId}
-        isDev={isDev}
-        isWebAdmin={isWebAdmin}
-        isVerified={isVerified}
-        unlockedBadgeIds={unlockedBadgeIds}
-        achievementStats={achievementStats}
-        onSelectBadge={async (badge: ProfileBadgeDef | null) => {
-          const nextId = badge ? badge.id : null;
-          const nextLabel = badge ? getBadgeLabel(badge, currentLang) : customBadgeText;
-          setEquippedBadgeId(nextId);
-          if (badge) setCustomBadgeText(nextLabel);
-          await updateSettings({
-            equippedBadgeId: nextId,
-            ...(badge ? { customBadgeText: nextLabel } : {}),
-          });
-          setSavedSuccess(true);
-          setTimeout(() => setSavedSuccess(false), 1800);
-        }}
+      <AccountSwitcherModal
+        isOpen={isAccountSwitcherOpen}
+        onClose={() => setIsAccountSwitcherOpen(false)}
+        onOpenQuickLoginApprover={onOpenQuickLogin ? () => {
+          onClose();
+          onOpenQuickLogin();
+        } : undefined}
       />
     </div>
   );

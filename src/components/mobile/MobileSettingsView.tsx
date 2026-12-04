@@ -15,7 +15,6 @@ import {
   VolumeX,
   DownloadCloud,
   LogOut,
-  User,
   Check,
   Palette,
   RefreshCw,
@@ -23,7 +22,6 @@ import {
   Mail,
   Copy,
   ShieldCheck,
-  Camera,
   Trash2,
   HardDrive,
   Phone,
@@ -35,7 +33,6 @@ import {
   AlertCircle,
   CheckCircle2,
   Code2,
-  Award,
   Trophy,
   ShieldAlert,
   Ban,
@@ -44,19 +41,25 @@ import {
   Bell,
   Bug,
   Clock,
-  Loader2
+  Loader2,
+  Users,
+  QrCode
 } from 'lucide-react';
+import { AccountSwitcherModal } from '../auth/AccountSwitcherModal';
 import { LoginSession } from '../types';
-import { AVATAR_COLORS, getDeviceTypeInfo, generateDefaultDeviceName } from '../../utils/device';
+import { getDeviceTypeInfo, generateDefaultDeviceName } from '../../utils/device';
 import { playReceiveSound } from '../../utils/sound';
 import { getPwaStorageEstimate, cleanAllPwaCachesAndBloat, StorageEstimateInfo } from '../../utils/pwaStorageCleaner';
 import { isDevUser } from '../../utils/devModeration';
 import { useLocalDevMode } from '../../utils/localDevMode';
 import { DeveloperModePanel } from '../DeveloperModePanel';
 import { processProfileImageFile, ProfileMediaTarget } from '../../utils/profileMedia';
-import { BadgePickerModal } from '../BadgePickerModal';
 import { AchievementsShowcase } from '../AchievementsShowcase';
-import { UserBadgeTag, getBadgeLabel, resolveEffectiveBadge, ProfileBadgeDef, PROFILE_BADGES } from '../../utils/badges';
+import {
+  ProfileAppearanceStudio,
+  SettingsDropZone,
+  StudioSectionFilter,
+} from '../settings/ProfileAppearanceStudio';
 import { useAchievements } from '../../context/AchievementContext';
 import { usePeerSafety } from '../../utils/peerSafety';
 import { MessageTranslationPreview } from '../MessageTranslationPreview';
@@ -80,15 +83,15 @@ export interface MobileSettingsViewProps {
   onOpenDevPage?: () => void;
   onOpenAchievementsPage?: () => void;
   onOpenBugsPage?: () => void;
+  onOpenQuickLogin?: () => void;
   basePage?: string;
   initialScreen?: string;
-  initialBadgePickerOpen?: boolean;
 }
 
 type MobileSettingsScreen =
   | 'hub'
   | 'device'
-  | 'profile'
+  | 'profile_appearance'
   | 'language'
   | 'message_language'
   | 'security'
@@ -98,13 +101,27 @@ type MobileSettingsScreen =
 
 function normalizeMobileSettingsScreen(raw?: string): MobileSettingsScreen {
   if (raw === 'device' || raw === 'account') return 'device';
-  if (raw === 'profile' || raw === 'appearance') return 'profile';
+  if (
+    raw === 'profile_appearance' ||
+    raw === 'profile-appearance' ||
+    raw === 'profile' ||
+    raw === 'appearance'
+  ) {
+    return 'profile_appearance';
+  }
   if (raw === 'language') return 'language';
   if (raw === 'message_language') return 'message_language';
   if (raw === 'security' || raw === 'notifications') return 'security';
   if (raw === 'sessions') return 'sessions';
+  if (raw === 'achievements') return 'achievements';
   if (raw === 'developer') return 'developer';
   return 'hub';
+}
+
+function getInitialMobileStudioSection(raw?: string): StudioSectionFilter {
+  if (raw === 'profile') return 'profile';
+  if (raw === 'appearance') return 'appearance';
+  return 'all';
 }
 
 export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
@@ -115,9 +132,9 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   onOpenDevPage,
   onOpenAchievementsPage,
   onOpenBugsPage,
+  onOpenQuickLogin,
   basePage = 'send',
   initialScreen,
-  initialBadgePickerOpen = false,
 }) => {
   const {
     currentUser,
@@ -125,6 +142,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     settings,
     updateSettings,
     logout,
+    savedAccounts,
     changePassword,
     updateDisplayName,
     linkPhoneNumber,
@@ -134,6 +152,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     logoutSession,
     logoutAllDevices
   } = useAuth();
+  const [isAccountSwitcherOpen, setIsAccountSwitcherOpen] = useState(false);
   const { t, currentLang, setLanguage, messageLang, hasCustomMessageLang, setMessageLang, languages } = useLanguage();
   const pick = (vi: string, en: string, zh: string) => pickLang(currentLang, vi, en, zh);
   const activeMessageLangObj = useMemo(
@@ -141,22 +160,25 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     [languages, messageLang]
   );
   const isDev = isDevUser(currentUser?.email);
-  const { isWebAdmin, isVerified, unlockedBadgeIds, achievementStats, unlocked100Count, achievementLevel } = useAchievements();
+  const { unlocked100Count, achievementLevel } = useAchievements();
   const { canAccessDevTab } = useLocalDevMode(isDev);
   const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
 
   const [screen, setScreen] = useState<MobileSettingsScreen>(() => normalizeMobileSettingsScreen(initialScreen));
+  const [studioInitialSection, setStudioInitialSection] = useState<StudioSectionFilter>(() =>
+    getInitialMobileStudioSection(initialScreen)
+  );
 
-  const syncMobileSettingsRoute = (nextScreen: MobileSettingsScreen, badgeOpen = false) => {
+  const syncMobileSettingsRoute = (nextScreen: MobileSettingsScreen) => {
     const base = basePage || 'send';
-    const segs = nextScreen === 'hub' ? [base, 'settings'] : [base, 'settings', nextScreen];
-    if (badgeOpen) segs.push('badges');
+    const segName = nextScreen === 'profile_appearance' ? 'profile-appearance' : nextScreen;
+    const segs = nextScreen === 'hub' ? [base, 'settings'] : [base, 'settings', segName];
     pushPageRoute(segs);
   };
 
   const navigateScreen = (nextScreen: MobileSettingsScreen) => {
     setScreen(nextScreen);
-    syncMobileSettingsRoute(nextScreen, false);
+    syncMobileSettingsRoute(nextScreen);
   };
 
   useEffect(() => {
@@ -193,9 +215,10 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const [customBio, setCustomBio] = useState<string>(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed data transfer.', '随时准备高速收发数据。'));
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | undefined>(settings.customAvatarUrl);
   const [customBannerUrl, setCustomBannerUrl] = useState<string | undefined>(settings.bannerUrl);
-  const [equippedBadgeId, setEquippedBadgeId] = useState<string | null>(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
-  const [isBadgeModalOpen, setIsBadgeModalOpen] = useState(false);
-  const [activeDropZone, setActiveDropZone] = useState<ProfileMediaTarget | null>(null);
+  const [viewMode, setViewMode] = useState<'auto' | 'mobile' | 'desktop'>(settings.viewMode || 'auto');
+  const [activeDropZone, setActiveDropZone] = useState<SettingsDropZone>(null);
+  const [isDraggingOverSettings, setIsDraggingOverSettings] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const [isUploadingMedia, setIsUploadingMedia] = useState<ProfileMediaTarget | null>(null);
 
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -286,7 +309,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   useEffect(() => {
     if (isOpen) {
       setScreen(normalizeMobileSettingsScreen(initialScreen));
-      setIsBadgeModalOpen(Boolean(initialBadgePickerOpen));
+      setStudioInitialSection(getInitialMobileStudioSection(initialScreen));
       setDeviceName(settings.deviceName);
       setAvatarColor(settings.avatarColor);
       setAutoAccept(settings.autoAccept);
@@ -295,7 +318,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       setCustomBio(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed data transfer.', '随时准备高速收发数据。'));
       setCustomAvatarUrl(settings.customAvatarUrl);
       setCustomBannerUrl(settings.bannerUrl);
-      setEquippedBadgeId(settings.equippedBadgeId ?? userProfile?.equippedBadgeId ?? null);
+      setViewMode(settings.viewMode || 'auto');
       setEditDisplayName(userProfile?.displayName || currentUser?.displayName || '');
       setLinkEmailInput(isLinkedEmail ? currentUser?.email || userProfile?.linkedEmail || '' : '');
       setPhoneInput(currentLinkedPhone);
@@ -357,6 +380,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   };
 
   const handleProfileMediaFile = async (file: File, target: ProfileMediaTarget) => {
+    setMediaError(null);
     setIsUploadingMedia(target);
     try {
       const result = await processProfileImageFile(file, target);
@@ -370,10 +394,11 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       }
       showQuickToast(t('settings.save_success_toast'));
     } catch (err: any) {
-      showQuickToast(
+      const msg =
         err?.message ||
-          pick('Không thể xử lý tệp ảnh.', 'Could not process image.', '无法处理图片。')
-      );
+        pick('Không thể xử lý tệp ảnh.', 'Could not process image.', '无法处理图片。');
+      setMediaError(msg);
+      showQuickToast(msg);
     } finally {
       setIsUploadingMedia(null);
     }
@@ -422,7 +447,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       customBio: customBio.trim(),
       customAvatarUrl,
       bannerUrl: customBannerUrl,
-      equippedBadgeId: equippedBadgeId || null,
+      viewMode,
     });
     if (nextDisplayName && nextDisplayName !== currentCanonicalName) {
       try {
@@ -652,7 +677,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const screenTitles: Record<MobileSettingsScreen, string> = {
     hub: t('nav.mobile_settings', 'Cài đặt'),
     device: t('settings.tab_device', 'Thiết Bị & Mạng'),
-    profile: t('settings.tab_design', 'Hồ Sơ & Giao Diện'),
+    profile_appearance: pick('Hồ sơ & Giao diện', 'Profile & Appearance', '个人资料与外观'),
     language: t('settings.language', 'Ngôn ngữ giao diện'),
     message_language: pick('Ngôn ngữ tin nhắn', 'Message language', '消息翻译语言'),
     security: t('settings.tab_account', 'Tài Khoản & Bảo Mật'),
@@ -660,6 +685,60 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     achievements: pick('Thành tựu', 'Achievements', '成就'),
     developer: pick('Chế độ Nhà phát triển', 'Developer Mode', '开发者模式')
   };
+
+  if (screen === 'profile_appearance') {
+    return (
+      <ProfileAppearanceStudio
+        currentLang={currentLang}
+        initialSection={studioInitialSection}
+        onBack={() => navigateScreen('hub')}
+        onCloseAll={onClose}
+        onSave={handleSaveChanges}
+        isSaving={isSaving}
+        savedSuccess={Boolean(savedToast)}
+        mediaError={mediaError}
+        editDisplayName={editDisplayName}
+        onChangeDisplayName={(val) => {
+          setEditDisplayName(val);
+          setDeviceName(val);
+        }}
+        avatarColor={avatarColor}
+        onChangeAvatarColor={setAvatarColor}
+        customAvatarUrl={customAvatarUrl}
+        onClearAvatarUrl={() => {
+          setCustomAvatarUrl(undefined);
+          updateSettings({ customAvatarUrl: undefined });
+        }}
+        customBannerUrl={customBannerUrl}
+        onClearBannerUrl={() => {
+          setCustomBannerUrl(undefined);
+          updateSettings({ bannerUrl: undefined });
+        }}
+        customBadgeText={customBadgeText}
+        onChangeCustomBadgeText={setCustomBadgeText}
+        customBio={customBio}
+        onChangeCustomBio={setCustomBio}
+        displayName={displayName}
+        displayUsername={displayUsername}
+        activeDropZone={activeDropZone}
+        setActiveDropZone={setActiveDropZone}
+        isDraggingOverSettings={isDraggingOverSettings}
+        setIsDraggingOverSettings={setIsDraggingOverSettings}
+        isUploadingMedia={isUploadingMedia}
+        avatarFileInputRef={avatarFileInputRef}
+        bannerFileInputRef={bannerFileInputRef}
+        onAvatarFileUpload={handleAvatarFileUpload}
+        onBannerFileUpload={handleBannerFileUpload}
+        onProfileMediaFile={handleProfileMediaFile}
+        viewMode={viewMode}
+        onChangeViewMode={(mode) => {
+          setViewMode(mode);
+          updateSettings({ viewMode: mode });
+        }}
+        pick={pick}
+      />
+    );
+  }
 
   return (
     <div
@@ -696,7 +775,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
           {screenTitles[screen]}
         </h1>
 
-        {screen === 'device' || screen === 'profile' ? (
+        {screen === 'device' ? (
           <button
             type="button"
             onClick={handleSaveChanges}
@@ -742,7 +821,10 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
               {/* Profile Summary Card */}
               <button
                 type="button"
-                onClick={() => navigateScreen('profile')}
+                onClick={() => {
+                  setStudioInitialSection('all');
+                  navigateScreen('profile_appearance');
+                }}
                 className="w-full text-left rounded-3xl bg-slate-900/90 border border-slate-800 overflow-hidden shadow-lg active:scale-[0.99] transition-transform cursor-pointer"
               >
                 <div
@@ -940,55 +1022,31 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
               {/* Group 2: Personalization & Language */}
               <div className="space-y-1.5">
                 <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  {t('settings.tab_design', 'Hồ Sơ & Giao Diện')}
+                  {pick('Hồ sơ & Giao diện', 'Profile & Appearance', '个人资料与外观')}
                 </div>
                 <div className="rounded-2xl bg-slate-900/90 border border-slate-800 divide-y divide-slate-800/80 overflow-hidden">
                   <button
-                    type="button"
-                    onClick={() => navigateScreen('profile')}
-                    className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-purple-500/15 border border-purple-500/25 flex items-center justify-center shrink-0">
-                        <Palette className="w-4 h-4 text-purple-400" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white">
-                          {pick('Avatar, Ảnh bìa & Thẻ cá nhân', 'Avatar, Banner & Profile Card', '头像、横幅与个人名片')}
-                        </div>
-                        <div className="text-xs text-slate-400 truncate">{customBio}</div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
-                  </button>
-
-                  <button
+                    id="mobile-settings-profile-appearance-btn"
                     type="button"
                     onClick={() => {
-                      setIsBadgeModalOpen(true);
-                      syncMobileSettingsRoute(screen, true);
+                      setStudioInitialSection('all');
+                      navigateScreen('profile_appearance');
                     }}
                     className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-500/25 flex items-center justify-center shrink-0">
-                        <Award className="w-4 h-4 text-amber-400" />
+                      <div className="w-9 h-9 rounded-full bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center shrink-0">
+                        <Palette className="w-4 h-4 text-emerald-400" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white flex items-center gap-2 flex-wrap">
-                          <span>{pick('Huy hiệu', 'Badges', '徽章')}</span>
-                          <span className="text-[11px] font-mono text-amber-300 tabular-nums">
-                            ({unlockedBadgeIds.length}/{PROFILE_BADGES.length})
-                          </span>
-                          {resolveEffectiveBadge({ equippedBadgeId, isDev, isWebAdmin }) && (
-                            <UserBadgeTag badgeId={equippedBadgeId} isDev={isDev} isWebAdmin={isWebAdmin} lang={currentLang} compact />
-                          )}
+                        <div className="text-sm font-semibold text-white">
+                          {pick('Hồ sơ & Giao diện', 'Profile & Appearance', '个人资料与外观')}
                         </div>
                         <div className="text-xs text-slate-400 truncate">
                           {pick(
-                            'Hoàn thành nhiệm vụ để mở khóa & trang bị cạnh tên',
-                            'Complete missions to unlock & equip beside your name',
-                            '完成任务解锁徽章并装备展示'
+                            'Ảnh đại diện, ảnh bìa, tiểu sử, con trỏ chuột & bố cục',
+                            'Avatar, banner, bio, rounded cursor & layout',
+                            '头像、横幅、简介、圆角指针与布局'
                           )}
                         </div>
                       </div>
@@ -1135,6 +1193,58 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                         </div>
                         <div className="text-xs text-slate-400 truncate">
                           {t('settings.sessions_desc', 'Theo dõi thiết bị và đăng xuất từ xa')}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                  </button>
+
+                  {onOpenQuickLogin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenQuickLogin();
+                      }}
+                      className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-sky-500/15 border border-sky-500/25 flex items-center justify-center shrink-0">
+                          <QrCode className="w-4 h-4 text-sky-400" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white">
+                            {pick('Đăng nhập nhanh', 'Quick Sign-In', '快速登录')}
+                          </div>
+                          <div className="text-xs text-slate-400 truncate">
+                            {pick('Nhập mã xác nhận hoặc quét QR từ thiết bị mới', 'Enter code or scan QR from a new device', '输入代码或扫描新设备上的二维码')}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAccountSwitcherOpen(true)}
+                    className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-500/25 flex items-center justify-center shrink-0">
+                        <Users className="w-4 h-4 text-amber-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white flex items-center gap-2">
+                          <span>{pick('Đổi tài khoản', 'Switch Account', '切换账号')}</span>
+                          {savedAccounts.length > 0 && (
+                            <span className="text-[11px] font-mono px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                              {savedAccounts.length}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400 truncate">
+                          {pick('Chuyển nhanh, thêm hoặc tạo tài khoản mới', 'Switch quickly, add or create account', '快速切换、添加或创建账号')}
                         </div>
                       </div>
                     </div>
@@ -1387,301 +1497,6 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   <Trash2 className="w-4 h-4" />
                   <span>{pick('Dọn dẹp', 'Clean', '清理')}</span>
                 </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSaveChanges}
-                disabled={isSaving}
-                className="w-full h-12 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-lg active:scale-[0.98] transition-transform cursor-pointer disabled:opacity-50"
-              >
-                {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4 stroke-[3]" />}
-                <span>{t('settings.save_changes_btn', 'Lưu thay đổi')}</span>
-              </button>
-            </div>
-          )}
-
-          {/* ======================= PROFILE SUB-PAGE ======================= */}
-          {screen === 'profile' && (
-            <div className="space-y-4">
-              {/* Live Profile Card Preview with independent Avatar & Banner dropzones */}
-              <div className="w-full bg-[#1e1f22] text-slate-100 rounded-3xl shadow-xl border border-slate-800 overflow-hidden">
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => bannerFileInputRef.current?.click()}
-                  onDragEnter={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setActiveDropZone('banner');
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (activeDropZone !== 'banner') setActiveDropZone('banner');
-                  }}
-                  onDragLeave={(e) => {
-                    e.stopPropagation();
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setActiveDropZone((prev) => (prev === 'banner' ? null : prev));
-                    }
-                  }}
-                  onDrop={async (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setActiveDropZone(null);
-                    const f = e.dataTransfer?.files?.[0];
-                    if (f) await handleProfileMediaFile(f, 'banner');
-                  }}
-                  className={`h-26 w-full relative overflow-hidden cursor-pointer z-10 ${
-                    activeDropZone === 'banner' ? 'ring-2 ring-inset ring-sky-400' : ''
-                  }`}
-                  style={{
-                    background: 'linear-gradient(to right, #059669, #0d9488)'
-                  }}
-                >
-                  {customBannerUrl && (
-                    <img
-                      src={customBannerUrl}
-                      alt={displayName}
-                      className="absolute inset-0 w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = 'none';
-                      }}
-                    />
-                  )}
-                  {(activeDropZone === 'banner' || isUploadingMedia === 'banner') && (
-                    <div className="absolute inset-0 z-10 bg-sky-950/75 flex items-center justify-center text-xs font-bold text-white pointer-events-none">
-                      {isUploadingMedia === 'banner'
-                        ? pick('Đang tải ảnh bìa...', 'Uploading banner...', '上传横幅中...')
-                        : pick('Thả để đổi Ảnh Bìa', 'Drop for Banner', '松开更换横幅')}
-                    </div>
-                  )}
-                </div>
-                <div className="px-4 pb-4 pt-9 relative">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      avatarFileInputRef.current?.click();
-                    }}
-                    onDragEnter={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setActiveDropZone('avatar');
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      if (activeDropZone !== 'avatar') setActiveDropZone('avatar');
-                    }}
-                    onDragLeave={(e) => {
-                      e.stopPropagation();
-                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                        setActiveDropZone((prev) => (prev === 'avatar' ? null : prev));
-                      }
-                    }}
-                    onDrop={async (e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setActiveDropZone(null);
-                      const f = e.dataTransfer?.files?.[0];
-                      if (f) await handleProfileMediaFile(f, 'avatar');
-                    }}
-                    className={`absolute -top-8 left-4 z-30 w-16 h-16 rounded-full cursor-pointer overflow-hidden transition-all ${
-                      activeDropZone === 'avatar' ? 'ring-4 ring-emerald-400 scale-110' : 'ring-4 ring-[#1e1f22]'
-                    }`}
-                  >
-                    <div
-                      className="w-full h-full rounded-full flex items-center justify-center font-bold text-white text-xl shadow-lg"
-                      style={{ backgroundColor: avatarColor }}
-                    >
-                      {(editDisplayName || 'U')[0].toUpperCase()}
-                    </div>
-                    {customAvatarUrl && (
-                      <img
-                        src={customAvatarUrl}
-                        alt="Avatar"
-                        className="absolute inset-0 w-full h-full object-cover z-10"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
-                      />
-                    )}
-                    {(activeDropZone === 'avatar' || isUploadingMedia === 'avatar') && (
-                      <div className="absolute inset-0 z-20 bg-emerald-950/80 flex items-center justify-center text-[9px] font-bold text-white text-center px-1 pointer-events-none">
-                        {isUploadingMedia === 'avatar' ? '...' : 'Avatar'}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                      <h4 className="text-base font-bold text-white truncate">{editDisplayName || displayName}</h4>
-                      <UserBadgeTag badgeId={equippedBadgeId} isDev={isDev} isWebAdmin={isWebAdmin} lang={currentLang} compact />
-                    </div>
-                    <span className="text-xs text-amber-300 font-semibold truncate max-w-[140px]">
-                      {customBadgeText || 'ClSend'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 font-mono">@{displayUsername}</p>
-                  <div className="my-2.5 h-px w-full bg-slate-800" />
-                  <p className="text-xs text-slate-300 italic">{customBio}</p>
-                </div>
-              </div>
-
-              {/* Avatar & Banner Upload Buttons */}
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="file"
-                  ref={avatarFileInputRef}
-                  onChange={handleAvatarFileUpload}
-                  accept="image/*,.gif,.png,.jpg,.jpeg,.webp,.avif,.bmp,.svg"
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => avatarFileInputRef.current?.click()}
-                  disabled={isUploadingMedia === 'avatar'}
-                  className="min-h-[48px] px-3 rounded-2xl bg-slate-900 border border-slate-800 text-emerald-300 text-xs font-bold flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-50"
-                >
-                  {isUploadingMedia === 'avatar' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-                  <span>{t('settings.upload_photo', 'Đổi Avatar')}</span>
-                </button>
-
-                <input
-                  type="file"
-                  ref={bannerFileInputRef}
-                  onChange={handleBannerFileUpload}
-                  accept="image/*,.gif,.png,.jpg,.jpeg,.webp,.avif,.bmp,.svg"
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => bannerFileInputRef.current?.click()}
-                  disabled={isUploadingMedia === 'banner'}
-                  className="min-h-[48px] px-3 rounded-2xl bg-slate-900 border border-slate-800 text-sky-300 text-xs font-bold flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-50"
-                >
-                  {isUploadingMedia === 'banner' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-                  <span>{t('settings.change_banner', 'Đổi ảnh bìa')}</span>
-                </button>
-              </div>
-
-              {(customAvatarUrl || customBannerUrl) && (
-                <div className="flex items-center gap-2">
-                  {customAvatarUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomAvatarUrl(undefined);
-                        updateSettings({ customAvatarUrl: undefined });
-                      }}
-                      className="flex-1 min-h-[44px] rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
-                    >
-                      {t('settings.delete_photo', 'Xóa Avatar')}
-                    </button>
-                  )}
-                  {customBannerUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomBannerUrl(undefined);
-                        updateSettings({ bannerUrl: undefined });
-                      }}
-                      className="flex-1 min-h-[44px] rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
-                    >
-                      {t('settings.delete_banner', 'Xóa ảnh bìa')}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Avatar Color Swatches */}
-              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-2.5">
-                <div className="text-xs font-bold text-slate-300">{t('settings.default_color', 'Màu mặc định')}</div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  {AVATAR_COLORS.map((col) => (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() => setAvatarColor(col)}
-                      className={`w-10 h-10 rounded-full transition-transform cursor-pointer ${
-                        avatarColor === col ? 'ring-2 ring-white scale-110' : 'opacity-75'
-                      }`}
-                      style={{ backgroundColor: col }}
-                      aria-label={col}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Editable Profile Fields */}
-              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                    {pick('Tên hiển thị', 'Display Name', '显示名称')}
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={editDisplayName}
-                    onChange={(e) => {
-                      setEditDisplayName(e.target.value);
-                      setDeviceName(e.target.value);
-                    }}
-                    className="w-full h-11 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <label className="text-xs font-bold text-slate-400">
-                      {pick(
-                        `Huy hiệu (${unlockedBadgeIds.length}/${PROFILE_BADGES.length})`,
-                        `Badges (${unlockedBadgeIds.length}/${PROFILE_BADGES.length})`,
-                        `徽章 (${unlockedBadgeIds.length}/${PROFILE_BADGES.length})`
-                      )}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsBadgeModalOpen(true)}
-                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500/15 active:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      <Award className="w-4 h-4 text-amber-400" />
-                      <span>{pick('Huy hiệu', 'Badges', '徽章')}</span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-75" />
-                    </button>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 mb-3">
-                    <span className="text-[11px] text-slate-400">{pick('Đang trang bị:', 'Equipped:', '当前装备：')}</span>
-                    {resolveEffectiveBadge({ equippedBadgeId, isDev, isWebAdmin }) ? (
-                      <UserBadgeTag badgeId={equippedBadgeId} isDev={isDev} isWebAdmin={isWebAdmin} lang={currentLang} compact />
-                    ) : (
-                      <span className="text-[11px] text-slate-500 italic">
-                        {pick('Chưa chọn huy hiệu', 'None selected', '暂未选择')}
-                      </span>
-                    )}
-                  </div>
-                  <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                    {pick('Danh hiệu phụ trên ảnh bìa', 'Banner Tagline', '横幅标签文本')}
-                  </label>
-                  <input
-                    type="text"
-                    value={customBadgeText}
-                    onChange={(e) => setCustomBadgeText(e.target.value)}
-                    className="w-full h-11 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 mb-1.5">
-                    {t('settings.bio_label', 'Tiểu sử / Lời chào')}
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={customBio}
-                    onChange={(e) => setCustomBio(e.target.value)}
-                    className="w-full p-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white resize-none outline-none focus:border-emerald-500"
-                  />
-                </div>
               </div>
 
               <button
@@ -2362,33 +2177,13 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       </div>
       )}
 
-      <BadgePickerModal
-        isOpen={isBadgeModalOpen}
-        onClose={() => {
-          setIsBadgeModalOpen(false);
-          syncMobileSettingsRoute(screen, false);
-        }}
-        equippedBadgeId={equippedBadgeId}
-        isDev={isDev}
-        isWebAdmin={isWebAdmin}
-        isVerified={isVerified}
-        unlockedBadgeIds={unlockedBadgeIds}
-        achievementStats={achievementStats}
-        onSelectBadge={async (badge: ProfileBadgeDef | null) => {
-          const nextId = badge ? badge.id : null;
-          const nextLabel = badge ? getBadgeLabel(badge, currentLang) : customBadgeText;
-          setEquippedBadgeId(nextId);
-          if (badge) setCustomBadgeText(nextLabel);
-          await updateSettings({
-            equippedBadgeId: nextId,
-            ...(badge ? { customBadgeText: nextLabel } : {}),
-          });
-          showQuickToast(
-            badge
-              ? pick('Đã trang bị huy hiệu!', 'Badge equipped!', '已装备徽章！')
-              : pick('Đã gỡ huy hiệu', 'Badge removed', '已卸下徽章')
-          );
-        }}
+      <AccountSwitcherModal
+        isOpen={isAccountSwitcherOpen}
+        onClose={() => setIsAccountSwitcherOpen(false)}
+        onOpenQuickLoginApprover={onOpenQuickLogin ? () => {
+          onClose();
+          onOpenQuickLogin();
+        } : undefined}
       />
     </div>
   );

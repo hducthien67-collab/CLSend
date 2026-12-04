@@ -14,6 +14,7 @@ import {
 import { CloudDriveFile } from '../../types';
 import { 
   Cloud, 
+  Inbox,
   Upload, 
   Plus, 
   HardDrive, 
@@ -345,7 +346,7 @@ export const MobileCloudView: React.FC = () => {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
-              <Cloud className="w-3.5 h-3.5" />
+              <Inbox className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
               <h2 className="text-[11px] font-bold text-white truncate">{t('drive.mobile_header')}</h2>

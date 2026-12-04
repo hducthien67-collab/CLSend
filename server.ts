@@ -4189,7 +4189,7 @@ Return strictly valid JSON:
   // ==========================================================
   app.post('/api/auth/send-verification-email', async (req, res) => {
     try {
-      const { email, code, username, durationMinutes = 15 } = req.body;
+      const { email, code, username, durationMinutes = 15, purpose = 'link' } = req.body;
       if (!email || !code) {
         return res.status(400).json({ success: false, error: 'Thiếu địa chỉ email hoặc mã xác nhận.' });
       }
@@ -4200,11 +4200,27 @@ Return strictly valid JSON:
         return res.status(400).json({ success: false, error: 'Địa chỉ email không hợp lệ.' });
       }
 
+      const isLoginPurpose = purpose === 'login';
       const senderName = process.env.SMTP_FROM_NAME || 'ClSend Security';
       const senderEmail = process.env.SMTP_USER || process.env.GMAIL_USER || 'clsendmailer@gmail.com';
-      const fromField = `"${senderName}" <${senderEmail}>`;
       const nowFormatted = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
       const expireTimeFormatted = new Date(Date.now() + durationMinutes * 60 * 1000).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+      const emailLeadCopy = isLoginPurpose
+        ? `Chúng tôi nhận được yêu cầu <strong style="color: #34d399;">đăng nhập tài khoản ClSend bằng Email</strong> (<strong style="color: #ffffff;">${cleanEmail}</strong>). Dưới đây là mã xác nhận ngẫu nhiên để tiếp tục đăng nhập:`
+        : `Chúng tôi nhận được yêu cầu liên kết địa chỉ Gmail <strong style="color: #ffffff;">${cleanEmail}</strong> với tài khoản ClSend của bạn. Dưới đây là mã bảo mật để xác thực yêu cầu này:`;
+
+      const emailCodeHeading = isLoginPurpose
+        ? 'MÃ XÁC NHẬN ĐĂNG NHẬP TÀI KHOẢN'
+        : 'MÃ XÁC THỰC BẢO MẬT CỦA BẠN';
+
+      const emailSubject = isLoginPurpose
+        ? `[ClSend Security] Mã xác nhận đăng nhập tài khoản: ${code}`
+        : `[ClSend Security] Mã xác nhận liên kết tài khoản: ${code}`;
+
+      const emailText = isLoginPurpose
+        ? `Mã xác nhận đăng nhập tài khoản ClSend của bạn là: ${code}. Mã có hiệu lực trong vòng ${durationMinutes} phút (hết hạn lúc ${expireTimeFormatted}). Không chia sẻ mã này cho bất kỳ ai.`
+        : `Mã xác nhận bảo mật của bạn là: ${code}. Mã có hiệu lực trong vòng ${durationMinutes} phút (hết hạn lúc ${expireTimeFormatted}). Không chia sẻ mã này cho bất kỳ ai.`;
 
       const emailHtml = `
 <!DOCTYPE html>
@@ -4212,7 +4228,7 @@ Return strictly valid JSON:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mã Xác Thực Bảo Mật ClSend</title>
+  <title>${isLoginPurpose ? 'Mã Đăng Nhập ClSend' : 'Mã Xác Thực Bảo Mật ClSend'}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #0b132b; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #f8fafc;">
   <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #0b132b; padding: 30px 15px;">
@@ -4244,7 +4260,7 @@ Return strictly valid JSON:
                 Xin chào <strong style="color: #38bdf8;">${username || cleanEmail}</strong>,
               </p>
               <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
-                Chúng tôi nhận được yêu cầu liên kết địa chỉ Gmail <strong style="color: #ffffff;">${cleanEmail}</strong> với tài khoản ClSend của bạn. Dưới đây là mã bảo mật 6 chữ số để xác thực yêu cầu này:
+                ${emailLeadCopy}
               </p>
 
               <!-- OTP Code Display Box -->
@@ -4252,9 +4268,9 @@ Return strictly valid JSON:
                 <tr>
                   <td align="center" style="background-color: #020617; border-radius: 12px; border: 2px dashed #10b981; padding: 24px 15px;">
                     <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #94a3b8; margin-bottom: 8px; font-weight: 700;">
-                      MÃ XÁC THỰC 6 CHỮ SỐ CỦA BẠN
+                      ${emailCodeHeading}
                     </div>
-                    <div style="font-size: 38px; font-weight: 900; font-family: 'Courier New', Courier, monospace; letter-spacing: 8px; color: #34d399; text-shadow: 0 0 15px rgba(52, 211, 153, 0.4);">
+                    <div style="font-size: 36px; font-weight: 900; font-family: 'Courier New', Courier, monospace; letter-spacing: 6px; color: #34d399; text-shadow: 0 0 15px rgba(52, 211, 153, 0.4);">
                       ${code}
                     </div>
                   </td>
@@ -4267,7 +4283,7 @@ Return strictly valid JSON:
                   ⏳ Thời hạn hiệu lực: <span style="color: #fbbf24;">Đúng ${durationMinutes} phút</span>
                 </p>
                 <p style="margin: 4px 0 0; font-size: 12px; color: #94a3b8; line-height: 1.5;">
-                  Mã này được tạo lúc: ${nowFormatted} và sẽ hết hạn vào: <strong style="color: #ffffff;">${expireTimeFormatted}</strong>. Sau thời gian này, bạn cần nhấn "Gửi lại mã mới".
+                  Mã này được tạo lúc: ${nowFormatted} và sẽ hết hạn vào: <strong style="color: #ffffff;">${expireTimeFormatted}</strong>. Sau thời gian này, bạn cần nhấn gửi lại mã mới.
                 </p>
               </div>
 
@@ -4322,19 +4338,19 @@ Return strictly valid JSON:
           await transporter.sendMail({
             from: `"${senderName}" <${smtpUser}>`,
             to: cleanEmail,
-            subject: `[ClSend Security] Mã xác nhận liên kết tài khoản: ${code}`,
-            text: `Mã xác nhận bảo mật 6 chữ số của bạn là: ${code}. Mã có hiệu lực trong vòng ${durationMinutes} phút (hết hạn lúc ${expireTimeFormatted}). Không chia sẻ mã này cho bất kỳ ai.`,
+            subject: emailSubject,
+            text: emailText,
             html: emailHtml,
           });
 
           emailSentReal = true;
-          console.log(`[Gmail SMTP Service] Successfully sent real OTP email from ${smtpUser} to ${cleanEmail}`);
+          console.log(`[Gmail SMTP Service] Successfully sent real OTP email (${purpose}) from ${smtpUser} to ${cleanEmail}`);
         } catch (err: any) {
           console.error('[Gmail SMTP Service] Error sending from', smtpUser, 'to', cleanEmail, err);
           emailError = err?.message || 'Gmail SMTP delivery failed';
         }
       } else {
-        console.log(`[Gmail SMTP Service] Waiting for credentials. OTP generated for ${cleanEmail} -> Code: ${code} (expires in ${durationMinutes}m)`);
+        console.log(`[Gmail SMTP Service] Waiting for credentials. OTP generated for ${cleanEmail} (purpose=${purpose})`);
       }
 
       return res.json({
@@ -4345,8 +4361,8 @@ Return strictly valid JSON:
         emailError,
         expiresInMinutes: durationMinutes,
         message: emailSentReal
-          ? `Mã xác nhận 6 số đã được gửi trực tiếp từ ${smtpUser} đến Gmail [${cleanEmail}]. Vui lòng mở hộp thư Gmail của bạn để kiểm tra!`
-          : `Mã xác nhận 6 số đã được tạo cho [${cleanEmail}].`
+          ? `Mã xác nhận đã được gửi trực tiếp từ ${smtpUser} đến [${cleanEmail}]. Vui lòng mở hộp thư của bạn để kiểm tra!`
+          : `Không thể kết nối SMTP để gửi email tới [${cleanEmail}].`
       });
     } catch (err: any) {
       console.error('send-verification-email endpoint error:', err);

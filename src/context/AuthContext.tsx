@@ -26,6 +26,7 @@ import {
   collection,
   query,
   where,
+  limit,
   getDocs,
   onSnapshot,
   serverTimestamp
@@ -47,6 +48,12 @@ import {
 import { checkUserBanStatus, isRealEmail, isDevUser } from '../utils/devModeration';
 import { canEquipBadge } from '../utils/badges';
 import { pickLang, getLocaleTag } from './LanguageContext';
+import {
+  SavedAccountEntry,
+  readSavedAccounts,
+  upsertSavedAccountFromSession,
+  removeSavedAccountByUid,
+} from '../utils/savedAccounts';
 
 const getActiveAppLang = (): string => {
   try {
@@ -112,6 +119,11 @@ interface AuthContextType {
     serverMessage?: string | null;
   }>;
   verifyEmailCodeAndLink: (targetEmail: string, inputCode: string) => Promise<void>;
+  sendEmailLoginOtp: (targetEmail: string, requiredUsername: string) => Promise<{
+    recipientEmail: string;
+    expiresTimestamp: number;
+  }>;
+  verifyEmailLoginOtp: (targetEmail: string, inputCode: string, requiredUsername: string) => Promise<void>;
   getLoginSessions: () => Promise<LoginSession[]>;
   logoutSession: (sessionId: string) => Promise<void>;
   logoutAllDevices: () => Promise<void>;
@@ -121,6 +133,9 @@ interface AuthContextType {
   linkWithGithubAccount: () => Promise<{ email: string; photoURL: string | null; displayName?: string | null } | null>;
   updatePresence: (uid?: string, profile?: Partial<UserDevice>) => Promise<void>;
   loginWithSyncPayload: (payload: { userSession: AppUser; profileData: UserDevice; settings?: Partial<AppSettings> }) => Promise<void>;
+  savedAccounts: SavedAccountEntry[];
+  switchToSavedAccount: (uid: string) => Promise<void>;
+  removeSavedAccount: (uid: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -213,6 +228,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
   }, [userProfile]);
+
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>(() => readSavedAccounts());
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    const nextSaved = upsertSavedAccountFromSession(currentUser, userProfile);
+    setSavedAccounts(nextSaved);
+  }, [
+    currentUser?.uid,
+    currentUser?.displayName,
+    currentUser?.email,
+    currentUser?.photoURL,
+    currentUser?.authProvider,
+    currentUser?.linkedEmail,
+    currentUser?.phone,
+    currentUser?.linkedPhone,
+    userProfile?.displayName,
+    userProfile?.username,
+    userProfile?.customAvatarUrl,
+    userProfile?.avatarColor,
+    userProfile?.authProvider,
+  ]);
 
   // Keep role & achievement fields in userProfile synced live from Firestore (e.g. remote Web Admin promotion by Owner)
   useEffect(() => {
@@ -309,6 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const parsed = JSON.parse(saved);
         const tvActive = parsed.tvModeEnabled ?? isTvEffective;
         const currentType: DeviceType = tvActive ? 'tv' : detected;
+        const cursorV2Migrated = (parsed.customCursorVersion ?? 1) >= 2;
         return {
           ...parsed,
           customAvatarUrl: sanitizeSocialAvatarUrl(parsed.customAvatarUrl),
@@ -316,6 +354,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           tvModeEnabled: tvActive,
           tvDpiScale: parsed.tvDpiScale || (tvActive ? getRecommendedTvDpi() : 1.0),
           autoAccept: tvActive ? (parsed.autoAccept ?? true) : (parsed.autoAccept ?? false),
+          customCursorEnabled: parsed.customCursorEnabled ?? true,
+          customCursorVersion: 2,
+          customCursorPreset: cursorV2Migrated ? (parsed.customCursorPreset || 'original') : 'original',
+          customCursorFill: cursorV2Migrated ? (parsed.customCursorFill || '#FFFFFF') : '#FFFFFF',
+          customCursorStroke: cursorV2Migrated ? (parsed.customCursorStroke || '#2D3136') : '#2D3136',
+          customCursorSize: parsed.customCursorSize || 'md',
+          customCursorSizePx: parsed.customCursorSizePx ?? 28,
+          customCursorStrokeWidth: parsed.customCursorStrokeWidth ?? 2.2,
+          customCursorShadow: parsed.customCursorShadow ?? true,
+          customCursorOpacity: parsed.customCursorOpacity ?? 1,
+          customCursorImageUrl: parsed.customCursorImageUrl || undefined,
+          customCursorHotspot: parsed.customCursorHotspot === 'center' ? 'center' : 'top-left',
         };
       } catch {
         // fallback
@@ -330,6 +380,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       tvModeEnabled: isTvEffective,
       tvDpiScale: defaultDpi,
       dpiScaleMode: isTvEffective ? 'tv_150' : 'auto',
+      customCursorEnabled: true,
+      customCursorVersion: 2,
+      customCursorPreset: 'original',
+      customCursorFill: '#FFFFFF',
+      customCursorStroke: '#2D3136',
+      customCursorSize: 'md',
+      customCursorSizePx: 28,
+      customCursorStrokeWidth: 2.2,
+      customCursorShadow: true,
+      customCursorOpacity: 1,
+      customCursorHotspot: 'top-left',
     };
   });
 
@@ -942,7 +1003,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (savedRaw) {
             try {
               const savedSession: AppUser = JSON.parse(savedRaw);
-              if (savedSession?.uid && (savedSession.authProvider === 'account' || savedSession.authProvider === 'sync' || savedSession.uid.startsWith('u_'))) {
+              if (
+                savedSession?.uid &&
+                (
+                  savedSession.uid !== user.uid ||
+                  savedSession.authProvider === 'account' ||
+                  savedSession.authProvider === 'sync' ||
+                  savedSession.uid.startsWith('u_')
+                )
+              ) {
                 await restoreCustomSession();
                 if (isMounted) setLoading(false);
                 return;
@@ -1444,7 +1513,165 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await setDoc(doc(db, 'users', session.uid), profile, { merge: true });
     } catch {}
 
+    setSavedAccounts(upsertSavedAccountFromSession(session, profile));
+    await recordLoginSession(session.uid);
     await updatePresence(session.uid, profile);
+  };
+
+  const switchToSavedAccount = async (targetUid: string) => {
+    const cleanUid = (targetUid || '').trim();
+    if (!cleanUid) {
+      throw new Error(pickAuth('Tài khoản chuyển đổi không hợp lệ.', 'Invalid account selected.', '所选账号无效。'));
+    }
+
+    const existingList = readSavedAccounts();
+    const targetEntry = existingList.find((item) => item.uid === cleanUid);
+    if (!targetEntry) {
+      throw new Error(pickAuth('Không tìm thấy tài khoản này trong danh sách đã lưu.', 'Account was not found in saved accounts.', '未在已保存账号列表中找到此账号。'));
+    }
+
+    if (currentUserRef.current?.uid === cleanUid) {
+      return;
+    }
+
+    // Verify ban status before switching
+    const banCheck = await checkUserBanStatus(
+      targetEntry.linkedEmail || targetEntry.email || null,
+      cleanUid,
+      {
+        phone: targetEntry.linkedPhone || targetEntry.phone || null,
+        linkedEmail: targetEntry.linkedEmail || null,
+        linkedUids: targetEntry.linkedUids,
+      }
+    );
+    if (banCheck.isBanned) {
+      throw new Error(
+        banCheck.message ||
+          pickAuth(
+            'Tài khoản này (hoặc Email / SĐT liên kết) đã bị DEV cấm.',
+            'This account (or its linked Email / Phone) has been banned by DEV.',
+            '此账号（或关联的邮箱/手机号）已被 DEV 封禁。'
+          )
+      );
+    }
+
+    // Remove previous account's presence on this physical device cleanly
+    const previousUid = currentUserRef.current?.uid;
+    if (previousUid && previousUid !== cleanUid) {
+      removePresence(previousUid).catch(() => {});
+    }
+
+    // Sign out any lingering Firebase Auth user so it doesn't hijack this switched account on reload
+    if (auth.currentUser && auth.currentUser.uid !== cleanUid) {
+      isSuppressingAuthListenerRef.current = true;
+      try {
+        await signOut(auth);
+      } catch {
+      } finally {
+        setTimeout(() => {
+          isSuppressingAuthListenerRef.current = false;
+        }, 1200);
+      }
+    }
+
+    let freshProfile: UserDevice | null = null;
+    try {
+      const snap = await getDoc(doc(db, 'users', cleanUid));
+      if (snap.exists()) {
+        freshProfile = snap.data() as UserDevice;
+        const freshBan = await checkUserBanStatus(freshProfile.email, cleanUid, {
+          phone: freshProfile.phone || freshProfile.linkedPhone || freshProfile.phoneNumber,
+          linkedEmail: freshProfile.linkedEmail,
+          linkedUids: freshProfile.linkedUids,
+        });
+        if (freshBan.isBanned) {
+          throw new Error(
+            freshBan.message ||
+              pickAuth(
+                'Tài khoản này đã bị DEV cấm.',
+                'This account has been banned by DEV.',
+                '此账号已被 DEV 封禁。'
+              )
+          );
+        }
+      }
+    } catch (err: any) {
+      if (err?.message && err.message.includes('DEV')) {
+        throw err;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const resolvedProvider: AuthProviderType =
+      freshProfile?.authProvider || targetEntry.authProvider || 'account';
+    const resolvedEmail =
+      freshProfile?.linkedEmail ||
+      freshProfile?.email ||
+      targetEntry.linkedEmail ||
+      targetEntry.email ||
+      `${cleanUid}@cloudsend.local`;
+    const resolvedDisplayName =
+      freshProfile?.displayName || targetEntry.displayName || targetEntry.username || 'ClSend User';
+    const resolvedAvatar =
+      sanitizeSocialAvatarUrl(
+        freshProfile?.customAvatarUrl || freshProfile?.avatarUrl || freshProfile?.photoURL || targetEntry.photoURL
+      ) || null;
+
+    const nextUserSession: AppUser = {
+      uid: cleanUid,
+      email: resolvedEmail,
+      displayName: resolvedDisplayName,
+      photoURL: resolvedAvatar,
+      authProvider: resolvedProvider,
+      linkedEmail: freshProfile?.linkedEmail || targetEntry.linkedEmail || null,
+      phone: freshProfile?.phone || freshProfile?.linkedPhone || targetEntry.phone || null,
+      linkedPhone: freshProfile?.linkedPhone || freshProfile?.phone || targetEntry.linkedPhone || null,
+      linkedUids: freshProfile?.linkedUids || targetEntry.linkedUids,
+      googleUid: freshProfile?.googleUid || targetEntry.googleUid,
+      facebookUid: freshProfile?.facebookUid || targetEntry.facebookUid,
+      githubUid: freshProfile?.githubUid || targetEntry.githubUid,
+    };
+
+    const nextProfile: UserDevice = {
+      ...(freshProfile || {}),
+      uid: cleanUid,
+      email: resolvedEmail,
+      username: freshProfile?.username || targetEntry.username,
+      displayName: resolvedDisplayName,
+      deviceName: freshProfile?.deviceName || targetEntry.deviceName || settingsRef.current.deviceName,
+      deviceType: freshProfile?.deviceType || detectDeviceType(),
+      avatarColor: freshProfile?.avatarColor || targetEntry.avatarColor || settingsRef.current.avatarColor || '#10B981',
+      customAvatarUrl: resolvedAvatar || freshProfile?.customAvatarUrl,
+      authProvider: resolvedProvider,
+      createdAt: freshProfile?.createdAt || targetEntry.addedAt || nowIso,
+      lastSeen: nowIso,
+    };
+
+    localStorage.setItem('cloudsend_custom_session', JSON.stringify(nextUserSession));
+    localStorage.setItem('cloudsend_user_profile', JSON.stringify(nextProfile));
+
+    setCurrentUser(nextUserSession);
+    currentUserRef.current = nextUserSession;
+    setUserProfile(nextProfile);
+    userProfileRef.current = nextProfile;
+
+    setSettings((prev) => ({
+      ...prev,
+      deviceName: nextProfile.deviceName || prev.deviceName,
+      avatarColor: nextProfile.avatarColor || prev.avatarColor,
+      customAvatarUrl: nextProfile.customAvatarUrl || undefined,
+      equippedBadgeId: nextProfile.equippedBadgeId !== undefined ? nextProfile.equippedBadgeId : prev.equippedBadgeId,
+      customBadgeText: nextProfile.customBadgeText ?? prev.customBadgeText,
+    }));
+
+    setSavedAccounts(upsertSavedAccountFromSession(nextUserSession, nextProfile));
+    await recordLoginSession(cleanUid);
+    await updatePresence(cleanUid, nextProfile);
+  };
+
+  const removeSavedAccount = (uid: string) => {
+    if (!uid || currentUserRef.current?.uid === uid) return;
+    setSavedAccounts(removeSavedAccountByUid(uid));
   };
 
   const registerWithAccount = async (
@@ -2271,6 +2498,501 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const findLinkedAccountByUsernameAndEmail = async (
+    requiredUsername: string,
+    cleanEmail: string
+  ): Promise<{ uid: string; profile: UserDevice }> => {
+    const cleanUser = (requiredUsername || '').trim();
+    if (!cleanUser) {
+      const err = new Error(
+        pickAuth(
+          'Vui lòng nhập tên tài khoản trước khi sử dụng tính năng này.',
+          'Please enter your username before using this sign-in method.',
+          '请先输入用户名后再使用此登录方式。'
+        )
+      );
+      (err as any).code = 'MISSING_USERNAME';
+      throw err;
+    }
+
+    const lowerUser = cleanUser.toLowerCase();
+    let targetUid: string | null = null;
+    let targetProfile: UserDevice | null = null;
+    let accountBackupEmail: string | undefined;
+    let accountBackupLinkedEmail: string | undefined;
+
+    // 1. Direct lookup on `accounts` by normalized username hash key
+    try {
+      const accountKey = await getAccountKey(lowerUser);
+      const accountSnap = await getDoc(doc(db, 'accounts', accountKey));
+      if (accountSnap.exists()) {
+        const acc = accountSnap.data() as CustomAuthAccount;
+        targetUid = acc.uid;
+        accountBackupEmail = acc.email;
+        accountBackupLinkedEmail = acc.linkedEmail;
+        targetProfile = {
+          uid: acc.uid,
+          email: acc.linkedEmail || acc.email,
+          linkedEmail: acc.linkedEmail,
+          username: acc.username,
+          displayName: acc.displayName || acc.username || cleanUser,
+          deviceName: acc.deviceName || settingsRef.current.deviceName,
+          deviceType: (acc.deviceType as DeviceType) || detectDeviceType(),
+          avatarColor: acc.avatarColor || '#10B981',
+          authProvider: 'account',
+          isEmailVerified: Boolean((acc as any).isEmailVerified ?? acc.linkedEmail),
+          createdAt: acc.createdAt || new Date().toISOString(),
+        };
+      }
+    } catch (err) {
+      console.warn('Accounts username lookup notice:', err);
+    }
+
+    // 2. Fallback lookup on `users` by exact username or displayName (supports mixed-case & OAuth profiles)
+    if (!targetUid) {
+      try {
+        const [byUsername, byDisplayName] = await Promise.all([
+          getDocs(query(collection(db, 'users'), where('username', '==', cleanUser), limit(3))),
+          getDocs(query(collection(db, 'users'), where('displayName', '==', cleanUser), limit(3))),
+        ]);
+        const hitDoc = !byUsername.empty
+          ? byUsername.docs[0]
+          : !byDisplayName.empty
+          ? byDisplayName.docs[0]
+          : null;
+        if (hitDoc) {
+          const data = hitDoc.data() as UserDevice;
+          targetUid = data.uid || hitDoc.id;
+          targetProfile = { ...data, uid: targetUid };
+        }
+      } catch (err) {
+        console.warn('Users username lookup notice:', err);
+      }
+    }
+
+    // 3. Hydrate latest `users/{uid}` document so linkedEmail is always up to date
+    if (targetUid) {
+      try {
+        const userSnap = await getDoc(doc(db, 'users', targetUid));
+        if (userSnap.exists()) {
+          const userData = userSnap.data() as UserDevice;
+          targetProfile = {
+            ...(targetProfile || {}),
+            ...userData,
+            uid: targetUid,
+            linkedEmail: userData.linkedEmail || accountBackupLinkedEmail || targetProfile?.linkedEmail,
+            email: userData.email || accountBackupEmail || targetProfile?.email || '',
+          };
+        }
+      } catch {}
+    }
+
+    if (!targetUid || !targetProfile) {
+      const err = new Error(
+        pickAuth(
+          `Không tìm thấy tài khoản nào có tên "${cleanUser}". Vui lòng kiểm tra lại tên tài khoản.`,
+          `No account found with username "${cleanUser}". Please check the username.`,
+          `未找到用户名为 "${cleanUser}" 的账号，请检查用户名。`
+        )
+      );
+      (err as any).code = 'USERNAME_NOT_FOUND';
+      throw err;
+    }
+
+    const linkedMail = (targetProfile.linkedEmail || accountBackupLinkedEmail || '').trim().toLowerCase();
+    const realPrimaryMail = isRealEmail(targetProfile.email)
+      ? (targetProfile.email || '').trim().toLowerCase()
+      : isRealEmail(accountBackupEmail)
+      ? (accountBackupEmail || '').trim().toLowerCase()
+      : '';
+
+    if (!linkedMail && !realPrimaryMail) {
+      const err = new Error(
+        pickAuth(
+          `Tài khoản "${cleanUser}" chưa liên kết địa chỉ Email nào. Vui lòng vào Cài đặt → Bảo mật để liên kết Email trước.`,
+          `Account "${cleanUser}" does not have a linked email address yet.`,
+          `账号 "${cleanUser}" 尚未绑定任何邮箱地址。`
+        )
+      );
+      (err as any).code = 'ACCOUNT_HAS_NO_LINKED_EMAIL';
+      throw err;
+    }
+
+    if (cleanEmail !== linkedMail && cleanEmail !== realPrimaryMail) {
+      const err = new Error(
+        pickAuth(
+          `Email "${cleanEmail}" không khớp hoặc chưa được liên kết với tài khoản "${cleanUser}".`,
+          `Email "${cleanEmail}" does not match or is not linked to account "${cleanUser}".`,
+          `邮箱 "${cleanEmail}" 与账号 "${cleanUser}" 不匹配或未绑定。`
+        )
+      );
+      (err as any).code = 'EMAIL_NOT_MATCHED_TO_USER';
+      throw err;
+    }
+
+    return { uid: targetUid, profile: targetProfile };
+  };
+
+  const generateSecureEmailLoginOtp = (): string => {
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const digits = '23456789';
+    const all = letters + digits;
+    const randIdx = (max: number) => {
+      if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+        const arr = new Uint32Array(1);
+        window.crypto.getRandomValues(arr);
+        return arr[0] % max;
+      }
+      return Math.floor(Math.random() * max);
+    };
+    const chars = [
+      letters[randIdx(letters.length)],
+      letters[randIdx(letters.length)],
+      digits[randIdx(digits.length)],
+      digits[randIdx(digits.length)],
+      all[randIdx(all.length)],
+      all[randIdx(all.length)],
+    ];
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = randIdx(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+  };
+
+  const sendEmailLoginOtp = async (targetEmail: string, requiredUsername: string) => {
+    const cleanUser = (requiredUsername || '').trim();
+    if (!cleanUser) {
+      const err = new Error(
+        pickAuth(
+          'Vui lòng nhập tên tài khoản trước khi sử dụng tính năng này.',
+          'Please enter your username first.',
+          '请先输入用户名。'
+        )
+      );
+      (err as any).code = 'MISSING_USERNAME';
+      throw err;
+    }
+
+    const cleanEmail = (targetEmail || '').trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!cleanEmail || !emailRegex.test(cleanEmail) || !isRealEmail(cleanEmail)) {
+      const err = new Error(
+        pickAuth(
+          'Email nhập sai định dạng. Vui lòng nhập đúng địa chỉ email (ví dụ: tenban@gmail.com).',
+          'Email address format is invalid. Please enter a valid email address.',
+          '邮箱格式不正确，请输入有效的邮箱地址。'
+        )
+      );
+      (err as any).code = 'INVALID_EMAIL_FORMAT';
+      throw err;
+    }
+
+    const found = await findLinkedAccountByUsernameAndEmail(cleanUser, cleanEmail);
+
+    const banCheck = await checkUserBanStatus(cleanEmail, found.uid, {
+      phone: found.profile.phone || found.profile.linkedPhone || null,
+      linkedEmail: found.profile.linkedEmail || cleanEmail,
+      linkedUids: found.profile.linkedUids,
+    });
+    if (banCheck.isBanned) {
+      const err = new Error(
+        banCheck.message ||
+          pickAuth(
+            'Tài khoản hoặc Email này đang bị DEV cấm đăng nhập.',
+            'This account or email has been banned by DEV.',
+            '此账号或邮箱已被 DEV 禁止登录。'
+          )
+      );
+      (err as any).code = 'USER_BANNED';
+      throw err;
+    }
+
+    const code = generateSecureEmailLoginOtp();
+    const now = Date.now();
+    const expiresTimestamp = now + 10 * 60 * 1000;
+    const verificationId = `login_otp_${found.uid}_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const docPath = `email_verifications/${verificationId}`;
+
+    const otpRecord = {
+      id: verificationId,
+      uid: found.uid,
+      email: cleanEmail,
+      code,
+      purpose: 'login',
+      attempts: 0,
+      maxAttempts: 5,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(expiresTimestamp).toISOString(),
+      expiresTimestamp,
+      isUsed: false,
+    };
+
+    try {
+      await setDoc(doc(db, 'email_verifications', verificationId), otpRecord);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, docPath);
+    }
+
+    let serverData: any = null;
+    try {
+      const resp = await fetch('/api/auth/send-verification-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          code,
+          username: found.profile.displayName || found.profile.username || cleanEmail,
+          durationMinutes: 10,
+          purpose: 'login',
+        }),
+      });
+      serverData = await resp.json().catch(() => null);
+      if (!resp.ok || !serverData?.success || !serverData?.isRealSmtp) {
+        deleteDoc(doc(db, 'email_verifications', verificationId)).catch(() => {});
+        throw new Error(
+          serverData?.error ||
+            pickAuth(
+              'Không thể gửi email chứa mã xác nhận lúc này. Vui lòng thử lại sau ít phút.',
+              'Could not deliver the verification email right now. Please try again shortly.',
+              '暂时无法发送验证邮件，请稍后重试。'
+            )
+        );
+      }
+    } catch (err: any) {
+      deleteDoc(doc(db, 'email_verifications', verificationId)).catch(() => {});
+      throw new Error(
+        err?.message ||
+          pickAuth(
+            'Lỗi kết nối máy chủ gửi Email. Vui lòng thử lại.',
+            'Email delivery service error. Please try again.',
+            '邮件发送服务连接错误，请重试。'
+          )
+      );
+    }
+
+    return {
+      recipientEmail: cleanEmail,
+      expiresTimestamp,
+    };
+  };
+
+  const verifyEmailLoginOtp = async (targetEmail: string, inputCode: string, requiredUsername: string) => {
+    const cleanUser = (requiredUsername || '').trim();
+    const cleanEmail = (targetEmail || '').trim().toLowerCase();
+    const cleanCode = (inputCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!cleanUser) {
+      throw new Error(
+        pickAuth('Vui lòng nhập tên tài khoản trước.', 'Please enter your username first.', '请先输入用户名。')
+      );
+    }
+    if (!cleanEmail || !emailRegex.test(cleanEmail) || !isRealEmail(cleanEmail)) {
+      throw new Error(
+        pickAuth(
+          'Email nhập sai định dạng.',
+          'Email address format is invalid.',
+          '邮箱格式不正确。'
+        )
+      );
+    }
+    if (!cleanCode || cleanCode.length < 4) {
+      throw new Error(
+        pickAuth(
+          'Vui lòng nhập đầy đủ mã xác nhận đã gửi về email.',
+          'Please enter the full verification code sent to your email.',
+          '请输入发送到您邮箱的完整验证码。'
+        )
+      );
+    }
+
+    const found = await findLinkedAccountByUsernameAndEmail(cleanUser, cleanEmail);
+
+    const verificationId = `login_otp_${found.uid}_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const docRef = doc(db, 'email_verifications', verificationId);
+    const snap = await getDoc(docRef);
+
+    if (!snap.exists()) {
+      throw new Error(
+        pickAuth(
+          'Không tìm thấy mã xác nhận cho email này. Vui lòng nhấn gửi lại mã mới.',
+          'No login code found for this email. Please request a new code.',
+          '未找到该邮箱的登录验证码，请重新发送。'
+        )
+      );
+    }
+
+    const record = snap.data() as any;
+    if (record.email !== cleanEmail) {
+      throw new Error(pickAuth('Email không khớp với yêu cầu xác nhận.', 'Email does not match request.', '邮箱与验证请求不匹配。'));
+    }
+    if (record.isUsed) {
+      throw new Error(
+        pickAuth(
+          'Mã này đã được sử dụng hoặc bị khóa sau nhiều lần nhập sai. Vui lòng gửi mã mới.',
+          'This code has already been used or locked. Please request a new code.',
+          '此验证码已被使用或锁定，请重新发送新验证码。'
+        )
+      );
+    }
+    if (Date.now() > (record.expiresTimestamp || 0)) {
+      throw new Error(
+        pickAuth(
+          'Mã xác nhận đã hết hạn (10 phút). Vui lòng nhấn gửi lại mã mới.',
+          'Verification code has expired (10 minutes). Please request a new one.',
+          '验证码已过期（10 分钟），请重新获取。'
+        )
+      );
+    }
+
+    const attempts = Number(record.attempts || 0);
+    const maxAttempts = Number(record.maxAttempts || 5);
+    if (attempts >= maxAttempts) {
+      await setDoc(docRef, { isUsed: true }, { merge: true }).catch(() => {});
+      throw new Error(
+        pickAuth(
+          'Bạn đã nhập sai quá số lần cho phép. Vui lòng nhấn gửi lại mã mới.',
+          'Too many incorrect attempts. Please request a new code.',
+          '错误次数过多，请重新发送验证码。'
+        )
+      );
+    }
+
+    if (String(record.code || '').toUpperCase() !== cleanCode) {
+      const nextAttempts = attempts + 1;
+      await setDoc(
+        docRef,
+        {
+          attempts: nextAttempts,
+          ...(nextAttempts >= maxAttempts ? { isUsed: true } : {}),
+        },
+        { merge: true }
+      ).catch(() => {});
+
+      const err = new Error(
+        nextAttempts >= maxAttempts
+          ? pickAuth(
+              'Bạn đã nhập sai quá 5 lần. Mã hiện tại đã bị hủy — vui lòng gửi mã mới.',
+              'Too many failed attempts. Current code invalidated — please request a new code.',
+              '错误超过 5 次，当前验证码已失效，请重新发送。'
+            )
+          : pickAuth(
+              'Mã xác nhận không chính xác. Vui lòng kiểm tra lại hộp thư email.',
+              'Incorrect verification code. Please check your email inbox.',
+              '验证码不正确，请检查您的邮箱收件箱。'
+            )
+      );
+      (err as any).code = 'OTP_MISMATCH';
+      throw err;
+    }
+
+    // Consume OTP before creating session (single-use enforcement)
+    await setDoc(
+      docRef,
+      {
+        isUsed: true,
+        usedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+
+    const banCheck = await checkUserBanStatus(cleanEmail, found.uid, {
+      phone: found.profile.phone || found.profile.linkedPhone || null,
+      linkedEmail: found.profile.linkedEmail || cleanEmail,
+      linkedUids: found.profile.linkedUids,
+    });
+    if (banCheck.isBanned) {
+      throw new Error(
+        banCheck.message ||
+          pickAuth('Tài khoản này đã bị DEV cấm đăng nhập.', 'This account is banned by DEV.', '此账号已被 DEV 禁止登录。')
+      );
+    }
+
+    if (auth.currentUser && auth.currentUser.uid !== found.uid) {
+      isSuppressingAuthListenerRef.current = true;
+      try {
+        await signOut(auth);
+      } catch {
+      } finally {
+        setTimeout(() => {
+          isSuppressingAuthListenerRef.current = false;
+        }, 1000);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const prof = found.profile;
+    const resolvedDisplayName = prof.displayName || prof.username || cleanEmail.split('@')[0];
+    const resolvedAvatar = sanitizeSocialAvatarUrl(prof.customAvatarUrl || prof.avatarUrl || prof.photoURL) || null;
+    const resolvedProvider: AuthProviderType = prof.authProvider || 'account';
+
+    const nextUserSession: AppUser = {
+      uid: found.uid,
+      email: prof.linkedEmail || prof.email || cleanEmail,
+      displayName: resolvedDisplayName,
+      photoURL: resolvedAvatar,
+      authProvider: resolvedProvider,
+      linkedEmail: prof.linkedEmail || cleanEmail,
+      phone: prof.phone || prof.linkedPhone || null,
+      linkedPhone: prof.linkedPhone || prof.phone || null,
+      linkedUids: prof.linkedUids,
+      googleUid: prof.googleUid,
+      facebookUid: prof.facebookUid,
+      githubUid: prof.githubUid,
+    };
+
+    const nextProfile: UserDevice = {
+      ...prof,
+      uid: found.uid,
+      email: prof.linkedEmail || prof.email || cleanEmail,
+      linkedEmail: prof.linkedEmail || cleanEmail,
+      displayName: resolvedDisplayName,
+      deviceName: prof.deviceName || settingsRef.current.deviceName,
+      deviceType: detectDeviceType(),
+      avatarColor: prof.avatarColor || settingsRef.current.avatarColor || '#10B981',
+      customAvatarUrl: resolvedAvatar || prof.customAvatarUrl,
+      authProvider: resolvedProvider,
+      isEmailVerified: true,
+      lastBrowser: detectBrowserInfo(),
+      lastSeen: nowIso,
+    };
+
+    localStorage.setItem('cloudsend_custom_session', JSON.stringify(nextUserSession));
+    localStorage.setItem('cloudsend_user_profile', JSON.stringify(nextProfile));
+
+    setCurrentUser(nextUserSession);
+    currentUserRef.current = nextUserSession;
+    setUserProfile(nextProfile);
+    userProfileRef.current = nextProfile;
+
+    setSettings((prev) => ({
+      ...prev,
+      deviceName: nextProfile.deviceName || prev.deviceName,
+      avatarColor: nextProfile.avatarColor || prev.avatarColor,
+      customAvatarUrl: nextProfile.customAvatarUrl || prev.customAvatarUrl,
+      equippedBadgeId:
+        nextProfile.equippedBadgeId !== undefined ? nextProfile.equippedBadgeId : prev.equippedBadgeId,
+      customBadgeText: nextProfile.customBadgeText ?? prev.customBadgeText,
+    }));
+
+    try {
+      await setDoc(
+        doc(db, 'users', found.uid),
+        {
+          lastBrowser: detectBrowserInfo(),
+          lastSeen: nowIso,
+        },
+        { merge: true }
+      );
+    } catch {}
+
+    setSavedAccounts(upsertSavedAccountFromSession(nextUserSession, nextProfile));
+    await recordLoginSession(found.uid);
+    await updatePresence(found.uid, nextProfile);
+  };
+
   const getLoginSessions = async (): Promise<LoginSession[]> => {
     if (!currentUserRef.current) return [];
     const uid = currentUserRef.current.uid;
@@ -2859,6 +3581,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     linkPhoneNumber,
     sendEmailVerificationCode,
     verifyEmailCodeAndLink,
+    sendEmailLoginOtp,
+    verifyEmailLoginOtp,
     getLoginSessions,
     logoutSession,
     logoutAllDevices,
@@ -2868,6 +3592,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     linkWithGithubAccount,
     updatePresence,
     loginWithSyncPayload,
+    switchToSavedAccount,
+    removeSavedAccount,
   });
 
   authMethodsRef.current = {
@@ -2889,6 +3615,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     linkPhoneNumber,
     sendEmailVerificationCode,
     verifyEmailCodeAndLink,
+    sendEmailLoginOtp,
+    verifyEmailLoginOtp,
     getLoginSessions,
     logoutSession,
     logoutAllDevices,
@@ -2898,6 +3626,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     linkWithGithubAccount,
     updatePresence,
     loginWithSyncPayload,
+    switchToSavedAccount,
+    removeSavedAccount,
   };
 
   const stableAuthMethods = useMemo(
@@ -2920,6 +3650,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       linkPhoneNumber: (...args: Parameters<typeof linkPhoneNumber>) => authMethodsRef.current.linkPhoneNumber(...args),
       sendEmailVerificationCode: (...args: Parameters<typeof sendEmailVerificationCode>) => authMethodsRef.current.sendEmailVerificationCode(...args),
       verifyEmailCodeAndLink: (...args: Parameters<typeof verifyEmailCodeAndLink>) => authMethodsRef.current.verifyEmailCodeAndLink(...args),
+      sendEmailLoginOtp: (...args: Parameters<typeof sendEmailLoginOtp>) => authMethodsRef.current.sendEmailLoginOtp(...args),
+      verifyEmailLoginOtp: (...args: Parameters<typeof verifyEmailLoginOtp>) => authMethodsRef.current.verifyEmailLoginOtp(...args),
       getLoginSessions: (...args: Parameters<typeof getLoginSessions>) => authMethodsRef.current.getLoginSessions(...args),
       logoutSession: (...args: Parameters<typeof logoutSession>) => authMethodsRef.current.logoutSession(...args),
       logoutAllDevices: (...args: Parameters<typeof logoutAllDevices>) => authMethodsRef.current.logoutAllDevices(...args),
@@ -2929,6 +3661,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       linkWithGithubAccount: (...args: Parameters<typeof linkWithGithubAccount>) => authMethodsRef.current.linkWithGithubAccount(...args),
       updatePresence: (...args: Parameters<typeof updatePresence>) => authMethodsRef.current.updatePresence(...args),
       loginWithSyncPayload: (...args: Parameters<typeof loginWithSyncPayload>) => authMethodsRef.current.loginWithSyncPayload(...args),
+      switchToSavedAccount: (...args: Parameters<typeof switchToSavedAccount>) => authMethodsRef.current.switchToSavedAccount(...args),
+      removeSavedAccount: (...args: Parameters<typeof removeSavedAccount>) => authMethodsRef.current.removeSavedAccount(...args),
     }),
     []
   );
@@ -2940,9 +3674,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       settings,
       loading,
       pendingCredentialLink,
+      savedAccounts,
       ...stableAuthMethods,
     }),
-    [currentUser, userProfile, settings, loading, pendingCredentialLink, stableAuthMethods]
+    [currentUser, userProfile, settings, loading, pendingCredentialLink, savedAccounts, stableAuthMethods]
   );
 
   return (

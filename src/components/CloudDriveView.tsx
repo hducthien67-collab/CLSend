@@ -19,6 +19,7 @@ import { openMediaInLargeViewer } from '../utils/mediaViewerSession';
 import { trackAchievementActivity } from '../utils/achievements';
 import {
   Cloud,
+  Inbox,
   Upload,
   HardDrive,
   File,
@@ -811,7 +812,7 @@ const CloudDriveViewComponent: React.FC = () => {
           <div>
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/25">
-                <Cloud className="w-6 h-6 text-white" />
+                <Inbox className="w-6 h-6 text-white" />
               </div>
               <div>
                 <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2">

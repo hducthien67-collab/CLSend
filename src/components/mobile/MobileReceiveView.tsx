@@ -1,53 +1,62 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../firebase/config';
-import { 
-  collection, 
-  query, 
-  where, 
-  onSnapshot, 
-  orderBy, 
-  doc, 
-  updateDoc, 
-  deleteDoc 
+import {
+  collection,
+  query,
+  where,
+  onSnapshot,
+  doc,
+  updateDoc,
+  deleteDoc,
 } from 'firebase/firestore';
 import { DirectTransfer } from '../../types';
 import { P2PReceivedFile, clsendWebRtcClient } from '../../utils/webrtcP2P';
-import { 
-  Download, 
-  FileText, 
-  Check, 
-  Copy, 
-  CheckCheck, 
-  Eye, 
+import {
+  Download,
+  Copy,
+  CheckCheck,
+  Eye,
   Trash2,
-  X, 
-  Smartphone, 
-  Clock, 
-  Sparkles, 
+  X,
   Inbox,
-  AlertCircle,
   FileCheck,
   Ban,
-  ShieldCheck,
-  ShieldAlert
+  ShieldAlert,
+  ExternalLink,
+  Check,
+  FileText,
+  Link as LinkIcon,
 } from 'lucide-react';
 import { downloadFileSafely } from '../../utils/fileDownload';
 import { formatFileSize } from '../../utils/device';
 import { FileDocIcon } from '../FileDocIcon';
-import { renderClickableText } from '../../utils/textFormat';
+import { extractUrls, renderClickableText } from '../../utils/textFormat';
 import { useLanguage, pickLang, getLocaleTag } from '../../context/LanguageContext';
 import { openMediaInLargeViewer } from '../../utils/mediaViewerSession';
 import { inspectFileSecurity } from '../../utils/fileSecurity';
 import { usePeerSafety } from '../../utils/peerSafety';
 
+type MobileReceiveFilter = 'all' | 'files' | 'text';
+
 export const MobileReceiveView: React.FC = () => {
-  const { currentUser, settings, updateSettings } = useAuth();
+  const { currentUser, userProfile, settings, updateSettings } = useAuth();
+  const activeAvatarUrl = settings.customAvatarUrl || userProfile?.customAvatarUrl || currentUser?.photoURL;
+  const activeAvatarInitial = (
+    userProfile?.displayName ||
+    currentUser?.displayName ||
+    currentUser?.email ||
+    settings.deviceName ||
+    'U'
+  )
+    .charAt(0)
+    .toUpperCase();
   const { t, currentLang } = useLanguage();
   const pick = (vi: string, en: string, zh?: string) => pickLang(currentLang, vi, en, zh);
   const { blockedSet, guardMode, blockPeer } = usePeerSafety();
   const [transfers, setTransfers] = useState<DirectTransfer[]>([]);
   const [p2pTransfers, setP2pTransfers] = useState<DirectTransfer[]>([]);
+  const [filter, setFilter] = useState<MobileReceiveFilter>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -57,7 +66,7 @@ export const MobileReceiveView: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const mergedTransfers = React.useMemo(() => {
+  const mergedTransfers = useMemo(() => {
     const p2pKeys = new Set(
       p2pTransfers.map((p) => `${p.senderId || ''}|${p.fileName || ''}|${p.fileSize || 0}`)
     );
@@ -77,26 +86,46 @@ export const MobileReceiveView: React.FC = () => {
     return combined;
   }, [p2pTransfers, transfers, blockedSet, guardMode]);
 
+  const filteredTransfers = useMemo(() => {
+    if (filter === 'files') {
+      return mergedTransfers.filter((item) => Boolean(item.fileName || item.fileUrl || item.fileData));
+    }
+    if (filter === 'text') {
+      return mergedTransfers.filter((item) => Boolean(item.textContent));
+    }
+    return mergedTransfers;
+  }, [mergedTransfers, filter]);
+
+  const counts = useMemo(
+    () => ({
+      all: mergedTransfers.length,
+      files: mergedTransfers.filter((item) => Boolean(item.fileName || item.fileUrl || item.fileData)).length,
+      text: mergedTransfers.filter((item) => Boolean(item.textContent)).length,
+    }),
+    [mergedTransfers]
+  );
+
   // Real-time listener for transfers directed to this user/device
   useEffect(() => {
     if (!currentUser) return;
 
     const transfersRef = collection(db, 'transfers');
-    const q = query(
-      transfersRef,
-      where('receiverId', '==', currentUser.uid)
-    );
+    const q = query(transfersRef, where('receiverId', '==', currentUser.uid));
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list: DirectTransfer[] = [];
-      snapshot.docs.forEach((docSnap) => {
-        list.push({ id: docSnap.id, ...docSnap.data() } as DirectTransfer);
-      });
-      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setTransfers(list);
-    }, (err) => {
-      console.warn('MobileReceiveView transfers listener notice:', err);
-    });
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: DirectTransfer[] = [];
+        snapshot.docs.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() } as DirectTransfer);
+        });
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setTransfers(list);
+      },
+      (err) => {
+        console.warn('MobileReceiveView transfers listener notice:', err);
+      }
+    );
 
     return () => unsubscribe();
   }, [currentUser?.uid]);
@@ -157,6 +186,15 @@ export const MobileReceiveView: React.FC = () => {
     void downloadFileSafely(source, transfer.fileName, undefined, [transfer.id]);
   };
 
+  const handleAccept = async (id: string) => {
+    try {
+      await updateDoc(doc(db, 'transfers', id), { status: 'completed' });
+      showToast(pick('Đã nhận mục này', 'Item accepted', '已接受'));
+    } catch {
+      showToast(pick('Không thể cập nhật trạng thái', 'Unable to update status', '无法更新状态'));
+    }
+  };
+
   const handleBlockSender = (item: DirectTransfer) => {
     if (!item.senderId || item.senderId === 'u_clsend_official') return;
     blockPeer({
@@ -166,31 +204,35 @@ export const MobileReceiveView: React.FC = () => {
       reason: 'spam_or_unwanted',
     });
     showToast(
-      pick('Đã chặn "{name}".', 'Blocked "{name}".', '已屏蔽 “{name}”。')
-        .replace('{name}', item.senderDevice || item.senderName || 'Guest')
+      pick('Đã chặn "{name}".', 'Blocked "{name}".', '已屏蔽 “{name}”。').replace(
+        '{name}',
+        item.senderDevice || item.senderName || 'Guest'
+      )
     );
   };
 
   const handleCopyText = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
-    showToast(pick('Đã sao chép nội dung văn bản!', 'Copied text content!', '已复制文本内容！'));
+    showToast(pick('Đã sao chép văn bản!', 'Copied text!', '已复制文本！'));
     setTimeout(() => setCopiedId(null), 2500);
 
     try {
-      updateDoc(doc(db, 'transfers', id), { status: 'completed' }).catch(() => {});
+      if (!id.startsWith('p2p_')) {
+        updateDoc(doc(db, 'transfers', id), { status: 'completed' }).catch(() => {});
+      }
     } catch {}
   };
 
   const handleDeleteTransfer = async (id: string) => {
     if (id.startsWith('p2p_')) {
       setP2pTransfers((prev) => prev.filter((item) => item.id !== id));
-      showToast(pick('Đã xóa mục khỏi danh sách', 'Removed item from list', '已从列表中删除'));
+      showToast(pick('Đã xóa khỏi danh sách', 'Removed item', '已从列表中删除'));
       return;
     }
     try {
       await deleteDoc(doc(db, 'transfers', id));
-      showToast(pick('Đã xóa mục khỏi danh sách', 'Removed item from list', '已从列表中删除'));
+      showToast(pick('Đã xóa khỏi danh sách', 'Removed item', '已从列表中删除'));
     } catch {
       showToast(pick('Không thể xóa mục', 'Unable to delete item', '无法删除此项'));
     }
@@ -198,8 +240,9 @@ export const MobileReceiveView: React.FC = () => {
 
   const handleClearAll = async () => {
     try {
-      const promises = transfers.map((t) => deleteDoc(doc(db, 'transfers', t.id)));
+      const promises = transfers.map((item) => deleteDoc(doc(db, 'transfers', item.id)));
       await Promise.all(promises);
+      setP2pTransfers([]);
       showToast(pick('Đã xóa toàn bộ lịch sử nhận', 'Cleared all receive history', '已清空接收记录'));
     } catch {
       showToast(pick('Không thể xóa lịch sử', 'Unable to clear history', '无法清空记录'));
@@ -207,247 +250,350 @@ export const MobileReceiveView: React.FC = () => {
   };
 
   return (
-    <div className="w-full max-w-md mx-auto flex-1 flex flex-col px-3 py-2.5 space-y-2.5 overscroll-contain no-scrollbar">
+    <div className="w-full max-w-md mx-auto flex-1 flex flex-col px-3 py-3 space-y-3 overscroll-contain no-scrollbar">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-16 left-3.5 right-3.5 z-50 p-2.5 rounded-2xl bg-emerald-950/95 border border-emerald-500/50 text-emerald-200 text-xs font-semibold shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
+        <div className="fixed top-16 left-3.5 right-3.5 z-50 p-3 rounded-2xl bg-emerald-950/95 border border-emerald-500/50 text-emerald-200 text-xs font-semibold shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
           <FileCheck className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="flex-1 truncate">{toastMessage}</span>
         </div>
       )}
 
-      {/* Top Header Card */}
-      <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 shadow-md">
-        <div className="min-w-0">
-          <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
-            <span>{t('receive.history_title')}</span>
-            <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono tabular-nums">
-              {mergedTransfers.length}
-            </span>
-          </h2>
-          <p className="text-[10.5px] text-slate-400 truncate">{t('receive.history_sub')}</p>
+      {/* Clean Mobile Header Card */}
+      <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800/90 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-white text-xs font-bold shrink-0 ring-1 ring-emerald-500/35 overflow-hidden relative"
+              style={{ backgroundColor: settings.avatarColor }}
+            >
+              <span>{activeAvatarInitial}</span>
+              {activeAvatarUrl && (
+                <img
+                  src={activeAvatarUrl}
+                  alt={userProfile?.displayName || currentUser?.displayName || 'Avatar'}
+                  className="absolute inset-0 w-full h-full object-cover z-10"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2 truncate">
+                <span className="truncate">{t('receive.history_title')}</span>
+                <span className="font-mono text-xs text-emerald-400 tabular-nums shrink-0">{counts.all}</span>
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                {settings.deviceName} · {t('receive.ready')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => updateSettings({ autoAccept: !settings.autoAccept })}
+              className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+                settings.autoAccept
+                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                  : 'bg-slate-950 border-slate-800 text-slate-400'
+              }`}
+              title={t('receive.auto_accept')}
+            >
+              {settings.autoAccept ? pick('Tự nhận', 'Auto') : pick('Hỏi nhận', 'Ask')}
+            </button>
+
+            {mergedTransfers.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-950 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 border border-slate-800 flex items-center justify-center transition-colors"
+                title={t('receive.clear_all')}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
-        {mergedTransfers.length > 0 && (
+        {/* Clean 3-way Segmented Filter */}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950/90 border border-slate-800/80">
           <button
             type="button"
-            onClick={handleClearAll}
-            className="px-2 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[10.5px] font-semibold flex items-center gap-1 active:scale-95 transition-all shrink-0"
+            onClick={() => setFilter('all')}
+            className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+              filter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+            }`}
           >
-            <Trash2 className="w-3 h-3" />
-            <span>{t('receive.clear_all')}</span>
+            {pick('Tất cả', 'All', '全部')} <span className="font-mono tabular-nums opacity-75">{counts.all}</span>
           </button>
-        )}
+          <button
+            type="button"
+            onClick={() => setFilter('files')}
+            className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+              filter === 'files' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {pick('Tệp', 'Files', '文件')} <span className="font-mono tabular-nums opacity-75">{counts.files}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilter('text')}
+            className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+              filter === 'text' ? 'bg-teal-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {pick('Văn bản', 'Text', '文本')} <span className="font-mono tabular-nums opacity-75">{counts.text}</span>
+          </button>
+        </div>
       </div>
 
       {/* Transfers List */}
-      {mergedTransfers.length === 0 ? (
+      {filteredTransfers.length === 0 ? (
         <div className="flex-1 min-h-[220px] rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 flex flex-col items-center justify-center p-6 text-center space-y-2">
-          <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-slate-500">
+          <div className="w-11 h-11 rounded-2xl bg-slate-800/80 flex items-center justify-center text-slate-400">
             <Inbox className="w-5 h-5" />
           </div>
-          <p className="text-xs font-bold text-slate-300">{t('receive.empty_title')}</p>
-          <p className="text-[11px] text-slate-500 max-w-[240px]">
-            {t('receive.empty_sub')}
-          </p>
+          <p className="text-xs font-bold text-slate-200">{t('receive.empty_title')}</p>
+          <p className="text-[11px] text-slate-400 max-w-[240px]">{t('receive.empty_sub')}</p>
         </div>
       ) : (
-        <div className="space-y-2">
-          {mergedTransfers.map((item) => {
-            const isText = Boolean(item.textContent);
-            const isCompleted = item.status === 'completed';
+        <div className="space-y-2.5 pb-2">
+          {filteredTransfers.map((item) => {
+            const hasFile = Boolean(item.fileName || item.fileUrl || item.fileData);
+            const isTextOnly = Boolean(item.textContent) && !hasFile;
+            const isPending = item.status === 'pending';
             const isUnsafeFile = item.fileName
               ? !inspectFileSecurity({ name: item.fileName, type: item.fileType }).isSafe
               : false;
             const isGuestSender = Boolean(item.senderId?.startsWith('guest_'));
+            const senderLabel = item.senderDevice || item.senderName || pick('Thiết bị', 'Device', '设备');
+            const timeStr = new Date(item.createdAt).toLocaleTimeString(getLocaleTag(currentLang), {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            const firstUrl = item.textContent ? extractUrls(item.textContent)[0] : undefined;
+
+            const mediaSrc = item.fileUrl || item.fileData || '';
+            const isImg = Boolean(
+              (item.fileType && item.fileType.startsWith('image/')) ||
+                /\.(jpg|jpeg|png|webp|gif|svg|bmp|heic|heif|avif)([?#&]|$)/i.test(item.fileName || '') ||
+                item.fileData?.startsWith('data:image')
+            );
+            const isVid = Boolean(
+              (item.fileType && item.fileType.startsWith('video/')) ||
+                /\.(mp4|webm|mov|mkv|avi|m4v|3gp|flv|wmv|ts|ogv|mts)([?#&]|$)/i.test(item.fileName || '')
+            );
+
+            const openReceivedMedia = () => {
+              if (!mediaSrc || (!isImg && !isVid)) return;
+              openMediaInLargeViewer({
+                source: 'cloud',
+                activeItem: {
+                  id: item.id,
+                  name: item.fileName || (isVid ? t('player.video_label') : t('player.image_label')),
+                  title: item.fileName || (isVid ? t('player.video_label') : t('player.image_label')),
+                  src: mediaSrc,
+                  thumbnail: item.fileData?.startsWith('data:image') ? item.fileData : null,
+                  size: item.fileSize,
+                  type: isVid ? 'video' : 'image',
+                  mimeType: item.fileType,
+                  senderName: item.senderName,
+                  createdAt: item.createdAt,
+                },
+              });
+            };
 
             return (
               <div
                 key={item.id}
-                className={`p-2.5 rounded-xl border transition-all shadow-sm space-y-2 ${
+                className={`p-3.5 rounded-2xl border transition-colors space-y-2.5 ${
                   isUnsafeFile
-                    ? 'bg-rose-950/30 border-rose-500/40'
-                    : isCompleted
-                    ? 'bg-slate-900/70 border-slate-800/80'
-                    : 'bg-gradient-to-b from-slate-850 to-slate-900 border-emerald-500/40 ring-1 ring-emerald-500/20'
+                    ? 'bg-rose-950/25 border-rose-500/40'
+                    : isPending
+                    ? 'bg-amber-500/5 border-amber-500/40'
+                    : 'bg-slate-900/85 border-slate-800/90'
                 }`}
               >
-                {/* Card Header: Sender Info & Time */}
-                <div className="flex items-center justify-between gap-1.5 border-b border-slate-800/80 pb-1.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <div className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 text-[10px] font-bold">
-                      {item.senderName ? item.senderName.charAt(0).toUpperCase() : 'G'}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1">
-                        <h4 className="text-[11px] font-bold text-white truncate">{item.senderName}</h4>
-                        {isGuestSender ? (
-                          <ShieldAlert className="w-3 h-3 text-amber-400 shrink-0" />
-                        ) : (
-                          <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-                        )}
+                {isTextOnly ? (
+                  <>
+                    {/* Simplified Mobile Text Card */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 text-xs text-slate-400">
+                        <span className="w-6 h-6 rounded-lg bg-teal-500/15 text-teal-400 flex items-center justify-center shrink-0">
+                          {firstUrl ? <LinkIcon className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
+                        </span>
+                        <span className="font-semibold text-white truncate">{senderLabel}</span>
+                        {isGuestSender && <span className="text-amber-400 shrink-0">· {pick('Khách', 'Guest')}</span>}
+                        <span className="tabular-nums shrink-0">· {timeStr}</span>
                       </div>
-                      <p className="text-[9px] text-slate-400 truncate">
-                        {item.senderDevice || pick('Thiết bị', 'Device', '设备')}
-                      </p>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {item.senderId && item.senderId !== 'u_clsend_official' && (
+                          <button
+                            type="button"
+                            onClick={() => handleBlockSender(item)}
+                            className="p-2 text-slate-500 hover:text-rose-400 rounded-lg"
+                            title={pick('Chặn người gửi', 'Block sender', '屏蔽发送者')}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTransfer(item.id)}
+                          className="p-2 text-slate-500 hover:text-rose-400 rounded-lg"
+                          title={pick('Xóa', 'Delete', '删除')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-1">
-                    <span className="text-[9px] text-slate-500 tabular-nums">
-                      {new Date(item.createdAt).toLocaleTimeString(getLocaleTag(currentLang), { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                    {item.senderId && item.senderId !== 'u_clsend_official' && (
-                      <button
-                        type="button"
-                        onClick={() => handleBlockSender(item)}
-                        className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md"
-                        title={pick('Chặn người gửi', 'Block sender', '屏蔽发送者')}
-                      >
-                        <Ban className="w-3 h-3" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteTransfer(item.id)}
-                      className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md"
-                      title={pick('Xóa', 'Delete', '删除')}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Content Payload */}
-                {isText ? (
-                  <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5">
-                    <div className="text-[11px] text-slate-200 break-words whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto">
+                    <div className="text-sm text-slate-100 break-words whitespace-pre-wrap leading-relaxed max-h-36 overflow-y-auto select-text">
                       {renderClickableText(item.textContent || '')}
                     </div>
-                    <div className="flex items-center justify-end gap-1.5 pt-0.5">
+
+                    <div className="flex items-center justify-end gap-2">
+                      {firstUrl && (
+                        <a
+                          href={firstUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[38px] px-3 rounded-xl bg-slate-800 text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>{pick('Mở link', 'Open', '打开')}</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleCopyText(item.textContent || '', item.id)}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] flex items-center gap-1 shadow-sm active:scale-95 transition-all"
+                        className={`min-h-[38px] px-3.5 rounded-xl font-bold text-xs flex items-center gap-1.5 active:scale-95 transition-all ${
+                          copiedId === item.id
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-800 hover:bg-slate-700 text-white'
+                        }`}
                       >
                         {copiedId === item.id ? (
                           <>
-                            <CheckCheck className="w-3 h-3" />
+                            <CheckCheck className="w-3.5 h-3.5" />
                             <span>{t('receive.copied')}</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="w-3 h-3" />
-                            <span>{t('receive.copy_text')}</span>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>{pick('Sao chép', 'Copy', '复制')}</span>
                           </>
                         )}
                       </button>
                     </div>
-                  </div>
+                  </>
                 ) : (
-                  <div className="flex items-center gap-2.5">
-                    {(() => {
-                      const mediaSrc = item.fileUrl || item.fileData || '';
-                      const isImg = Boolean((item.fileType && item.fileType.startsWith('image/')) || /\.(jpg|jpeg|png|webp|gif|svg|bmp|heic|heif|avif)([?#&]|$)/i.test(item.fileName || '') || item.fileData?.startsWith('data:image'));
-                      const isVid = Boolean((item.fileType && item.fileType.startsWith('video/')) || /\.(mp4|webm|mov|mkv|avi|m4v|3gp|flv|wmv|ts|ogv|mts)([?#&]|$)/i.test(item.fileName || ''));
-                      const openReceivedMedia = () => {
-                        if (!mediaSrc) return;
-                        if (!isImg && !isVid) return;
-                        openMediaInLargeViewer({
-                          source: 'cloud',
-                          activeItem: {
-                            id: item.id,
-                            name: item.fileName || (isVid ? t('player.video_label') : t('player.image_label')),
-                            title: item.fileName || (isVid ? t('player.video_label') : t('player.image_label')),
-                            src: mediaSrc,
-                            thumbnail: item.fileData?.startsWith('data:image') ? item.fileData : null,
-                            size: item.fileSize,
-                            type: isVid ? 'video' : 'image',
-                            mimeType: item.fileType,
-                            senderName: item.senderName,
-                            createdAt: item.createdAt,
-                          },
-                        });
-                      };
+                  <>
+                    {/* Simplified Mobile File Card */}
+                    <div className="flex items-center gap-3">
+                      {item.fileData && item.fileData.startsWith('data:image') ? (
+                        <img
+                          src={item.fileData}
+                          alt={item.fileName}
+                          onClick={() => (isVid || item.fileUrl ? openReceivedMedia() : setPreviewImage(item.fileData || null))}
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-700 shrink-0 cursor-pointer"
+                        />
+                      ) : (
+                        <div
+                          onClick={() => (isVid || isImg) && openReceivedMedia()}
+                          className={`w-12 h-12 rounded-xl bg-slate-800/90 border border-slate-700/80 flex items-center justify-center shrink-0 ${
+                            isVid || isImg ? 'cursor-pointer' : ''
+                          }`}
+                        >
+                          <FileDocIcon fileName={item.fileName} mimeType={item.fileType} size="sm" />
+                        </div>
+                      )}
 
-                      return (
+                      <div className="flex-1 min-w-0">
+                        <h4 className="text-xs sm:text-sm font-semibold text-white truncate" title={item.fileName}>
+                          {item.fileName || pick('Tệp nhận được', 'Received file', '收到的文件')}
+                        </h4>
+                        <p className="text-[11px] text-slate-400 truncate mt-0.5 tabular-nums">
+                          {item.fileSize ? `${formatFileSize(item.fileSize)} · ` : ''}
+                          {senderLabel} · {timeStr}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {item.senderId && item.senderId !== 'u_clsend_official' && (
+                          <button
+                            type="button"
+                            onClick={() => handleBlockSender(item)}
+                            className="p-2 text-slate-500 hover:text-rose-400 rounded-lg"
+                            title={pick('Chặn người gửi', 'Block sender', '屏蔽发送者')}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTransfer(item.id)}
+                          className="p-2 text-slate-500 hover:text-rose-400 rounded-lg"
+                          title={pick('Xóa', 'Delete', '删除')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {isUnsafeFile ? (
+                        <span className="flex-1 py-2 px-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 font-semibold text-xs flex items-center gap-1.5">
+                          <ShieldAlert className="w-4 h-4 shrink-0" />
+                          <span>{pick('Đã chặn tệp nguy hiểm', 'Dangerous file blocked', '危险文件已拦截')}</span>
+                        </span>
+                      ) : isPending ? (
                         <>
-                          {/* Thumbnail / Icon */}
-                          {item.fileData && item.fileData.startsWith('data:image') ? (
-                            <img
-                              src={item.fileData}
-                              alt={item.fileName}
-                              onClick={() => (isVid || item.fileUrl ? openReceivedMedia() : setPreviewImage(item.fileData || null))}
-                              className="w-11 h-11 rounded-lg object-cover border border-slate-700 shrink-0 cursor-pointer"
-                            />
-                          ) : (
-                            <div
-                              onClick={() => (isVid || isImg) && openReceivedMedia()}
-                              className={`w-11 h-11 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 ${(isVid || isImg) ? 'cursor-pointer' : ''}`}
+                          <button
+                            type="button"
+                            onClick={() => handleAccept(item.id)}
+                            className="flex-1 min-h-[40px] px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>{t('receive.accept')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTransfer(item.id)}
+                            className="min-h-[40px] px-3.5 rounded-xl bg-slate-800 text-slate-300 font-semibold text-xs flex items-center justify-center gap-1 active:scale-95 transition-all"
+                          >
+                            <X className="w-4 h-4" />
+                            <span>{t('receive.reject')}</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {(isVid || isImg) && mediaSrc && (
+                            <button
+                              type="button"
+                              onClick={openReceivedMedia}
+                              className="min-h-[40px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
                             >
-                              <FileDocIcon fileName={item.fileName} mimeType={item.fileType} size="sm" />
-                            </div>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>{pick('Xem', 'View', '查看')}</span>
+                            </button>
                           )}
 
-                          {/* File Meta & Download Button */}
-                          <div className="flex-1 min-w-0 space-y-1">
-                            <div>
-                              <h4 className="text-[11px] font-bold text-white truncate" title={item.fileName}>
-                                {item.fileName}
-                              </h4>
-                              <p className="text-[10px] text-slate-400">
-                                {formatFileSize(item.fileSize)}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              {isUnsafeFile ? (
-                                <span className="flex-1 py-1 px-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-semibold text-[10.5px] flex items-center gap-1">
-                                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{pick('Đã chặn tệp nguy hiểm', 'Dangerous file blocked', '危险文件已拦截')}</span>
-                                </span>
-                              ) : (
-                                <>
-                                  {(isVid || isImg) && mediaSrc && (
-                                    <button
-                                      type="button"
-                                      onClick={openReceivedMedia}
-                                      className="py-1 px-2.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition-all"
-                                      title={isVid ? pick('Xem video', 'Watch video', '观看视频') : pick('Xem ảnh', 'View image', '查看图片')}
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                      <span>{pick('Xem', 'View', '查看')}</span>
-                                    </button>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDownload(item)}
-                                    className="flex-1 py-1 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1 shadow-sm active:scale-95 transition-all"
-                                  >
-                                    <Download className="w-3 h-3" />
-                                    <span>{t('receive.download')}</span>
-                                  </button>
-                                </>
-                              )}
-
-                              {!isCompleted && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteTransfer(item.id)}
-                                  className="py-1 px-2 rounded-lg bg-slate-800 hover:bg-rose-900/40 text-slate-300 hover:text-rose-300 border border-slate-700 font-semibold text-[10.5px] flex items-center justify-center gap-1 active:scale-95 transition-all"
-                                  title={t('receive.reject')}
-                                >
-                                  <X className="w-3 h-3 text-rose-400" />
-                                  <span>{t('receive.reject')}</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDownload(item)}
+                            className="flex-1 min-h-[40px] px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{t('receive.download')}</span>
+                          </button>
                         </>
-                      );
-                    })()}
-                  </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
             );
@@ -469,7 +615,7 @@ export const MobileReceiveView: React.FC = () => {
           <button
             type="button"
             onClick={() => setPreviewImage(null)}
-            className="absolute top-4 right-4 p-2 rounded-full bg-slate-800/80 text-white font-bold"
+            className="absolute top-4 right-4 px-3 py-2 rounded-full bg-slate-800/80 text-white text-xs font-bold"
           >
             {pick('Đóng', 'Close', '关闭')} ✕
           </button>

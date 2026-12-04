@@ -26,7 +26,6 @@ interface MobileLayoutProps {
   onOpenSettings?: () => void;
   onCloseSettings?: () => void;
   settingsInitialTab?: string;
-  settingsBadgeOpen?: boolean;
   onOpenAchievementsPage?: () => void;
   onOpenBugsPage?: () => void;
   onToggleViewMode: () => void;
@@ -36,6 +35,7 @@ interface MobileLayoutProps {
   unreadMessagesCount?: number;
   onResetUnreadChat?: () => void;
   onOpenInstall?: () => void;
+  onOpenQuickLogin?: () => void;
 }
 
 export const MobileLayout: React.FC<MobileLayoutProps> = ({
@@ -45,7 +45,6 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
   onOpenSettings,
   onCloseSettings,
   settingsInitialTab,
-  settingsBadgeOpen,
   onOpenAchievementsPage,
   onOpenBugsPage,
   onToggleViewMode,
@@ -54,7 +53,8 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
   onOpenDevPage,
   unreadMessagesCount,
   onResetUnreadChat,
-  onOpenInstall
+  onOpenInstall,
+  onOpenQuickLogin
 }) => {
   const { currentUser } = useAuth();
   const [internalActiveTab, setInternalActiveTab] = useState<'send' | 'receive' | 'chat' | 'drive'>(controlledActiveTab || 'send');
@@ -232,9 +232,9 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
           })}
           onOpenAchievementsPage={onOpenAchievementsPage}
           onOpenBugsPage={onOpenBugsPage}
+          onOpenQuickLogin={onOpenQuickLogin}
           basePage={activeTab}
           initialTab={settingsInitialTab}
-          initialBadgePickerOpen={settingsBadgeOpen}
           forceMobileLayout={true}
         />
       )}

@@ -41,7 +41,6 @@ import {
   SANCTION_TIERS,
   SanctionTierKey,
 } from '../utils/devModeration';
-import { UserBadgeTag } from '../utils/badges';
 import { setUserWebAdminRole } from '../utils/achievements';
 import {
   acceptFriendRequest,
@@ -721,18 +720,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
               <h2 className="text-lg font-extrabold text-white tracking-wide truncate max-w-[230px]">
                 {mergedUser.displayName}
               </h2>
-              <UserBadgeTag
-                badgeId={mergedUser.equippedBadgeId}
-                isDev={targetIsDev}
-                isWebAdmin={Boolean(mergedUser.isWebAdmin)}
-                lang={currentLang}
-              />
-              {targetIsDev && mergedUser.equippedBadgeId !== 'dev_architect' && (
+              {targetIsDev && (
                 <span className="px-1.5 py-0.5 rounded-sm bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold uppercase tracking-wider">
                   Developer
                 </span>
               )}
-              {!targetIsDev && mergedUser.isWebAdmin && mergedUser.equippedBadgeId !== 'web_admin' && (
+              {!targetIsDev && mergedUser.isWebAdmin && (
                 <span className="px-1.5 py-0.5 rounded-sm bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 text-[10px] font-bold uppercase tracking-wider">
                   Admin Web
                 </span>

@@ -69,6 +69,7 @@ import {
   FloatingNotificationDock,
   IncomingTransferNotice,
 } from './components/app/FloatingNotifications';
+import { CustomCursorManager } from './components/CustomCursorManager';
 
 function MainApp() {
   const { currentUser, loading, settings, verifyEmailCodeAndLink, userProfile } = useAuth();
@@ -81,10 +82,6 @@ function MainApp() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(() => {
     const segs = getPageSegments();
     return segs[1] === 'settings' ? segs[2] || undefined : undefined;
-  });
-  const [settingsBadgeOpen, setSettingsBadgeOpen] = useState<boolean>(() => {
-    const segs = getPageSegments();
-    return segs[1] === 'settings' && segs[3] === 'badges';
   });
   const [isDevConsoleOpen, setIsDevConsoleOpen] = useState<boolean>(() => {
     const segs = getPageSegments();
@@ -117,22 +114,68 @@ function MainApp() {
   });
   const [isDesktopSyncOpen, setIsDesktopSyncOpen] = useState<boolean>(() => {
     const segs = getPageSegments();
-    return segs[1] === 'sync';
+    return segs[1] === 'sync' || segs[0] === 'quick-approve';
   });
-  const [urlSyncCode, setUrlSyncCode] = useState<string>('');
+  const [urlSyncCode, setUrlSyncCode] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('syncCode') || params.get('sync') || '';
+      const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (clean.length >= 6 && clean.length <= 8) return clean;
+      try {
+        return sessionStorage.getItem('cloudsend_pending_sync_code') || '';
+      } catch {}
+    }
+    return '';
+  });
+  const [urlSessionId, setUrlSessionId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const sid = params.get('sessionId') || '';
+      if (sid) return sid;
+      try {
+        return sessionStorage.getItem('cloudsend_pending_session_id') || '';
+      } catch {}
+    }
+    return '';
+  });
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
 
-  // Auto-detect ?syncCode=123456 in URL (e.g. from mobile camera or QR code)
+  // Auto-detect ?syncCode=...&sessionId=... or ?page=quick-approve in URL (e.g. from phone camera QR scan)
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('syncCode') || params.get('sync');
-      if (code && code.replace(/[^0-9]/g, '').length === 6) {
-        setUrlSyncCode(code.replace(/[^0-9]/g, ''));
-        setIsDesktopSyncOpen(true);
+      const sid = params.get('sessionId') || '';
+      const clean = code ? code.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+      if (clean.length >= 6 && clean.length <= 8) {
+        setUrlSyncCode(clean);
+        if (sid) setUrlSessionId(sid);
+        try {
+          sessionStorage.setItem('cloudsend_pending_sync_code', clean);
+          if (sid) sessionStorage.setItem('cloudsend_pending_session_id', sid);
+        } catch {}
+        if (currentUser) {
+          setIsDesktopSyncOpen(true);
+        } else {
+          setShowAuthModal(true);
+          setIsLandingTab(false);
+        }
       }
     }
-  }, []);
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (!currentUser || !urlSyncCode) return;
+    try {
+      const pending = sessionStorage.getItem('cloudsend_pending_sync_code');
+      if (pending && pending.length >= 6) {
+        setIsDesktopSyncOpen(true);
+        sessionStorage.removeItem('cloudsend_pending_sync_code');
+        sessionStorage.removeItem('cloudsend_pending_session_id');
+      }
+    } catch {}
+  }, [currentUser?.uid, urlSyncCode]);
 
   // Automatic one-time cleanup of legacy 500MB bloated P2P caches and unused blobs
   useEffect(() => {
@@ -235,11 +278,32 @@ function MainApp() {
   // Track whether an unauthenticated visitor has clicked to open the AuthModal
   const [showAuthModal, setShowAuthModal] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
-      const seg0 = getPageSegments()[0] || '';
-      return seg0 === 'login' || seg0 === 'auth' || seg0 === 'register';
+      const segs = getPageSegments();
+      const seg0 = segs[0] || '';
+      return seg0 === 'login' || seg0 === 'auth' || seg0 === 'register' || seg0 === 'quick-login' || seg0 === 'quick-approve';
     }
     return false;
   });
+
+  // Normalize legacy ?page=login/quick or ?page=quick-login -> ?page=login
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const segs = getPageSegments();
+    if (segs[0] === 'quick-login' || (segs[0] === 'login' && segs[1] === 'quick')) {
+      replacePageRoute(['login']);
+    }
+  }, []);
+
+  // Normalize URL route once user signs in from ?page=login
+  useEffect(() => {
+    if (!currentUser) return;
+    const seg0 = getPageSegments()[0] || '';
+    if (seg0 === 'login' || seg0 === 'auth' || seg0 === 'register' || seg0 === 'quick-login' || seg0 === 'quick-approve' || seg0 === 'landing' || seg0 === 'intro') {
+      setShowAuthModal(false);
+      setIsLandingTab(false);
+      replacePageRoute([activeTabRef.current]);
+    }
+  }, [currentUser?.uid]);
 
   // Ensure unauthenticated web visitors see ?page=landing, while desktop/standalone apps skip directly to app/auth
   useEffect(() => {
@@ -260,6 +324,7 @@ function MainApp() {
         !isAchievementsPage &&
         !isBugsPage &&
         seg0 !== 'login' && 
+        seg0 !== 'quick-approve' &&
         seg0 !== 'auth' && 
         seg0 !== 'datastore' &&
         seg0 !== 'rules' &&
@@ -418,17 +483,36 @@ function MainApp() {
     };
   }, []);
 
+  // Reset manual temporary override whenever explicit viewMode setting changes
+  useEffect(() => {
+    setManualViewOverride(null);
+  }, [settings?.viewMode]);
+
   // Active view mode: follows manual override if user explicitly clicked toggle during this screen size,
-  // otherwise 100% automatically follows device DPI / viewport width
-  const isMobileMode = manualViewOverride !== null ? (manualViewOverride === 'mobile') : isMobileScreen;
+  // otherwise follows explicit settings.viewMode ('mobile' | 'desktop') or auto-detects device DPI / viewport width
+  const isMobileMode =
+    manualViewOverride !== null
+      ? manualViewOverride === 'mobile'
+      : settings?.viewMode === 'mobile'
+      ? true
+      : settings?.viewMode === 'desktop'
+      ? false
+      : isMobileScreen;
 
   const handleToggleViewMode = React.useCallback(() => {
     // If currently mobile, switch to desktop; if desktop, switch to mobile
     setManualViewOverride((prev) => {
-      const currentMobile = prev !== null ? prev === 'mobile' : isMobileScreen;
+      const currentMobile =
+        prev !== null
+          ? prev === 'mobile'
+          : settings?.viewMode === 'mobile'
+          ? true
+          : settings?.viewMode === 'desktop'
+          ? false
+          : isMobileScreen;
       return currentMobile ? 'desktop' : 'mobile';
     });
-  }, [isMobileScreen]);
+  }, [isMobileScreen, settings?.viewMode]);
 
   const notifiedTransfersRef = useRef<Set<string>>(new Set());
   const initialTransfersLoadedRef = useRef(false);
@@ -923,14 +1007,12 @@ function MainApp() {
 
   const handleOpenSettings = React.useCallback(() => {
     setSettingsInitialTab(undefined);
-    setSettingsBadgeOpen(false);
     setIsSettingsOpen(true);
     pushPageRoute([activeTabRef.current, 'settings', isMobileMode ? '' : 'account'].filter(Boolean));
   }, [isMobileMode]);
 
   const handleCloseSettings = React.useCallback(() => {
     setIsSettingsOpen(false);
-    setSettingsBadgeOpen(false);
     pushPageRoute([activeTabRef.current]);
   }, []);
 
@@ -977,6 +1059,13 @@ function MainApp() {
     setIsDatastorePage(true);
   }, []);
 
+  const handleOpenQuickLogin = React.useCallback(() => {
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
+    setIsDesktopSyncOpen(true);
+    pushPageRoute([activeTabRef.current, 'sync']);
+  }, []);
+
   const handleCopyTransferNoticeText = React.useCallback((text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedNoticeText(true);
@@ -1005,7 +1094,6 @@ function MainApp() {
       const seg0 = segs[0] || '';
       const seg1 = segs[1] || '';
       const seg2 = segs[2] || '';
-      const seg3 = segs[3] || '';
       const tabParam = params.get('tab');
       const pathname = window.location.pathname;
 
@@ -1047,13 +1135,16 @@ function MainApp() {
         setIsLandingTab(true);
         setShowAuthModal(false);
         setIsDatastorePage(false);
-      } else if (seg0 === 'login' || seg0 === 'auth' || seg0 === 'register') {
+      } else if (seg0 === 'login' || seg0 === 'auth' || seg0 === 'register' || seg0 === 'quick-login') {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
         setIsBugsPage(false);
         setIsLandingTab(false);
         setShowAuthModal(true);
         setIsDatastorePage(false);
+        if (seg0 === 'quick-login' || seg1 === 'quick') {
+          replacePageRoute(['login']);
+        }
       } else if (seg0 === 'datastore' || seg0 === 'dev-cloud') {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
@@ -1075,10 +1166,8 @@ function MainApp() {
       if (seg1 === 'settings') {
         setIsSettingsOpen(true);
         setSettingsInitialTab(seg2 || undefined);
-        setSettingsBadgeOpen(seg3 === 'badges');
       } else {
         setIsSettingsOpen(false);
-        setSettingsBadgeOpen(false);
       }
 
       if (seg1 === 'dev-console') {
@@ -1095,7 +1184,7 @@ function MainApp() {
         setIsDesktopModalOpen(false);
       }
 
-      setIsDesktopSyncOpen(seg1 === 'sync');
+      setIsDesktopSyncOpen(seg1 === 'sync' || seg0 === 'quick-approve');
       setIsStorageAvatarsModalOpen(seg1 === 'storage-avatars');
     };
 
@@ -1493,7 +1582,7 @@ function MainApp() {
       );
     }
 
-    // Visitor clicked to log in or register -> Show AuthModal with easy back button to Landing Page
+    // Visitor clicked to log in or register -> Show AuthModal
     return (
       <AuthModal
         onBackToLanding={() => {
@@ -1516,13 +1605,13 @@ function MainApp() {
           onOpenSettings={handleOpenSettings}
           onCloseSettings={handleCloseSettings}
           settingsInitialTab={settingsInitialTab}
-          settingsBadgeOpen={settingsBadgeOpen}
           onOpenAchievementsPage={handleOpenAchievementsPage}
           onOpenBugsPage={() => handleOpenBugsPage()}
           onToggleViewMode={handleToggleViewMode}
           onOpenRules={handleOpenRulesManually}
           onOpenDevConsole={handleOpenDevConsole}
           onOpenDevPage={handleOpenDevPage}
+          onOpenQuickLogin={handleOpenQuickLogin}
           unreadMessagesCount={unreadMessagesCount}
           onResetUnreadChat={() => setUnreadMessagesCount(0)}
           onOpenInstall={() => {
@@ -1604,6 +1693,21 @@ function MainApp() {
           />
         )}
 
+        {/* Sign in on another device modal on Mobile */}
+        {isDesktopSyncOpen && (
+          <React.Suspense fallback={null}>
+            <DesktopSyncModal
+              isOpen={isDesktopSyncOpen}
+              onClose={() => {
+                setIsDesktopSyncOpen(false);
+                pushPageRoute([activeTab]);
+              }}
+              initialCode={urlSyncCode}
+              initialSessionId={urlSessionId}
+            />
+          </React.Suspense>
+        )}
+
         <FloatingNotificationDock
           compactMobile={true}
           activeTab={activeTab}
@@ -1639,6 +1743,7 @@ function MainApp() {
         onOpenDevConsole={handleOpenDevConsole}
         onToggleViewMode={handleToggleViewMode}
         onOpenDevPage={handleOpenDevPage}
+        onOpenQuickLogin={handleOpenQuickLogin}
         incomingCount={incomingCount}
         unreadMessagesCount={unreadMessagesCount}
       />
@@ -1749,9 +1854,9 @@ function MainApp() {
           }}
           onOpenAchievementsPage={handleOpenAchievementsPage}
           onOpenBugsPage={() => handleOpenBugsPage()}
+          onOpenQuickLogin={handleOpenQuickLogin}
           basePage={activeTab}
           initialTab={settingsInitialTab}
-          initialBadgePickerOpen={settingsBadgeOpen}
           showDataChannelAvatars={showDataChannelAvatars}
         />
       )}
@@ -1839,16 +1944,19 @@ function MainApp() {
           }}
         />
       )}
-      {/* Desktop Auth Sync Modal (Đồng bộ tài khoản từ Web sang Desktop) */}
+      {/* Sign in on another device modal */}
       {isDesktopSyncOpen && (
-        <DesktopSyncModal
-          isOpen={isDesktopSyncOpen}
-          onClose={() => {
-            setIsDesktopSyncOpen(false);
-            pushPageRoute([activeTab]);
-          }}
-          initialCode={urlSyncCode}
-        />
+        <React.Suspense fallback={null}>
+          <DesktopSyncModal
+            isOpen={isDesktopSyncOpen}
+            onClose={() => {
+              setIsDesktopSyncOpen(false);
+              pushPageRoute([activeTab]);
+            }}
+            initialCode={urlSyncCode}
+            initialSessionId={urlSessionId}
+          />
+        </React.Suspense>
       )}
 
       {/* Raw Performance Debug Widget */}
@@ -1865,6 +1973,7 @@ export default function App() {
     <LanguageProvider>
       <AppHealthCheck>
         <AuthProvider>
+          <CustomCursorManager />
           <AchievementProvider>
             <React.Suspense fallback={
               <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-white">

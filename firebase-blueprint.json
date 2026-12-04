@@ -192,6 +192,24 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "code", "title", "description", "category", "severity", "status", "reporterUid", "reporterName", "createdAt", "updatedAt"]
+    },
+    "AuthSyncSession": {
+      "title": "AuthSyncSession",
+      "description": "Temporary 5-minute QR and shuffled alphanumeric code session for quick login on another device",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "code": { "type": "string" },
+        "status": { "type": "string" },
+        "rotateNonce": { "type": "string" },
+        "rotateReason": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "desktopDeviceId": { "type": "string" },
+        "desktopDeviceName": { "type": "string" },
+        "payload": { "type": "object" }
+      },
+      "required": ["sessionId", "code", "status", "expiresAt"]
     }
   },
   "firestore": {
@@ -230,6 +248,14 @@
     "/bug_reports/{bugId}": {
       "schema": { "$ref": "#/entities/BugReport" },
       "description": "User bug reports, upvotes, comments, and official developer responses"
+    },
+    "/auth_sync/{sessionId}": {
+      "schema": { "$ref": "#/entities/AuthSyncSession" },
+      "description": "Temporary QR and alphanumeric code sessions for quick login across devices"
+    },
+    "/email_verifications/{verificationId}": {
+      "schema": { "type": "object" },
+      "description": "Single-use Email OTP verification codes for email linking and email OTP login"
     }
   }
 }

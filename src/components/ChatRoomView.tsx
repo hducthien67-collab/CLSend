@@ -104,6 +104,7 @@ import { FileDocIcon } from './FileDocIcon';
 import { RichChatInput, RichChatInputHandle } from './RichChatInput';
 import { cleanFirestoreObject } from '../utils/firestoreClean';
 import { triggerIncomingChatMessageNotification } from '../utils/tabNotification';
+import { isChatMessageNotificationEnabled } from '../utils/notificationPrefs';
 import {
   sendDesktopMessageNotification,
   requestNotificationPermission,
@@ -1327,7 +1328,11 @@ const ChatRoomViewComponent: React.FC = () => {
             if (soundEnabledRef.current) {
               playChatReceiveSound();
             }
-            if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
+            if (
+              typeof document !== 'undefined' &&
+              (document.hidden || !document.hasFocus()) &&
+              isChatMessageNotificationEnabled()
+            ) {
               triggerIncomingChatMessageNotification(addedExternalCount);
               if (latestExternalMsg) {
                 const extMsg = latestExternalMsg as ChatMessage;

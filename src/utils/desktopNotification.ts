@@ -7,6 +7,10 @@
  */
 
 import { pickActiveLang } from '../context/LanguageContext';
+import {
+  isChatMessageNotificationEnabled,
+  isFileTransferNotificationEnabled,
+} from './notificationPrefs';
 
 declare global {
   interface Window {
@@ -241,6 +245,8 @@ export function sendDesktopMessageNotification({
   roomId,
   messageId,
   isDirect,
+  category = 'chat',
+  force = false,
   onClick,
 }: {
   senderName: string;
@@ -249,10 +255,16 @@ export function sendDesktopMessageNotification({
   roomId?: string;
   messageId?: string;
   isDirect?: boolean;
+  category?: 'chat' | 'transfer';
+  force?: boolean;
   onClick?: () => void;
 }) {
   if (typeof window === 'undefined') return;
   if (!isDesktopNotificationsEnabled()) return;
+  if (!force) {
+    if (category === 'transfer' && !isFileTransferNotificationEnabled()) return;
+    if (category === 'chat' && !isChatMessageNotificationEnabled()) return;
+  }
 
   if (messageId) {
     if (hasNotifiedDesktopMessage(messageId)) return;
@@ -299,15 +311,18 @@ export function sendDesktopFileNotification({
   fileName,
   fileSize,
   senderName,
+  force = false,
   onClick,
 }: {
   fileName: string;
   fileSize?: string;
   senderName?: string;
+  force?: boolean;
   onClick?: () => void;
 }) {
   if (typeof window === 'undefined') return;
   if (!isDesktopNotificationsEnabled()) return;
+  if (!force && !isFileTransferNotificationEnabled()) return;
 
   const sender = senderName
     ? pickActiveLang('từ {sender}', 'from {sender}', '来自 {sender}').replace('{sender}', senderName)

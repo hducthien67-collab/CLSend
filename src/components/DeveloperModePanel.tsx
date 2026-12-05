@@ -11,6 +11,7 @@ import {
   Trash2,
   Zap,
   Check,
+  Flame,
 } from 'lucide-react';
 import { useLanguage, pickLang } from '../context/LanguageContext';
 import {
@@ -18,6 +19,11 @@ import {
   devConsoleLog,
   useLocalDevMode,
 } from '../utils/localDevMode';
+import {
+  AUDIO_OVERCLOCK_MAX,
+  AUDIO_OVERCLOCK_MIN,
+  clampAudioOverclockPercent,
+} from '../utils/sound';
 import { showGlobalToast } from '../utils/toast';
 
 interface DeveloperModePanelProps {
@@ -89,6 +95,15 @@ export const DeveloperModePanel: React.FC<DeveloperModePanelProps> = ({
   const { unlocked, isDebugLogActive, settings, updateSettings, lock } = useLocalDevMode(isDev);
   const [metrics, setMetrics] = useState<LocalEnvMetrics>(() => readLocalMetrics());
   const [clearedLocal, setClearedLocal] = useState(false);
+  const [overclockInput, setOverclockInput] = useState<string>(() =>
+    String(clampAudioOverclockPercent(settings.audioOverclockMax, AUDIO_OVERCLOCK_MIN))
+  );
+
+  useEffect(() => {
+    setOverclockInput(
+      String(clampAudioOverclockPercent(settings.audioOverclockMax, AUDIO_OVERCLOCK_MIN))
+    );
+  }, [settings.audioOverclockMax]);
 
   const refreshMetrics = () => {
     setMetrics(readLocalMetrics());
@@ -156,6 +171,47 @@ export const DeveloperModePanel: React.FC<DeveloperModePanelProps> = ({
       'info'
     );
     onAfterLock?.();
+  };
+
+  const handleToggleAudioOverclock = () => {
+    const next = !settings.audioOverclockEnabled;
+    const clampedMax = clampAudioOverclockPercent(overclockInput, settings.audioOverclockMax);
+    setOverclockInput(String(clampedMax));
+    updateSettings({
+      audioOverclockEnabled: next,
+      audioOverclockMax: clampedMax,
+    });
+    showGlobalToast(
+      next
+        ? pick(
+            `Đã bật Ép xung âm thanh (giới hạn kéo tối đa ${clampedMax}% trong Thông báo & Âm thanh).`,
+            `Audio Overclock enabled (slider ceiling set to ${clampedMax}% in Notifications & Sound).`,
+            `已开启音频超频（“通知与声音”滑块上限已扩展至 ${clampedMax}%）。`
+          )
+        : pick(
+            'Đã tắt Ép xung âm thanh (giới hạn thanh trượt về lại 100%).',
+            'Audio Overclock disabled (slider ceiling restored to 100%).',
+            '已关闭音频超频（滑块上限恢复至 100%）。'
+          ),
+      'info'
+    );
+  };
+
+  const commitOverclockLimit = (rawValue?: string | number, silent = false) => {
+    const source = rawValue !== undefined ? rawValue : overclockInput;
+    const clamped = clampAudioOverclockPercent(source, settings.audioOverclockMax);
+    setOverclockInput(String(clamped));
+    updateSettings({ audioOverclockMax: clamped });
+    if (!silent) {
+      showGlobalToast(
+        pick(
+          `Đã đặt mức ép xung âm thanh tối đa ${clamped}% và đồng bộ sang Thông báo & Âm thanh.`,
+          `Audio Overclock ceiling set to ${clamped}% and synced to Notifications & Sound.`,
+          `已将音频超频上限设为 ${clamped}% 并同步至“通知与声音”。`
+        ),
+        'success'
+      );
+    }
   };
 
   const renderSwitch = (checked: boolean, onToggle: () => void, ariaLabel: string) => (
@@ -265,6 +321,139 @@ export const DeveloperModePanel: React.FC<DeveloperModePanelProps> = ({
             {clearedLocal ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Trash2 className="w-3.5 h-3.5" />}
             <span>{clearedLocal ? pick('Đã xóa', 'Cleared', '已清空') : pick('Xóa lịch sử Log', 'Clear Log history', '清空日志历史')}</span>
           </button>
+        </div>
+      </div>
+
+      {/* 1.5 Ép xung âm thanh (500% - 1000%) */}
+      <div
+        className={`rounded-2xl p-4 space-y-3 border transition-colors ${
+          settings.audioOverclockEnabled
+            ? 'bg-gradient-to-br from-rose-950/35 via-slate-950/85 to-slate-950/90 border-rose-500/40'
+            : 'bg-slate-950/70 border-slate-800'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                settings.audioOverclockEnabled
+                  ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
+                  : 'bg-slate-800/80 border-slate-700 text-slate-400'
+              }`}
+            >
+              <Flame className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                <span>{pick('Ép xung âm thanh', 'Audio Overclock', '音频超频')}</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    settings.audioOverclockEnabled
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35 font-bold'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  {settings.audioOverclockEnabled
+                    ? `MAX ${settings.audioOverclockMax}%`
+                    : pick('TẮT · 100%', 'OFF · 100%', '关闭 · 100%')}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed mt-0.5">
+                {pick(
+                  'Mở rộng giới hạn thanh trượt âm lượng trong Thông báo & Âm thanh vượt 100% (tối thiểu 500% – tối đa 1000%). Chỉ kéo dài thanh để bạn tự kéo thêm, không tự động làm âm thanh to lên.',
+                  'Expand volume slider limits in Notifications & Sound past 100% (500% min – 1000% max). Only extends the slider ceiling without auto-boosting current sound.',
+                  '将“通知与声音”中的音量滑块上限扩展至 500%–1000%。仅延长滑块上限，不会自动增大当前音量。'
+                )}
+              </p>
+            </div>
+          </div>
+          {renderSwitch(
+            settings.audioOverclockEnabled,
+            handleToggleAudioOverclock,
+            pick('Bật tắt Ép xung âm thanh', 'Toggle Audio Overclock', '切换音频超频')
+          )}
+        </div>
+
+        <div className="pt-2.5 border-t border-slate-800/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="dev-audio-overclock-input"
+              className="text-[11px] font-semibold text-slate-300"
+            >
+              {pick(
+                `Giới hạn tối đa (${AUDIO_OVERCLOCK_MIN}% – ${AUDIO_OVERCLOCK_MAX}%):`,
+                `Overclock ceiling (${AUDIO_OVERCLOCK_MIN}% – ${AUDIO_OVERCLOCK_MAX}%):`,
+                `超频上限（${AUDIO_OVERCLOCK_MIN}% – ${AUDIO_OVERCLOCK_MAX}%）：`
+              )}
+            </label>
+
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex items-center">
+                <input
+                  id="dev-audio-overclock-input"
+                  type="number"
+                  min={AUDIO_OVERCLOCK_MIN}
+                  max={AUDIO_OVERCLOCK_MAX}
+                  step={5}
+                  inputMode="numeric"
+                  value={overclockInput}
+                  onChange={(e) => setOverclockInput(e.target.value)}
+                  onBlur={() => commitOverclockLimit(overclockInput, true)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitOverclockLimit(overclockInput, false);
+                    }
+                  }}
+                  className="w-24 pl-2.5 pr-6 py-1.5 rounded-lg bg-slate-900 border border-slate-700 focus:border-rose-400 focus:outline-none text-xs font-mono font-bold text-white tabular-nums"
+                />
+                <span className="absolute right-2 text-[11px] font-mono text-slate-400 pointer-events-none">
+                  %
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => commitOverclockLimit(overclockInput, false)}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/35 text-rose-200 text-xs font-bold cursor-pointer"
+              >
+                {pick('Áp dụng', 'Apply', '应用')}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[500, 750, 1000].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => commitOverclockLimit(preset, false)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                    settings.audioOverclockMax === preset
+                      ? 'bg-rose-500/25 border-rose-400/50 text-rose-200'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  {preset}%
+                </button>
+              ))}
+            </div>
+
+            <span className="text-[10px] text-slate-400">
+              {settings.audioOverclockEnabled
+                ? pick(
+                    `Đang đồng bộ sang Thông báo & Âm thanh (kéo tới ${settings.audioOverclockMax}%)`,
+                    `Synced to Notifications & Sound (draggable up to ${settings.audioOverclockMax}%)`,
+                    `已同步至“通知与声音”（最高可拖动至 ${settings.audioOverclockMax}%）`
+                  )
+                : pick(
+                    'Bật công tắc phía trên để áp dụng sang Thông báo & Âm thanh',
+                    'Turn on the switch above to extend sliders in Notifications & Sound',
+                    '打开上方开关即可同步扩展“通知与声音”中的滑块'
+                  )}
+            </span>
+          </div>
         </div>
       </div>
 

@@ -47,6 +47,7 @@ import {
 } from '../utils/authHelper';
 import { checkUserBanStatus, isRealEmail, isDevUser } from '../utils/devModeration';
 import { canEquipBadge } from '../utils/badges';
+import { snapVolumeStep } from '../utils/sound';
 import { pickLang, getLocaleTag } from './LanguageContext';
 import {
   SavedAccountEntry,
@@ -354,6 +355,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           tvModeEnabled: tvActive,
           tvDpiScale: parsed.tvDpiScale || (tvActive ? getRecommendedTvDpi() : 1.0),
           autoAccept: tvActive ? (parsed.autoAccept ?? true) : (parsed.autoAccept ?? false),
+          soundEnabled: parsed.soundEnabled ?? true,
+          notifyFileTransfer: parsed.notifyFileTransfer ?? true,
+          notifyChatMessages: parsed.notifyChatMessages ?? true,
+          notifyWebAlerts: parsed.notifyWebAlerts ?? true,
+          masterSoundVolume: snapVolumeStep(parsed.masterSoundVolume, 100),
+          transferSoundVolume: snapVolumeStep(parsed.transferSoundVolume, 100),
+          chatSoundVolume: snapVolumeStep(parsed.chatSoundVolume, 100),
+          clickSoundVolume: snapVolumeStep(parsed.clickSoundVolume, 100),
+          alertSoundVolume: snapVolumeStep(parsed.alertSoundVolume, 100),
           customCursorEnabled: parsed.customCursorEnabled ?? true,
           customCursorVersion: 2,
           customCursorPreset: cursorV2Migrated ? (parsed.customCursorPreset || 'original') : 'original',
@@ -377,6 +387,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       avatarColor: getRandomColor(),
       autoAccept: isTvEffective,
       soundEnabled: true,
+      notifyFileTransfer: true,
+      notifyChatMessages: true,
+      notifyWebAlerts: true,
+      masterSoundVolume: 100,
+      transferSoundVolume: 100,
+      chatSoundVolume: 100,
+      clickSoundVolume: 100,
+      alertSoundVolume: 100,
       tvModeEnabled: isTvEffective,
       tvDpiScale: defaultDpi,
       dpiScaleMode: isTvEffective ? 'tv_150' : 'auto',
@@ -3147,10 +3165,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : null)
       : undefined;
 
+    const normalizedVolumeUpdates: Partial<AppSettings> = {};
+    if (newSettings.masterSoundVolume !== undefined) {
+      normalizedVolumeUpdates.masterSoundVolume = snapVolumeStep(newSettings.masterSoundVolume, 100);
+    }
+    if (newSettings.transferSoundVolume !== undefined) {
+      normalizedVolumeUpdates.transferSoundVolume = snapVolumeStep(newSettings.transferSoundVolume, 100);
+    }
+    if (newSettings.chatSoundVolume !== undefined) {
+      normalizedVolumeUpdates.chatSoundVolume = snapVolumeStep(newSettings.chatSoundVolume, 100);
+    }
+    if (newSettings.clickSoundVolume !== undefined) {
+      normalizedVolumeUpdates.clickSoundVolume = snapVolumeStep(newSettings.clickSoundVolume, 100);
+    }
+    if (newSettings.alertSoundVolume !== undefined) {
+      normalizedVolumeUpdates.alertSoundVolume = snapVolumeStep(newSettings.alertSoundVolume, 100);
+    }
+
     setSettings((prev) => {
       const updated = { 
         ...prev, 
         ...newSettings,
+        ...normalizedVolumeUpdates,
         ...(hasBadgeUpdate ? { equippedBadgeId: sanitizedNewBadge } : {}),
         deviceType: effectiveType
       };

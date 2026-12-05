@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pickActiveLang } from '../context/LanguageContext';
 import { showGlobalToast } from './toast';
+import {
+  AUDIO_OVERCLOCK_DEFAULT_MAX,
+  VOLUME_NORMAL_MAX,
+  clampAudioOverclockPercent,
+  setAudioOverclockConfig,
+} from './sound';
 
 const STORAGE_KEY_DEV_UNLOCKED = 'clsend_local_dev_mode_unlocked_v1';
 const STORAGE_KEY_DEV_SETTINGS = 'clsend_local_dev_settings_v1';
@@ -13,6 +19,8 @@ export interface LocalDevSettings {
   reduceMotion: boolean;
   layoutOutlines: boolean;
   showDiagnosticsBadge: boolean;
+  audioOverclockEnabled: boolean;
+  audioOverclockMax: number;
 }
 
 const DEFAULT_SETTINGS: LocalDevSettings = {
@@ -21,6 +29,8 @@ const DEFAULT_SETTINGS: LocalDevSettings = {
   reduceMotion: false,
   layoutOutlines: false,
   showDiagnosticsBadge: false,
+  audioOverclockEnabled: false,
+  audioOverclockMax: AUDIO_OVERCLOCK_DEFAULT_MAX,
 };
 
 export function isLocalDevModeUnlocked(): boolean {
@@ -45,6 +55,11 @@ export function getLocalDevSettings(): LocalDevSettings {
       reduceMotion: Boolean(parsed?.reduceMotion),
       layoutOutlines: Boolean(parsed?.layoutOutlines),
       showDiagnosticsBadge: Boolean(parsed?.showDiagnosticsBadge),
+      audioOverclockEnabled: Boolean(parsed?.audioOverclockEnabled),
+      audioOverclockMax: clampAudioOverclockPercent(
+        parsed?.audioOverclockMax,
+        AUDIO_OVERCLOCK_DEFAULT_MAX
+      ),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -68,8 +83,13 @@ export function applyLocalDevDomEffects(
   unlocked: boolean,
   settings: LocalDevSettings
 ): void {
-  if (typeof document === 'undefined') return;
   const active = isDevAccount || unlocked;
+  setAudioOverclockConfig({
+    enabled: active && settings.audioOverclockEnabled,
+    maxPercent: settings.audioOverclockMax,
+  });
+
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
 
   root.classList.toggle('clsend-reduce-motion', active && settings.reduceMotion);
@@ -107,6 +127,7 @@ export function lockLocalDevMode(): void {
         layoutOutlines: false,
         verboseConsoleLogs: false,
         showDiagnosticsBadge: false,
+        audioOverclockEnabled: false,
       })
     );
   } catch {}
@@ -115,10 +136,19 @@ export function lockLocalDevMode(): void {
 }
 
 export function updateLocalDevSettings(patch: Partial<LocalDevSettings>): LocalDevSettings {
+  const current = getLocalDevSettings();
   const next: LocalDevSettings = {
-    ...getLocalDevSettings(),
+    ...current,
     ...patch,
+    audioOverclockMax: clampAudioOverclockPercent(
+      patch.audioOverclockMax !== undefined ? patch.audioOverclockMax : current.audioOverclockMax,
+      AUDIO_OVERCLOCK_DEFAULT_MAX
+    ),
   };
+  setAudioOverclockConfig({
+    enabled: next.audioOverclockEnabled,
+    maxPercent: next.audioOverclockMax,
+  });
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_KEY_DEV_SETTINGS, JSON.stringify(next));
@@ -170,11 +200,17 @@ export function useLocalDevMode(isDevAccount: boolean) {
 
   const canAccessDevTab = isDevAccount || unlocked;
   const isDebugLogActive = resolveDebugLogActive(isDevAccount, unlocked, settings);
+  const audioOverclockActive = canAccessDevTab && Boolean(settings.audioOverclockEnabled);
+  const maxSoundVolume = audioOverclockActive
+    ? clampAudioOverclockPercent(settings.audioOverclockMax, AUDIO_OVERCLOCK_DEFAULT_MAX)
+    : VOLUME_NORMAL_MAX;
 
   return {
     unlocked,
     canAccessDevTab,
     isDebugLogActive,
+    audioOverclockActive,
+    maxSoundVolume,
     settings,
     updateSettings: updateLocalDevSettings,
     unlock: unlockLocalDevMode,

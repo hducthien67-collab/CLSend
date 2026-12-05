@@ -1,6 +1,161 @@
 // Web Audio API synthesized sounds (no external files needed)
+export const VOLUME_STEP_SIZE = 5;
+export const VOLUME_NORMAL_MAX = 100;
+export const AUDIO_OVERCLOCK_MIN = 500;
+export const AUDIO_OVERCLOCK_MAX = 1000;
+export const AUDIO_OVERCLOCK_DEFAULT_MAX = 500;
+
+export const VOLUME_STEP_NOTCHES = [
+  0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50,
+  55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+] as const;
+export const VOLUME_QUICK_NOTCHES = [0, 25, 50, 75, 100] as const;
+
+export interface AudioOverclockConfig {
+  enabled: boolean;
+  maxPercent: number; // 500..1000
+}
+
+export interface SoundVolumeSettings {
+  master: number; // 0..maxVolume (scales all categories independently of their slider positions)
+  transfer: number; // 0..maxVolume (snapped to steps of 5)
+  chat: number;
+  click: number;
+  alert: number;
+}
+
+export function clampAudioOverclockPercent(value: unknown, fallback = AUDIO_OVERCLOCK_DEFAULT_MAX): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.max(AUDIO_OVERCLOCK_MIN, Math.min(AUDIO_OVERCLOCK_MAX, num)));
+}
+
+function readInitialAudioOverclock(): AudioOverclockConfig {
+  if (typeof window === 'undefined') {
+    return { enabled: false, maxPercent: AUDIO_OVERCLOCK_DEFAULT_MAX };
+  }
+  try {
+    const raw = localStorage.getItem('clsend_local_dev_settings_v1');
+    if (!raw) return { enabled: false, maxPercent: AUDIO_OVERCLOCK_DEFAULT_MAX };
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: Boolean(parsed?.audioOverclockEnabled),
+      maxPercent: clampAudioOverclockPercent(parsed?.audioOverclockMax, AUDIO_OVERCLOCK_DEFAULT_MAX),
+    };
+  } catch {
+    return { enabled: false, maxPercent: AUDIO_OVERCLOCK_DEFAULT_MAX };
+  }
+}
+
+let audioOverclockConfig: AudioOverclockConfig = readInitialAudioOverclock();
+
+export function getAudioOverclockConfig(): AudioOverclockConfig {
+  return { ...audioOverclockConfig };
+}
+
+export function getMaxSoundVolume(override?: AudioOverclockConfig): number {
+  const cfg = override || audioOverclockConfig;
+  return cfg.enabled ? clampAudioOverclockPercent(cfg.maxPercent, AUDIO_OVERCLOCK_DEFAULT_MAX) : VOLUME_NORMAL_MAX;
+}
+
+export function snapVolumeStep(value: unknown, fallback = 100, maxVolume?: number): number {
+  const effectiveMax =
+    typeof maxVolume === 'number' && Number.isFinite(maxVolume)
+      ? Math.max(VOLUME_NORMAL_MAX, maxVolume)
+      : getMaxSoundVolume();
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const clamped = Math.max(0, Math.min(effectiveMax, num));
+  if (effectiveMax % VOLUME_STEP_SIZE !== 0 && clamped >= effectiveMax - VOLUME_STEP_SIZE / 2) {
+    return effectiveMax;
+  }
+  return Math.min(effectiveMax, Math.round(clamped / VOLUME_STEP_SIZE) * VOLUME_STEP_SIZE);
+}
+
+export function getVolumeTrackTicks(maxVolume: number): number[] {
+  const safeMax = Math.max(VOLUME_NORMAL_MAX, Math.round(maxVolume));
+  if (safeMax <= VOLUME_NORMAL_MAX) {
+    return [...VOLUME_STEP_NOTCHES];
+  }
+  const ticks: number[] = [];
+  const segments = 20;
+  for (let i = 0; i <= segments; i++) {
+    ticks.push(Math.round((i / segments) * safeMax));
+  }
+  return ticks;
+}
+
+export function getVolumeQuickNotches(maxVolume: number): number[] {
+  const safeMax = Math.max(VOLUME_NORMAL_MAX, Math.round(maxVolume));
+  if (safeMax <= VOLUME_NORMAL_MAX) {
+    return [...VOLUME_QUICK_NOTCHES];
+  }
+  const span = safeMax - 100;
+  const rawMid1 = 100 + span * 0.33;
+  const rawMid2 = 100 + span * 0.67;
+  const mid1 = Math.round(rawMid1 / 25) * 25;
+  const mid2 = Math.round(rawMid2 / 25) * 25;
+  const rawList = [0, 100, mid1, mid2, safeMax];
+  const unique: number[] = [];
+  for (const n of rawList) {
+    if (n >= 0 && n <= safeMax && !unique.includes(n)) {
+      unique.push(n);
+    }
+  }
+  return unique.sort((a, b) => a - b);
+}
+
+function readInitialSoundState(): { enabled: boolean; volumes: SoundVolumeSettings } {
+  const maxVol = getMaxSoundVolume();
+  const defaults: SoundVolumeSettings = {
+    master: 100,
+    transfer: 100,
+    chat: 100,
+    click: 100,
+    alert: 100,
+  };
+  if (typeof window === 'undefined') return { enabled: true, volumes: defaults };
+  try {
+    const raw = localStorage.getItem('cloudsend_settings');
+    if (!raw) return { enabled: true, volumes: defaults };
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: parsed?.soundEnabled !== false,
+      volumes: {
+        master: snapVolumeStep(parsed?.masterSoundVolume, 100, maxVol),
+        transfer: snapVolumeStep(parsed?.transferSoundVolume, 100, maxVol),
+        chat: snapVolumeStep(parsed?.chatSoundVolume, 100, maxVol),
+        click: snapVolumeStep(parsed?.clickSoundVolume, 100, maxVol),
+        alert: snapVolumeStep(parsed?.alertSoundVolume, 100, maxVol),
+      },
+    };
+  } catch {
+    return { enabled: true, volumes: defaults };
+  }
+}
+
+const initialSoundState = readInitialSoundState();
 let audioCtx: AudioContext | null = null;
-let soundEffectsEnabled = true;
+let limiterNode: DynamicsCompressorNode | null = null;
+let soundEffectsEnabled = initialSoundState.enabled;
+let soundVolumes: SoundVolumeSettings = initialSoundState.volumes;
+
+export function setAudioOverclockConfig(next: Partial<AudioOverclockConfig>) {
+  audioOverclockConfig = {
+    enabled: next.enabled !== undefined ? Boolean(next.enabled) : audioOverclockConfig.enabled,
+    maxPercent:
+      next.maxPercent !== undefined
+        ? clampAudioOverclockPercent(next.maxPercent, audioOverclockConfig.maxPercent)
+        : audioOverclockConfig.maxPercent,
+  };
+  const maxVol = getMaxSoundVolume();
+  soundVolumes = {
+    master: snapVolumeStep(Math.min(soundVolumes.master, maxVol), 100, maxVol),
+    transfer: snapVolumeStep(Math.min(soundVolumes.transfer, maxVol), 100, maxVol),
+    chat: snapVolumeStep(Math.min(soundVolumes.chat, maxVol), 100, maxVol),
+    click: snapVolumeStep(Math.min(soundVolumes.click, maxVol), 100, maxVol),
+    alert: snapVolumeStep(Math.min(soundVolumes.alert, maxVol), 100, maxVol),
+  };
+}
 
 export function setSoundEffectsEnabled(enabled: boolean) {
   soundEffectsEnabled = Boolean(enabled);
@@ -8,6 +163,34 @@ export function setSoundEffectsEnabled(enabled: boolean) {
 
 export function isSoundEffectsEnabled(): boolean {
   return soundEffectsEnabled;
+}
+
+export function setSoundVolumes(next: Partial<SoundVolumeSettings>) {
+  const maxVol = getMaxSoundVolume();
+  soundVolumes = {
+    master: next.master !== undefined ? snapVolumeStep(next.master, soundVolumes.master, maxVol) : soundVolumes.master,
+    transfer: next.transfer !== undefined ? snapVolumeStep(next.transfer, soundVolumes.transfer, maxVol) : soundVolumes.transfer,
+    chat: next.chat !== undefined ? snapVolumeStep(next.chat, soundVolumes.chat, maxVol) : soundVolumes.chat,
+    click: next.click !== undefined ? snapVolumeStep(next.click, soundVolumes.click, maxVol) : soundVolumes.click,
+    alert: next.alert !== undefined ? snapVolumeStep(next.alert, soundVolumes.alert, maxVol) : soundVolumes.alert,
+  };
+}
+
+export function getSoundVolumes(): SoundVolumeSettings {
+  return { ...soundVolumes };
+}
+
+function getMasterMultiplier(): number {
+  const maxMult = getMaxSoundVolume() / 100;
+  return Math.max(0, Math.min(maxMult, soundVolumes.master / 100));
+}
+
+function getCategoryMultiplier(category: Exclude<keyof SoundVolumeSettings, 'master'>, overridePercent?: number): number {
+  const maxMult = getMaxSoundVolume() / 100;
+  const masterMult = getMasterMultiplier();
+  const catPct = overridePercent !== undefined ? overridePercent : soundVolumes[category];
+  const catMult = Math.max(0, Math.min(maxMult, catPct / 100));
+  return masterMult * catMult;
 }
 
 function getAudioContext(): AudioContext | null {
@@ -26,15 +209,70 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+function getOutputNode(ctx: AudioContext, mult: number): AudioNode {
+  if (mult <= 1) return ctx.destination;
+  if (!limiterNode || limiterNode.context !== ctx) {
+    limiterNode = ctx.createDynamicsCompressor();
+    limiterNode.threshold.setValueAtTime(-1.5, ctx.currentTime);
+    limiterNode.knee.setValueAtTime(4, ctx.currentTime);
+    limiterNode.ratio.setValueAtTime(16, ctx.currentTime);
+    limiterNode.attack.setValueAtTime(0.001, ctx.currentTime);
+    limiterNode.release.setValueAtTime(0.08, ctx.currentTime);
+    limiterNode.connect(ctx.destination);
+  }
+  return limiterNode;
+}
+
 let lastSendSoundTime = 0;
 let lastReceiveSoundTime = 0;
 let lastClickSoundTime = 0;
 let lastDeleteSoundTime = 0;
 
-export function playClickSound(force = false) {
+export function playMasterVolumePreview(volumePercent: number) {
+  const maxMult = getMaxSoundVolume() / 100;
+  const mult = Math.max(0, Math.min(maxMult, volumePercent / 100));
+  if (mult <= 0) return;
+
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const out = getOutputNode(ctx, mult);
+    const now = ctx.currentTime;
+
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(587.33, now); // D5
+    gain1.gain.setValueAtTime(Math.max(0.002, 0.08 * mult), now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc1.connect(gain1);
+    gain1.connect(out);
+    osc1.start(now);
+    osc1.stop(now + 0.13);
+
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(880.0, now + 0.065); // A5
+    gain2.gain.setValueAtTime(0.001, now);
+    gain2.gain.setValueAtTime(Math.max(0.002, 0.095 * mult), now + 0.065);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc2.connect(gain2);
+    gain2.connect(out);
+    osc2.start(now + 0.065);
+    osc2.stop(now + 0.29);
+  } catch {
+    // Ignore
+  }
+}
+
+export function playClickSound(force = false, volumeOverride?: number) {
   if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('click', volumeOverride);
+  if (mult <= 0) return;
+
   const nowMs = Date.now();
-  if (nowMs - lastClickSoundTime < 45) return;
+  if (!force && nowMs - lastClickSoundTime < 45) return;
   lastClickSoundTime = nowMs;
 
   try {
@@ -42,29 +280,32 @@ export function playClickSound(force = false) {
     if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'sine';
+    osc.type = 'triangle';
 
     const now = ctx.currentTime;
-    osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.022);
+    osc.frequency.setValueAtTime(1080, now);
+    osc.frequency.exponentialRampToValueAtTime(460, now + 0.036);
 
-    gain.gain.setValueAtTime(0.024, now);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.024);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.14 * mult), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.044);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
-    osc.stop(now + 0.026);
+    osc.stop(now + 0.046);
   } catch {
     // Graceful fallback if audio is blocked before first user gesture
   }
 }
 
-export function playSendSound() {
-  if (!soundEffectsEnabled) return;
+export function playSendSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('transfer', volumeOverride);
+  if (mult <= 0) return;
+
   const nowMs = Date.now();
-  if (nowMs - lastSendSoundTime < 180) return;
+  if (!force && nowMs - lastSendSoundTime < 180) return;
   lastSendSoundTime = nowMs;
 
   try {
@@ -79,11 +320,11 @@ export function playSendSound() {
     osc.frequency.setValueAtTime(587.33, now); // D5
     osc.frequency.exponentialRampToValueAtTime(932.33, now + 0.11); // A#5
 
-    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.08 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.22);
@@ -92,10 +333,13 @@ export function playSendSound() {
   }
 }
 
-export function playChatSendSound() {
-  if (!soundEffectsEnabled) return;
+export function playChatSendSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('chat', volumeOverride);
+  if (mult <= 0) return;
+
   const nowMs = Date.now();
-  if (nowMs - lastSendSoundTime < 120) return;
+  if (!force && nowMs - lastSendSoundTime < 120) return;
   lastSendSoundTime = nowMs;
 
   try {
@@ -110,11 +354,11 @@ export function playChatSendSound() {
     osc.frequency.setValueAtTime(523.25, now); // C5
     osc.frequency.exponentialRampToValueAtTime(987.77, now + 0.09); // B5
 
-    gain.gain.setValueAtTime(0.065, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.075 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.17);
@@ -123,10 +367,13 @@ export function playChatSendSound() {
   }
 }
 
-export function playChatReceiveSound() {
-  if (!soundEffectsEnabled) return;
+export function playChatReceiveSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('chat', volumeOverride);
+  if (mult <= 0) return;
+
   const nowMs = Date.now();
-  if (nowMs - lastReceiveSoundTime < 180) return;
+  if (!force && nowMs - lastReceiveSoundTime < 180) return;
   lastReceiveSoundTime = nowMs;
 
   try {
@@ -139,10 +386,10 @@ export function playChatReceiveSound() {
     const gain1 = ctx.createGain();
     osc1.type = 'sine';
     osc1.frequency.setValueAtTime(659.25, now); // E5
-    gain1.gain.setValueAtTime(0.07, now);
+    gain1.gain.setValueAtTime(Math.max(0.002, 0.075 * mult), now);
     gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     osc1.connect(gain1);
-    gain1.connect(ctx.destination);
+    gain1.connect(getOutputNode(ctx, mult));
     osc1.start(now);
     osc1.stop(now + 0.15);
 
@@ -151,10 +398,10 @@ export function playChatReceiveSound() {
     osc2.type = 'sine';
     osc2.frequency.setValueAtTime(880.0, now + 0.065); // A5
     gain2.gain.setValueAtTime(0.001, now);
-    gain2.gain.setValueAtTime(0.08, now + 0.065);
+    gain2.gain.setValueAtTime(Math.max(0.002, 0.085 * mult), now + 0.065);
     gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
     osc2.connect(gain2);
-    gain2.connect(ctx.destination);
+    gain2.connect(getOutputNode(ctx, mult));
     osc2.start(now + 0.065);
     osc2.stop(now + 0.29);
   } catch {
@@ -162,8 +409,11 @@ export function playChatReceiveSound() {
   }
 }
 
-export function playReceiveSound(force = false) {
+export function playReceiveSound(force = false, volumeOverride?: number) {
   if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('transfer', volumeOverride);
+  if (mult <= 0) return;
+
   const nowMs = Date.now();
   if (!force && nowMs - lastReceiveSoundTime < 320) return;
   lastReceiveSoundTime = nowMs;
@@ -180,11 +430,11 @@ export function playReceiveSound(force = false) {
     osc.frequency.setValueAtTime(659.25, now); // E5
     osc.frequency.setValueAtTime(783.99, now + 0.08); // G5
 
-    gain.gain.setValueAtTime(0.085, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.095 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.31);
@@ -193,10 +443,13 @@ export function playReceiveSound(force = false) {
   }
 }
 
-export function playDeleteSound() {
-  if (!soundEffectsEnabled) return;
+export function playDeleteSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('click', volumeOverride);
+  if (mult <= 0) return;
+
   const nowMs = Date.now();
-  if (nowMs - lastDeleteSoundTime < 110) return;
+  if (!force && nowMs - lastDeleteSoundTime < 110) return;
   lastDeleteSoundTime = nowMs;
 
   try {
@@ -211,11 +464,11 @@ export function playDeleteSound() {
     osc.frequency.setValueAtTime(420, now);
     osc.frequency.exponentialRampToValueAtTime(145, now + 0.14);
 
-    gain.gain.setValueAtTime(0.065, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.075 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.17);
@@ -224,8 +477,11 @@ export function playDeleteSound() {
   }
 }
 
-export function playPopSound() {
-  if (!soundEffectsEnabled) return;
+export function playPopSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('click', volumeOverride);
+  if (mult <= 0) return;
+
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -237,11 +493,11 @@ export function playPopSound() {
     osc.frequency.setValueAtTime(440, now);
     osc.frequency.exponentialRampToValueAtTime(880, now + 0.05);
 
-    gain.gain.setValueAtTime(0.05, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.055 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.1);
@@ -250,8 +506,11 @@ export function playPopSound() {
   }
 }
 
-export function playDestructSound() {
-  if (!soundEffectsEnabled) return;
+export function playDestructSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('alert', volumeOverride);
+  if (mult <= 0) return;
+
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -263,11 +522,11 @@ export function playDestructSound() {
     osc.frequency.setValueAtTime(320, now);
     osc.frequency.exponentialRampToValueAtTime(80, now + 0.22);
 
-    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.08 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.26);
@@ -276,8 +535,11 @@ export function playDestructSound() {
   }
 }
 
-export function playShieldAlertSound() {
-  if (!soundEffectsEnabled) return;
+export function playShieldAlertSound(force = false, volumeOverride?: number) {
+  if (!force && !soundEffectsEnabled) return;
+  const mult = getCategoryMultiplier('alert', volumeOverride);
+  if (mult <= 0) return;
+
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -289,11 +551,11 @@ export function playShieldAlertSound() {
     osc.frequency.setValueAtTime(440, now);
     osc.frequency.setValueAtTime(330, now + 0.08);
 
-    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.setValueAtTime(Math.max(0.002, 0.085 * mult), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx, mult));
 
     osc.start(now);
     osc.stop(now + 0.21);

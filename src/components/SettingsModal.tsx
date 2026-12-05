@@ -9,6 +9,7 @@ import {
   Palette, 
   RefreshCw, 
   Bell,
+  BellRing,
   Code2,
   Trophy,
   Bug,
@@ -40,7 +41,9 @@ import {
   StudioSectionFilter,
 } from './settings/ProfileAppearanceStudio';
 import { SecuritySettingsTab } from './settings/SecuritySettingsTab';
+import { NotificationsSoundSettingsTab } from './settings/NotificationsSoundSettingsTab';
 import { AccountSwitcherModal } from './auth/AccountSwitcherModal';
+import { snapVolumeStep } from '../utils/sound';
 
 import { pushPageRoute } from '../utils/urlRoute';
 
@@ -60,7 +63,7 @@ interface SettingsModalProps {
   forceMobileLayout?: boolean;
 }
 
-type SettingsTab = 'account' | 'profile_appearance' | 'notifications' | 'achievements' | 'developer';
+type SettingsTab = 'account' | 'profile_appearance' | 'alerts_sound' | 'notifications' | 'achievements' | 'developer';
 
 function normalizeDesktopSettingsTab(raw?: string): SettingsTab {
   if (
@@ -70,6 +73,14 @@ function normalizeDesktopSettingsTab(raw?: string): SettingsTab {
     raw === 'appearance'
   ) {
     return 'profile_appearance';
+  }
+  if (
+    raw === 'alerts_sound' ||
+    raw === 'notifications-sound' ||
+    raw === 'notifications_sound' ||
+    raw === 'sound'
+  ) {
+    return 'alerts_sound';
   }
   if (raw === 'notifications' || raw === 'security' || raw === 'sessions') return 'notifications';
   if (raw === 'achievements') return 'achievements';
@@ -141,7 +152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const isDev = isDevUser(currentUser?.email);
   const { unlocked100Count, achievementLevel } = useAchievements();
-  const { canAccessDevTab } = useLocalDevMode(isDev);
+  const { canAccessDevTab, audioOverclockActive, maxSoundVolume } = useLocalDevMode(isDev);
   const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
 
   const prevTabBeforeStudioRef = useRef<SettingsTab>('account');
@@ -152,6 +163,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const getTabSegment = (tab: SettingsTab) =>
     tab === 'notifications'
       ? 'security'
+      : tab === 'alerts_sound'
+      ? 'notifications-sound'
       : tab === 'profile_appearance'
       ? 'profile-appearance'
       : tab;
@@ -212,6 +225,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [deviceName, setDeviceName] = useState(settings.deviceName);
   const [autoAccept, setAutoAccept] = useState(settings.autoAccept);
   const [soundEnabled, setSoundEnabled] = useState(settings.soundEnabled);
+  const [notifyFileTransfer, setNotifyFileTransfer] = useState(settings.notifyFileTransfer ?? true);
+  const [notifyChatMessages, setNotifyChatMessages] = useState(settings.notifyChatMessages ?? true);
+  const [notifyWebAlerts, setNotifyWebAlerts] = useState(settings.notifyWebAlerts ?? true);
+  const [masterSoundVolume, setMasterSoundVolume] = useState(() => snapVolumeStep(settings.masterSoundVolume, 100));
+  const [transferSoundVolume, setTransferSoundVolume] = useState(() => snapVolumeStep(settings.transferSoundVolume, 100));
+  const [chatSoundVolume, setChatSoundVolume] = useState(() => snapVolumeStep(settings.chatSoundVolume, 100));
+  const [clickSoundVolume, setClickSoundVolume] = useState(() => snapVolumeStep(settings.clickSoundVolume, 100));
+  const [alertSoundVolume, setAlertSoundVolume] = useState(() => snapVolumeStep(settings.alertSoundVolume, 100));
   const [desktopNotifPermission, setDesktopNotifPermission] = useState<DesktopNotificationPermissionState>(() =>
     getDesktopNotificationPermission()
   );
@@ -231,6 +252,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       window.removeEventListener('focus', syncDesktopNotif);
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') return;
+    const wasAlreadyModalOpen = document.body.classList.contains('modal-open');
+    document.body.classList.add('modal-open');
+    return () => {
+      if (!wasAlreadyModalOpen) {
+        document.body.classList.remove('modal-open');
+      }
+    };
+  }, [isOpen]);
+
+  // Clamp volumes down ONLY if the overclock ceiling was turned off or lowered below current slider levels
+  useEffect(() => {
+    const patch: Record<string, number> = {};
+    if (masterSoundVolume > maxSoundVolume) {
+      const clamped = snapVolumeStep(maxSoundVolume, 100, maxSoundVolume);
+      setMasterSoundVolume(clamped);
+      patch.masterSoundVolume = clamped;
+    }
+    if (transferSoundVolume > maxSoundVolume) {
+      const clamped = snapVolumeStep(maxSoundVolume, 100, maxSoundVolume);
+      setTransferSoundVolume(clamped);
+      patch.transferSoundVolume = clamped;
+    }
+    if (chatSoundVolume > maxSoundVolume) {
+      const clamped = snapVolumeStep(maxSoundVolume, 100, maxSoundVolume);
+      setChatSoundVolume(clamped);
+      patch.chatSoundVolume = clamped;
+    }
+    if (clickSoundVolume > maxSoundVolume) {
+      const clamped = snapVolumeStep(maxSoundVolume, 100, maxSoundVolume);
+      setClickSoundVolume(clamped);
+      patch.clickSoundVolume = clamped;
+    }
+    if (alertSoundVolume > maxSoundVolume) {
+      const clamped = snapVolumeStep(maxSoundVolume, 100, maxSoundVolume);
+      setAlertSoundVolume(clamped);
+      patch.alertSoundVolume = clamped;
+    }
+    if (Object.keys(patch).length > 0) {
+      void updateSettings(patch);
+    }
+  }, [maxSoundVolume]);
   
   // Profile Form States
   const [avatarColor, setAvatarColor] = useState(settings.avatarColor);
@@ -337,6 +402,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAvatarColor(settings.avatarColor);
       setAutoAccept(settings.autoAccept);
       setSoundEnabled(settings.soundEnabled);
+      setNotifyFileTransfer(settings.notifyFileTransfer ?? true);
+      setNotifyChatMessages(settings.notifyChatMessages ?? true);
+      setNotifyWebAlerts(settings.notifyWebAlerts ?? true);
+      setMasterSoundVolume(snapVolumeStep(settings.masterSoundVolume, 100, maxSoundVolume));
+      setTransferSoundVolume(snapVolumeStep(settings.transferSoundVolume, 100, maxSoundVolume));
+      setChatSoundVolume(snapVolumeStep(settings.chatSoundVolume, 100, maxSoundVolume));
+      setClickSoundVolume(snapVolumeStep(settings.clickSoundVolume, 100, maxSoundVolume));
+      setAlertSoundVolume(snapVolumeStep(settings.alertSoundVolume, 100, maxSoundVolume));
       setCustomBadgeText(settings.customBadgeText || pick('Thành viên ClSend', 'ClSend Member', 'ClSend 成员'));
       setCustomBio(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed file transfer.', '随时准备高速收发文件。'));
       setCustomAvatarUrl(settings.customAvatarUrl);
@@ -499,6 +572,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       avatarColor,
       autoAccept,
       soundEnabled,
+      notifyFileTransfer,
+      notifyChatMessages,
+      notifyWebAlerts,
+      masterSoundVolume,
+      transferSoundVolume,
+      chatSoundVolume,
+      clickSoundVolume,
+      alertSoundVolume,
       customBadgeText: customBadgeText.trim(),
       customBio: customBio.trim(),
       customAvatarUrl,
@@ -773,7 +854,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/90 animate-in fade-in duration-200"
       onDragEnter={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -801,7 +882,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div 
         id="settings-modal-card"
         data-modal-drop-boundary="true"
-        className={`clsend-modal-enter relative w-full ${activeTab === 'achievements' ? 'max-w-6xl' : 'max-w-5xl'} h-[86vh] min-h-[480px] md:min-h-[620px] max-h-[90vh] bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 flex flex-col md:flex-row overflow-hidden z-10`}
+        className={`clsend-modal-enter relative w-full ${
+          activeTab === 'achievements' || (activeTab === 'alerts_sound' && audioOverclockActive)
+            ? 'max-w-6xl'
+            : 'max-w-5xl'
+        } h-[86vh] min-h-[480px] md:min-h-[620px] max-h-[90vh] bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 flex flex-col md:flex-row overflow-hidden z-10`}
       >
         
         {/* NÚT THOÁT Ở TRÊN GÓC PHẢI */}
@@ -862,6 +947,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <Palette className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span className="truncate">{pick('Hồ sơ & Giao diện', 'Profile & Appearance', '个人资料与外观')}</span>
                 </div>
+              </button>
+
+              <button
+                id="settings-tab-alerts-sound"
+                type="button"
+                onClick={() => handleSelectSettingsTab('alerts_sound')}
+                className={`clsend-nav-item w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
+                  activeTab === 'alerts_sound'
+                    ? 'bg-emerald-600 text-white shadow-sm font-bold'
+                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                }`}
+              >
+                <BellRing className={`w-4 h-4 shrink-0 ${activeTab === 'alerts_sound' ? 'text-white' : 'text-emerald-400'}`} />
+                <span className="truncate">{pick('Thông báo và âm thanh', 'Notifications & Sound', '通知与声音')}</span>
               </button>
 
               <button
@@ -1015,6 +1114,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               isMessageLangExpanded={isMessageLangExpanded}
               onToggleMessageLangExpanded={() => setIsMessageLangExpanded((prev) => !prev)}
               t={t}
+              pick={pick}
+            />
+          )}
+
+          {/* TAB 1B: THÔNG BÁO VÀ ÂM THANH */}
+          {activeTab === 'alerts_sound' && (
+            <NotificationsSoundSettingsTab
+              notifyFileTransfer={notifyFileTransfer}
+              onChangeNotifyFileTransfer={(val) => {
+                setNotifyFileTransfer(val);
+                void updateSettings({ notifyFileTransfer: val });
+              }}
+              notifyChatMessages={notifyChatMessages}
+              onChangeNotifyChatMessages={(val) => {
+                setNotifyChatMessages(val);
+                void updateSettings({ notifyChatMessages: val });
+              }}
+              notifyWebAlerts={notifyWebAlerts}
+              onChangeNotifyWebAlerts={(val) => {
+                setNotifyWebAlerts(val);
+                void updateSettings({ notifyWebAlerts: val });
+              }}
+              soundEnabled={soundEnabled}
+              onChangeSoundEnabled={(val) => {
+                setSoundEnabled(val);
+                void updateSettings({ soundEnabled: val });
+              }}
+              masterSoundVolume={masterSoundVolume}
+              onChangeMasterSoundVolume={(val) => {
+                setMasterSoundVolume(val);
+                void updateSettings({ masterSoundVolume: val });
+              }}
+              transferSoundVolume={transferSoundVolume}
+              onChangeTransferSoundVolume={(val) => {
+                setTransferSoundVolume(val);
+                void updateSettings({ transferSoundVolume: val });
+              }}
+              chatSoundVolume={chatSoundVolume}
+              onChangeChatSoundVolume={(val) => {
+                setChatSoundVolume(val);
+                void updateSettings({ chatSoundVolume: val });
+              }}
+              clickSoundVolume={clickSoundVolume}
+              onChangeClickSoundVolume={(val) => {
+                setClickSoundVolume(val);
+                void updateSettings({ clickSoundVolume: val });
+              }}
+              alertSoundVolume={alertSoundVolume}
+              onChangeAlertSoundVolume={(val) => {
+                setAlertSoundVolume(val);
+                void updateSettings({ alertSoundVolume: val });
+              }}
+              maxSoundVolume={maxSoundVolume}
+              audioOverclockEnabled={audioOverclockActive}
+              desktopNotifPermission={desktopNotifPermission}
+              setDesktopNotifPermission={setDesktopNotifPermission}
+              desktopNotifEnabled={desktopNotifEnabled}
+              setDesktopNotifEnabled={setDesktopNotifEnabled}
+              onResetDefaults={() => {
+                setNotifyFileTransfer(true);
+                setNotifyChatMessages(true);
+                setNotifyWebAlerts(true);
+                setSoundEnabled(true);
+                setMasterSoundVolume(100);
+                setTransferSoundVolume(100);
+                setChatSoundVolume(100);
+                setClickSoundVolume(100);
+                setAlertSoundVolume(100);
+                void updateSettings({
+                  notifyFileTransfer: true,
+                  notifyChatMessages: true,
+                  notifyWebAlerts: true,
+                  soundEnabled: true,
+                  masterSoundVolume: 100,
+                  transferSoundVolume: 100,
+                  chatSoundVolume: 100,
+                  clickSoundVolume: 100,
+                  alertSoundVolume: 100,
+                });
+              }}
               pick={pick}
             />
           )}

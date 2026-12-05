@@ -100,6 +100,7 @@ import {
   type FriendshipSnapshotState,
 } from '../../utils/friends';
 import { triggerIncomingChatMessageNotification } from '../../utils/tabNotification';
+import { isChatMessageNotificationEnabled } from '../../utils/notificationPrefs';
 import {
   sendDesktopMessageNotification,
   requestNotificationPermission,
@@ -996,7 +997,11 @@ export const MobileChatView: React.FC = () => {
             if (soundEnabledRef.current) {
               playChatReceiveSound();
             }
-            if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
+            if (
+              typeof document !== 'undefined' &&
+              (document.hidden || !document.hasFocus()) &&
+              isChatMessageNotificationEnabled()
+            ) {
               triggerIncomingChatMessageNotification(externalCount);
               if (latestExternalMsg) {
                 const extMsg = latestExternalMsg as ChatMessage;

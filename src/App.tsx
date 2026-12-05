@@ -47,7 +47,8 @@ import {
   ShieldAlert, 
 } from 'lucide-react';
 import { isDevUser } from './utils/devModeration';
-import { playReceiveSound, playChatReceiveSound, setSoundEffectsEnabled } from './utils/sound';
+import { playReceiveSound, playChatReceiveSound, setSoundEffectsEnabled, setSoundVolumes } from './utils/sound';
+import { setNotificationPreferences } from './utils/notificationPrefs';
 import { formatFileSize, isSmartTv } from './utils/device';
 import { autoCalibrateAndApplyDpi } from './utils/dpi';
 import { setTabNotificationBadge, registerUnreadCountListener } from './utils/tabNotification';
@@ -471,7 +472,9 @@ function MainApp() {
       }, type === 'error' ? 4800 : 3200);
     });
     const unregisterDownload = registerDownloadToast((msg) => {
-      showGlobalToast(msg.text, msg.type);
+      showGlobalToast(msg.text, msg.type, {
+        category: msg.type === 'error' ? 'alert' : 'transfer',
+      });
     });
     return () => {
       unregister();
@@ -564,10 +567,32 @@ function MainApp() {
 
   const [incomingTransferNotice, setIncomingTransferNotice] = useState<IncomingTransferNotice | null>(null);
 
-  // Keep global Web Audio sound effects preference synchronized
+  // Keep global Web Audio sound effects, stepped volumes, and notification toggles synchronized
   useEffect(() => {
     setSoundEffectsEnabled(settings?.soundEnabled ?? true);
-  }, [settings?.soundEnabled]);
+    setSoundVolumes({
+      master: settings?.masterSoundVolume ?? 100,
+      transfer: settings?.transferSoundVolume ?? 100,
+      chat: settings?.chatSoundVolume ?? 100,
+      click: settings?.clickSoundVolume ?? 100,
+      alert: settings?.alertSoundVolume ?? 100,
+    });
+    setNotificationPreferences({
+      fileTransfer: settings?.notifyFileTransfer ?? true,
+      chatMessages: settings?.notifyChatMessages ?? true,
+      webAlerts: settings?.notifyWebAlerts ?? true,
+    });
+  }, [
+    settings?.soundEnabled,
+    settings?.masterSoundVolume,
+    settings?.transferSoundVolume,
+    settings?.chatSoundVolume,
+    settings?.clickSoundVolume,
+    settings?.alertSoundVolume,
+    settings?.notifyFileTransfer,
+    settings?.notifyChatMessages,
+    settings?.notifyWebAlerts,
+  ]);
 
   // Prevent browser file navigation when dropping onto areas without an active dropzone
   useEffect(() => {
@@ -653,9 +678,13 @@ function MainApp() {
           if (msgTime > (sessionStartTime + 2000) && msg.senderId !== currentUser.uid && msg.senderDevice !== settings?.deviceName) {
             const isViewingChat = activeTabRef.current === 'chat' && !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
             if (!isViewingChat) {
+              const allowChatNotify = settings?.notifyChatMessages !== false;
               setUnreadMessagesCount((prev) => prev + 1);
-              if (settings?.soundEnabled) {
+              if (settings?.soundEnabled && allowChatNotify) {
                 playChatReceiveSound();
+              }
+              if (!allowChatNotify) {
+                return;
               }
 
               const annTransPref = readChatUserPreferences(currentUser.uid).roomTranslationByRoom?.[PUBLIC_ANNOUNCEMENT_ROOM_ID];
@@ -691,6 +720,7 @@ function MainApp() {
               sendDesktopMessageNotification({
                 senderName: senderLabel,
                 text: previewText,
+                category: 'chat',
                 onClick: () => {
                   handleTabChange('chat');
                   setChatNotification(null);
@@ -708,7 +738,7 @@ function MainApp() {
       activeCancelled = true;
       unsubscribe();
     };
-  }, [currentUser, settings?.soundEnabled, currentLang]);
+  }, [currentUser, settings?.soundEnabled, settings?.notifyChatMessages, currentLang]);
 
   // Global Background Listener for Direct Messages & Joined Rooms (triggers OS corner notifications even when on another tab or non-Chat tab)
   useEffect(() => {
@@ -859,9 +889,13 @@ function MainApp() {
 
                 // Always update unread badge & in-app toast if user is on another main tab (Send/Receive/Drive)
                 if (!isViewingChat) {
+                  const allowChatNotify = settings?.notifyChatMessages !== false;
                   setUnreadMessagesCount((prev) => prev + 1);
-                  if (activeTabRef.current !== 'chat' && settings?.soundEnabled) {
+                  if (activeTabRef.current !== 'chat' && settings?.soundEnabled && allowChatNotify) {
                     playChatReceiveSound();
+                  }
+                  if (!allowChatNotify) {
+                    return;
                   }
 
                   const rawText = msg.text ? unwrapSecureBase64Message(msg.text) : '';
@@ -898,6 +932,7 @@ function MainApp() {
                       roomId: room.id,
                       messageId: change.doc.id,
                       isDirect: Boolean(room.isDirect),
+                      category: 'chat',
                       onClick: () => {
                         handleTabChange('chat');
                         setChatNotification(null);
@@ -1525,38 +1560,42 @@ function MainApp() {
 
           if (shouldNotify && activeTabRef.current !== 'receive') {
             notifiedTransfersRef.current.add(docId);
-            if (settings?.soundEnabled) {
-              playReceiveSound();
-            }
-            setIncomingTransferNotice({
-              id: docId,
-              senderName: data.senderName || pick('Người dùng', 'User', '用户'),
-              senderDevice: data.senderDevice || pick('Thiết bị', 'Device', '设备'),
-              fileName: data.fileName,
-              fileSize: data.fileSize,
-              textContent: data.textContent,
-            });
-
-            // Native desktop notification for incoming transfer/message
-            if (data.textContent) {
-              sendDesktopMessageNotification({
+            const allowTransferNotify = settings?.notifyFileTransfer !== false;
+            if (allowTransferNotify) {
+              if (settings?.soundEnabled) {
+                playReceiveSound();
+              }
+              setIncomingTransferNotice({
+                id: docId,
                 senderName: data.senderName || pick('Người dùng', 'User', '用户'),
-                text: data.textContent,
-                onClick: () => {
-                  handleTabChange('receive');
-                  setIncomingTransferNotice(null);
-                }
-              });
-            } else if (data.fileName) {
-              sendDesktopFileNotification({
+                senderDevice: data.senderDevice || pick('Thiết bị', 'Device', '设备'),
                 fileName: data.fileName,
-                fileSize: formatFileSize(data.fileSize || 0),
-                senderName: data.senderName,
-                onClick: () => {
-                  handleTabChange('receive');
-                  setIncomingTransferNotice(null);
-                }
+                fileSize: data.fileSize,
+                textContent: data.textContent,
               });
+
+              // Native desktop notification for incoming transfer/message
+              if (data.textContent) {
+                sendDesktopMessageNotification({
+                  senderName: data.senderName || pick('Người dùng', 'User', '用户'),
+                  text: data.textContent,
+                  category: 'transfer',
+                  onClick: () => {
+                    handleTabChange('receive');
+                    setIncomingTransferNotice(null);
+                  }
+                });
+              } else if (data.fileName) {
+                sendDesktopFileNotification({
+                  fileName: data.fileName,
+                  fileSize: formatFileSize(data.fileSize || 0),
+                  senderName: data.senderName,
+                  onClick: () => {
+                    handleTabChange('receive');
+                    setIncomingTransferNotice(null);
+                  }
+                });
+              }
             }
           } else {
             notifiedTransfersRef.current.add(docId);
@@ -1569,7 +1608,7 @@ function MainApp() {
       console.warn('Pending transfers count notice:', err);
     });
     return () => unsubscribe();
-  }, [currentUser, settings?.soundEnabled]);
+  }, [currentUser, settings?.soundEnabled, settings?.notifyFileTransfer]);
 
   // When user switches to receive tab, clear transfer notification banner
   useEffect(() => {
@@ -1590,19 +1629,23 @@ function MainApp() {
     clsendWebRtcClient.connect(currentUser.uid, devId, displayName, deviceName);
 
     const unsubscribeP2P = clsendWebRtcClient.onFileReceived((item) => {
-      if (settings?.soundEnabled) {
-        playReceiveSound();
+      const allowTransferNotify = settings?.notifyFileTransfer !== false;
+      if (allowTransferNotify) {
+        if (settings?.soundEnabled) {
+          playReceiveSound();
+        }
+        showGlobalToast(
+          pick(
+            '⚡ Đã nhận trực tiếp P2P "{name}" từ {sender}!',
+            '⚡ Received P2P direct "{name}" from {sender}!',
+            '⚡ 已通过 P2P 直传接收来自 {sender} 的 “{name}”！'
+          )
+            .replace('{name}', item.fileName)
+            .replace('{sender}', item.senderName),
+          'success',
+          { category: 'transfer' }
+        );
       }
-      showGlobalToast(
-        pick(
-          '⚡ Đã nhận trực tiếp P2P "{name}" từ {sender}!',
-          '⚡ Received P2P direct "{name}" from {sender}!',
-          '⚡ 已通过 P2P 直传接收来自 {sender} 的 “{name}”！'
-        )
-          .replace('{name}', item.fileName)
-          .replace('{sender}', item.senderName),
-        'success'
-      );
       if (settings?.autoAccept && item.blobUrl) {
         try {
           const a = document.createElement('a');

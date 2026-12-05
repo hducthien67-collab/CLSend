@@ -249,6 +249,14 @@ export interface AppSettings {
   avatarColor: string;
   autoAccept: boolean;
   soundEnabled: boolean;
+  notifyFileTransfer?: boolean;
+  notifyChatMessages?: boolean;
+  notifyWebAlerts?: boolean;
+  masterSoundVolume?: number;
+  transferSoundVolume?: number;
+  chatSoundVolume?: number;
+  clickSoundVolume?: number;
+  alertSoundVolume?: number;
   dpiScaleMode?: DpiScaleMode;
   tvModeEnabled?: boolean;
   tvDpiScale?: number; // Zoom multiplier: 1.0, 1.25, 1.4, 1.5, 1.75, 2.0

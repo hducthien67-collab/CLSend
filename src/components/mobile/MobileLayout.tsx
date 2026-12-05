@@ -36,6 +36,7 @@ interface MobileLayoutProps {
   onResetUnreadChat?: () => void;
   onOpenInstall?: () => void;
   onOpenQuickLogin?: () => void;
+  onSettingsTabChange?: (tabSeg?: string) => void;
 }
 
 export const MobileLayout: React.FC<MobileLayoutProps> = ({
@@ -54,7 +55,8 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
   unreadMessagesCount,
   onResetUnreadChat,
   onOpenInstall,
-  onOpenQuickLogin
+  onOpenQuickLogin,
+  onSettingsTabChange
 }) => {
   const { currentUser } = useAuth();
   const [internalActiveTab, setInternalActiveTab] = useState<'send' | 'receive' | 'chat' | 'drive'>(controlledActiveTab || 'send');
@@ -233,6 +235,7 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
           onOpenAchievementsPage={onOpenAchievementsPage}
           onOpenBugsPage={onOpenBugsPage}
           onOpenQuickLogin={onOpenQuickLogin}
+          onActiveTabChange={onSettingsTabChange}
           basePage={activeTab}
           initialTab={settingsInitialTab}
           forceMobileLayout={true}

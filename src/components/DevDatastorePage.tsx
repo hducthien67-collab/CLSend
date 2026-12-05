@@ -67,9 +67,10 @@ import { DatastoreModals } from './dev-datastore/DatastoreModals';
 
 interface DevDatastorePageProps {
   onBackToApp?: () => void;
+  backLabel?: string;
 }
 
-export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp }) => {
+export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp, backLabel }) => {
   const { currentUser, settings } = useAuth();
   const isCurrentDev = isDevUser(currentUser?.email);
   
@@ -2495,10 +2496,10 @@ export const DevDatastorePage: React.FC<DevDatastorePageProps> = ({ onBackToApp 
             type="button"
             onClick={handleBack}
             className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-750 text-slate-300 hover:text-white border border-slate-700/80 text-xs font-semibold transition-all group shadow-sm active:scale-95"
-            title="Quay lại trang chính CloudSend"
+            title={backLabel || 'Quay lại trang chính CloudSend'}
           >
             <ArrowLeft className="w-4 h-4 text-emerald-400 group-hover:-translate-x-0.5 transition-transform" />
-            <span>Quay lại CloudSend</span>
+            <span>{backLabel || 'Quay lại CloudSend'}</span>
           </button>
 
           <div className="h-4 w-px bg-slate-800 hidden sm:block" />

@@ -245,13 +245,22 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
     return (
       <div
         key={variant}
-        className="rounded-xl bg-slate-950 border border-slate-800/90 py-3 px-2.5 flex flex-col items-center justify-center gap-1.5 text-center"
+        className="rounded-xl bg-slate-950/90 border border-slate-800/90 p-3 flex flex-col items-center justify-center gap-2 text-center"
       >
-        <div className="h-11 flex items-center justify-center">
+        <div
+          className="w-full h-14 rounded-lg border border-slate-800/70 flex items-center justify-center"
+          style={{
+            backgroundImage:
+              'radial-gradient(circle at 1px 1px, rgba(148,163,184,0.16) 1px, transparent 0)',
+            backgroundSize: '10px 10px',
+            backgroundColor: '#0c1220',
+          }}
+        >
           {useUploaded && cursor.customImageUrl ? (
             <img
               src={cursor.customImageUrl}
               alt={label}
+              referrerPolicy="no-referrer"
               style={{
                 width: `${previewPx}px`,
                 height: `${previewPx}px`,
@@ -269,24 +278,27 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
             />
           )}
         </div>
-        <div className="text-[11px] font-bold text-slate-200 leading-tight">{label}</div>
-        <div className="text-[10px] text-slate-500 leading-tight">{subtitle}</div>
+        <div className="space-y-0.5">
+          <div className="text-xs font-semibold text-slate-100 leading-tight">{label}</div>
+          <div className="text-[11px] text-slate-400 leading-tight">{subtitle}</div>
+        </div>
       </div>
     );
   };
 
   const renderProfileCardPreview = () => (
-    <section aria-label={pick('Xem trước hồ sơ', 'Profile preview', '资料预览')} className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold text-slate-300">
-          {pick('Xem trước thẻ hồ sơ', 'Live Profile Card', '实时资料名片预览')}
+    <section aria-label={pick('Xem trước hồ sơ', 'Profile preview', '资料预览')} className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <h3 className="font-semibold text-slate-200">
+          {pick('Xem trước thẻ hồ sơ', 'Live Profile Card', '实时资料名片')}
         </h3>
         <span className="text-[11px] text-slate-400">
-          {pick('Kéo thả hoặc bấm để đổi ảnh', 'Click or drop image to update', '点击或拖放以更换图片')}
+          {pick('Bấm hoặc kéo thả để đổi ảnh', 'Click or drop media to update', '点击或拖放以更换图片')}
         </span>
       </div>
 
-      <div className="w-full bg-[#1e1f22] text-slate-100 rounded-2xl border border-slate-800 overflow-hidden relative">
+      <div className="w-full bg-[#131823] text-slate-100 rounded-2xl border border-slate-800/90 overflow-hidden relative">
+        {/* Tall Cover Banner (lengthened cleanly for Mobile & Desktop preview) */}
         <div
           role="button"
           tabIndex={0}
@@ -325,14 +337,14 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
             }
           }}
           title={pick('Bấm hoặc kéo thả ảnh / GIF để đổi Ảnh Bìa', 'Click or drop image / GIF to update Banner', '点击或拖放图片更换横幅')}
-          className={`h-32 w-full relative overflow-hidden cursor-pointer group z-10 transition-all ${
+          className={`h-44 sm:h-48 w-full relative overflow-hidden cursor-pointer group z-10 transition-all ${
             activeDropZone === 'banner'
               ? 'ring-2 ring-inset ring-sky-400'
               : isDraggingOverSettings && activeDropZone !== 'avatar'
               ? 'ring-2 ring-inset ring-dashed ring-sky-400/60'
               : ''
           }`}
-          style={{ background: 'linear-gradient(120deg, #059669, #0d9488)' }}
+          style={{ background: 'linear-gradient(135deg, #065f46 0%, #0f766e 50%, #1e293b 100%)' }}
         >
           {customBannerUrl && (
             <img
@@ -346,16 +358,17 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
             />
           )}
 
-          <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/70 via-black/30 to-transparent pointer-events-none" />
+          {/* Measured contrast scrim at bottom of banner */}
+          <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#131823] via-[#131823]/45 to-transparent pointer-events-none" />
 
           {customBadgeText && (
-            <span className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 bg-black/60 backdrop-blur-xs rounded-md text-[10px] text-amber-200 font-semibold pointer-events-none">
+            <div className="absolute top-3 left-3 z-10 max-w-[75%] px-2.5 py-1 bg-slate-950/75 backdrop-blur-sm border border-white/10 rounded-lg text-[11px] text-amber-200 font-medium truncate pointer-events-none">
               {customBadgeText}
-            </span>
+            </div>
           )}
 
           <div
-            className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 transition-opacity pointer-events-none ${
+            className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 transition-opacity pointer-events-none ${
               activeDropZone === 'banner'
                 ? 'opacity-100 bg-sky-950/75 backdrop-blur-[2px]'
                 : isDraggingOverSettings && activeDropZone !== 'avatar'
@@ -370,17 +383,18 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
             ) : (
               <Upload className="w-4 h-4 text-sky-300" />
             )}
-            <span className="text-[11px] font-semibold text-white px-2 text-center">
+            <span className="text-xs font-semibold text-white px-2 text-center">
               {isUploadingMedia === 'banner'
                 ? pick('Đang xử lý ảnh bìa...', 'Processing banner...', '正在处理横幅...')
                 : activeDropZone === 'banner'
                 ? pick('Thả để đổi Ảnh Bìa', 'Drop to update Banner', '松开更换横幅')
-                : pick('Ảnh Bìa (Kéo thả / Bấm)', 'Banner (Drop / Click)', '横幅（拖放 / 点击）')}
+                : pick('Đổi Ảnh Bìa (Kéo thả / Bấm)', 'Change Banner (Drop / Click)', '更换横幅（拖放 / 点击）')}
             </span>
           </div>
         </div>
 
-        <div className="px-4 pb-4 pt-11 relative bg-[#1e1f22]">
+        {/* Profile Info Area */}
+        <div className="px-4 sm:px-5 pb-5 pt-12 relative bg-[#131823]">
           <div
             role="button"
             tabIndex={0}
@@ -423,8 +437,8 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
               }
             }}
             title={pick('Bấm hoặc kéo thả ảnh / GIF vào đây để đổi Avatar', 'Click or drop image / GIF here to update Avatar', '点击或拖放图片更换头像')}
-            className={`absolute -top-10 left-4 z-30 w-20 h-20 rounded-full cursor-pointer group transition-transform ${
-              activeDropZone === 'avatar' ? 'scale-110' : 'hover:scale-105'
+            className={`absolute -top-10 left-4 sm:left-5 z-30 w-20 h-20 rounded-full cursor-pointer group transition-transform ${
+              activeDropZone === 'avatar' ? 'scale-105' : 'hover:scale-[1.03]'
             }`}
           >
             <div
@@ -433,7 +447,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                   ? 'ring-4 ring-emerald-400'
                   : isDraggingOverSettings
                   ? 'ring-4 ring-dashed ring-emerald-400/80'
-                  : 'ring-4 ring-[#1e1f22]'
+                  : 'ring-4 ring-[#131823]'
               }`}
               style={{ backgroundColor: avatarColor }}
             >
@@ -466,35 +480,36 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 ) : (
                   <Camera className="w-4 h-4 text-emerald-300" />
                 )}
-                <span className="text-[9px] font-bold text-white leading-tight mt-0.5 px-1 text-center">
-                  {activeDropZone === 'avatar' ? pick('Thả Avatar', 'Drop Avatar', '松开换头像') : 'Avatar'}
+                <span className="text-[10px] font-semibold text-white leading-tight mt-0.5 px-1 text-center">
+                  {activeDropZone === 'avatar' ? pick('Thả ảnh', 'Drop', '松开') : 'Avatar'}
                 </span>
               </div>
             </div>
           </div>
 
           <h4 className="text-base font-bold text-white truncate">{editDisplayName || displayName}</h4>
-          <p className="text-xs text-slate-400 font-mono">@{displayUsername}</p>
-          <div className="my-2.5 h-px w-full bg-slate-800" />
-          <p className="text-xs text-slate-300 leading-relaxed">{customBio || '—'}</p>
+          <div className="text-xs text-slate-400 font-mono truncate">@{displayUsername}</div>
+          <div className="my-3 h-px w-full bg-slate-800/80" />
+          <p className="text-xs text-slate-300 leading-relaxed min-h-[2rem]">
+            {customBio || pick('Chưa có tiểu sử cá nhân.', 'No bio added yet.', '暂无个人简介。')}
+          </p>
         </div>
       </div>
     </section>
   );
 
   const renderCursorPreviewStage = () => (
-    <section aria-label={pick('Xem trước con trỏ chuột', 'Cursor live preview', '指针实时预览')} className="space-y-3">
+    <section aria-label={pick('Xem trước con trỏ chuột', 'Cursor live preview', '指针实时预览')} className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 text-xs">
-        <h3 className="font-semibold text-slate-300">
-          {pick('4 Dạng Con Trỏ & Vùng Thử Trực Tiếp', '4 Cursor States & Live Test', '四种指针状态与实时测试')}
+        <h3 className="font-semibold text-slate-200">
+          {pick('4 Dạng Con Trỏ & Thử Trực Tiếp', '4 Cursor States & Live Stage', '四种指针状态与测试区')}
         </h3>
-        <span className="text-[11px] font-mono text-emerald-400 tabular-nums">
-          {cursor.enabled ? `${cursor.sizePx}px` : pick('Đã tắt', 'Off', '已关闭')}
+        <span className="text-xs font-mono text-emerald-400 tabular-nums">
+          {cursor.enabled ? `${cursor.sizePx}px · ${Math.round(cursor.opacity * 100)}%` : pick('Đã tắt', 'Off', '已关闭')}
         </span>
       </div>
 
-      <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-4">
-        {/* All 4 states matching the reference image */}
+      <div className="rounded-2xl bg-[#131823] border border-slate-800/90 p-4 space-y-4">
         <div className="grid grid-cols-2 gap-2.5">
           {renderCursorVariantTile(
             'normal',
@@ -509,44 +524,41 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
           {renderCursorVariantTile(
             'text',
             'Text',
-            pick('Khung nhập văn bản (cỡ gọn)', 'Text input (compact)', '文本输入（精致尺寸）')
+            pick('Khung nhập liệu (cỡ gọn)', 'Text input (compact)', '文本输入（精致尺寸）')
           )}
           {renderCursorVariantTile(
             'unavailable',
             'Unavailable',
-            pick('Mục bị khóa, không thể nhấn', 'Blocked / cannot press', '禁用不可点击')
+            pick('Mục bị khóa, không thể nhấn', 'Blocked / disabled target', '禁用不可点击')
           )}
         </div>
 
         <div className="h-px bg-slate-800/80" />
 
-        {/* Live hover & press test surface covering all 4 states */}
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           <div className="text-[11px] text-slate-400">
-            {pick('Rê chuột hoặc nhấn giữ vào 4 ô bên dưới để thử:', 'Hover or press & hold the 4 targets below to test:', '悬停或按住下方四个区域测试指针：')}
+            {pick('Rê chuột hoặc nhấn giữ vào 4 ô bên dưới để thử:', 'Hover or hold down on the 4 targets below to test:', '悬停或按住下方区域测试真实指针：')}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <div className="cursor-default min-h-[40px] px-3 py-2 rounded-xl bg-white text-slate-900 text-xs font-semibold border border-slate-200 flex items-center justify-center text-center">
+            <div className="cursor-default min-h-[42px] px-3 py-2 rounded-xl bg-slate-100 text-slate-900 text-xs font-semibold border border-slate-200 flex items-center justify-center text-center">
               {pick('Vùng Normal', 'Normal Area', 'Normal 区域')}
             </div>
             <button
               type="button"
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-xs transition-all cursor-pointer"
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-xs transition-all cursor-pointer"
             >
-              {pick('Nút (Giữ để Click)', 'Button (Hold Click)', '按钮（按住查看 Click）')}
+              {pick('Nút (Giữ để Click)', 'Button (Hold Click)', '按钮（按住测试）')}
             </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
               readOnly
-              value={pick('Ô Text', 'Text Input', 'Text 输入')}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 outline-none"
+              value={pick('Ô Text', 'Text Input', 'Text 输入框')}
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 outline-none"
             />
             <button
               type="button"
               disabled
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-800/70 border border-slate-700 text-slate-500 text-xs font-semibold cursor-not-allowed"
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-500 text-xs font-semibold cursor-not-allowed"
             >
               {pick('Không thể nhấn', 'Unavailable', '不可点击')}
             </button>
@@ -560,7 +572,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
     <div
       id="profile-appearance-fullscreen-frame"
       data-modal-drop-boundary="true"
-      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[#090d16] text-slate-100 flex flex-col overflow-hidden animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[#080c14] text-slate-100 flex flex-col overflow-hidden animate-in fade-in duration-150"
       onDragEnter={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -608,13 +620,14 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
       />
 
       {/* TOP BAR CONTRACT */}
-      <header className="shrink-0 h-14 px-3 sm:px-6 bg-[#0b101b]/95 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-3 sm:gap-6">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="shrink-0 h-14 sm:h-16 px-3 sm:px-6 bg-[#0b101b]/95 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-3 sm:gap-8">
+        {/* Zone 1: Back + Title */}
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             id="studio-back-to-settings-btn"
             type="button"
             onClick={onBack}
-            className="min-h-[40px] sm:min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[40px] sm:min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4 text-emerald-400" />
             <span className="hidden sm:inline">{pick('Quay lại Cài đặt', 'Back to Settings', '返回设置')}</span>
@@ -626,16 +639,17 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
           </h1>
         </div>
 
+        {/* Zone 2: Section Switcher */}
         <div
           role="tablist"
           aria-label={pick('Phân mục tùy chỉnh', 'Customization sections', '自定义分区')}
-          className="hidden md:flex items-center gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800 shrink-0"
+          className="hidden md:flex items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800 shrink-0"
         >
           {(
             [
               { id: 'all', label: pick('Tất cả', 'All', '全部') },
               { id: 'profile', label: pick('Hồ sơ', 'Profile', '个人资料') },
-              { id: 'appearance', label: pick('Con trỏ chuột Web & Hiển thị', 'Web Cursor & Display', '网页指针与显示') },
+              { id: 'appearance', label: pick('Con trỏ & Hiển thị', 'Cursor & Display', '指针与显示') },
             ] as const
           ).map((tab) => {
             const active = sectionFilter === tab.id;
@@ -658,6 +672,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
           })}
         </div>
 
+        {/* Zone 3: Save CTA + Optional Close */}
         <div className="flex items-center gap-2 shrink-0">
           {savedSuccess && (
             <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 whitespace-nowrap">
@@ -670,7 +685,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
             type="button"
             onClick={onSave}
             disabled={isSaving}
-            className="min-h-[40px] sm:min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[40px] sm:min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {isSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5 stroke-[3]" />}
             <span>{pick('Lưu thay đổi', 'Save Changes', '保存更改')}</span>
@@ -688,8 +703,8 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
         </div>
       </header>
 
-      {/* Mobile / Narrow Screen Segmented Bar */}
-      <div className="md:hidden shrink-0 px-4 py-2 bg-[#0b101b] border-b border-slate-800/80 flex items-center gap-1">
+      {/* Mobile Segmented Filter Bar */}
+      <div className="md:hidden shrink-0 px-3 py-2 bg-[#0b101b] border-b border-slate-800/80 flex items-center gap-1.5">
         {(
           [
             { id: 'all', label: pick('Tất cả', 'All', '全部') },
@@ -713,40 +728,40 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
         })}
       </div>
 
-      {/* MAIN FULL-SCREEN WORKSPACE */}
+      {/* MAIN WORKSPACE */}
       <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-12">
-        {/* LEFT: EDITOR CONTROLS */}
+        {/* LEFT: CONTROLS COLUMN */}
         <div
           className="lg:col-span-7 xl:col-span-8 lg:h-full lg:overflow-y-auto px-4 sm:px-8 lg:px-10 py-6 space-y-8"
           style={{ paddingBottom: 'max(28px, calc(env(safe-area-inset-bottom, 0px) + 24px))' }}
         >
-          {/* Mobile inline preview */}
+          {/* Mobile Inline Preview */}
           <div className="lg:hidden space-y-5">
             {showProfile && renderProfileCardPreview()}
             {showAppearance && sectionFilter === 'appearance' && renderCursorPreviewStage()}
           </div>
 
           {mediaError && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
               <span>{mediaError}</span>
             </div>
           )}
 
-          {/* SECTION 1: PROFILE CUSTOMIZATION */}
+          {/* 01. PROFILE IDENTITY & MEDIA */}
           {showProfile && (
             <section className="space-y-5">
               <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-slate-800/80">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
                     <UserCircle2 className="w-5 h-5 text-emerald-400" />
-                    <span>{pick('Thông tin & Ảnh Hồ sơ', 'Profile Identity & Media', '个人资料与媒体')}</span>
+                    <span>{pick('01. Thông tin & Ảnh Hồ sơ', '01. Profile Identity & Media', '01. 个人资料与媒体')}</span>
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
                     {pick(
-                      'Tên hiển thị, ảnh đại diện (PNG, JPG, WebP, GIF), ảnh bìa và tiểu sử cá nhân.',
-                      'Customize your display name, avatar (PNG, JPG, WebP, GIF), cover banner, and bio.',
-                      '自定义您的显示名称、头像（PNG、JPG、WebP、GIF）、个人横幅与简介。'
+                      'Tên hiển thị, ảnh đại diện (PNG, JPG, WebP, GIF), ảnh bìa dài và tiểu sử cá nhân.',
+                      'Customize your display name, avatar, tall cover banner, and personal bio.',
+                      '自定义您的显示名称、头像、个人横幅与简介。'
                     )}
                   </p>
                 </div>
@@ -755,9 +770,10 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 </span>
               </div>
 
+              {/* Display Name & Avatar Fallback Color */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-2">
-                  <label className="block text-xs font-bold text-white">
+                <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-2">
+                  <label className="block text-xs font-semibold text-slate-200">
                     {pick('Tên hiển thị', 'Display Name', '显示名称')}
                   </label>
                   <input
@@ -765,15 +781,15 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     maxLength={32}
                     value={editDisplayName}
                     onChange={(e) => onChangeDisplayName(e.target.value)}
-                    className="w-full min-h-[42px] px-3.5 py-2 bg-slate-950 border border-slate-700/90 rounded-xl text-sm text-white outline-none focus:border-emerald-500"
+                    className="w-full min-h-[42px] px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
 
-                <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
-                  <span className="block text-xs font-bold text-white">
+                <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-2.5">
+                  <span className="block text-xs font-semibold text-slate-200">
                     {pick('Màu nền mặc định khi chưa có ảnh', 'Fallback Avatar Color', '默认头像背景色')}
                   </span>
-                  <div className="flex items-center gap-2.5 flex-wrap pt-0.5">
+                  <div className="flex items-center gap-2 flex-wrap pt-0.5">
                     {AVATAR_COLORS.map((col) => (
                       <button
                         key={col}
@@ -790,6 +806,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 </div>
               </div>
 
+              {/* Avatar & Banner Upload Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div
                   onDragEnter={(e) => {
@@ -823,16 +840,16 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     activeDropZone === 'avatar-card'
                       ? 'bg-emerald-500/15 border-emerald-400 ring-2 ring-emerald-400/40'
                       : isDraggingOverSettings
-                      ? 'bg-slate-900/90 border-dashed border-emerald-500/50'
-                      : 'bg-slate-900/70 border-slate-800'
+                      ? 'bg-[#101520] border-dashed border-emerald-500/50'
+                      : 'bg-[#101520] border-slate-800/90'
                   }`}
                 >
                   <div>
-                    <div className="text-xs font-bold text-white">{pick('Ảnh Đại Diện (Avatar)', 'Avatar Image', '头像图片')}</div>
+                    <div className="text-xs font-semibold text-white">{pick('Ảnh Đại Diện (Avatar)', 'Avatar Image', '头像图片')}</div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       {activeDropZone === 'avatar-card'
                         ? pick('Thả ảnh / GIF vào đây để đổi Avatar', 'Drop image / GIF here', '松开以更换头像')
-                        : pick('Kéo thả trực tiếp hoặc chọn file từ thiết bị', 'Drag & drop directly or upload from device', '拖放或从设备上传')}
+                        : pick('Kéo thả trực tiếp hoặc chọn file từ thiết bị', 'Drag & drop or choose file from device', '拖放或从设备选择')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -840,7 +857,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                       type="button"
                       onClick={() => avatarFileInputRef.current?.click()}
                       disabled={isUploadingMedia === 'avatar'}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       {isUploadingMedia === 'avatar' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
                       <span>{isUploadingMedia === 'avatar' ? pick('Đang tải...', 'Uploading...', '上传中...') : pick('Tải ảnh lên', 'Upload Avatar', '上传头像')}</span>
@@ -849,7 +866,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                       <button
                         type="button"
                         onClick={onClearAvatarUrl}
-                        className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                        className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
                         {pick('Xóa ảnh', 'Remove', '移除')}
                       </button>
@@ -889,16 +906,16 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     activeDropZone === 'banner-card'
                       ? 'bg-sky-500/15 border-sky-400 ring-2 ring-sky-400/40'
                       : isDraggingOverSettings
-                      ? 'bg-slate-900/90 border-dashed border-sky-500/50'
-                      : 'bg-slate-900/70 border-slate-800'
+                      ? 'bg-[#101520] border-dashed border-sky-500/50'
+                      : 'bg-[#101520] border-slate-800/90'
                   }`}
                 >
                   <div>
-                    <div className="text-xs font-bold text-white">{pick('Ảnh Bìa Thẻ (Banner)', 'Profile Banner', '个人资料横幅')}</div>
+                    <div className="text-xs font-semibold text-white">{pick('Ảnh Bìa Hồ Sơ (Banner)', 'Profile Cover Banner', '个人横幅背景')}</div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       {activeDropZone === 'banner-card'
                         ? pick('Thả ảnh / GIF vào đây để đổi Ảnh Bìa', 'Drop image / GIF here', '松开以更换横幅')
-                        : pick('Hỗ trợ ảnh tĩnh và ảnh bìa GIF động', 'Supports static images & animated GIFs', '支持静态图片与动态 GIF 横幅')}
+                        : pick('Hỗ trợ ảnh tĩnh và ảnh bìa GIF động', 'Supports static images & animated GIFs', '支持静态图片与动态 GIF')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -906,7 +923,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                       type="button"
                       onClick={() => bannerFileInputRef.current?.click()}
                       disabled={isUploadingMedia === 'banner'}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       {isUploadingMedia === 'banner' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
                       <span>{isUploadingMedia === 'banner' ? pick('Đang tải...', 'Uploading...', '上传中...') : pick('Tải ảnh bìa', 'Upload Banner', '上传横幅')}</span>
@@ -915,7 +932,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                       <button
                         type="button"
                         onClick={onClearBannerUrl}
-                        className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                        className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
                         {pick('Xóa ảnh bìa', 'Remove', '移除')}
                       </button>
@@ -924,27 +941,30 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-3.5">
+              {/* Banner Tagline & Bio */}
+              <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-200 mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                     {pick('Dòng giới thiệu trên ảnh bìa', 'Banner Tagline', '横幅签名')}
                   </label>
                   <input
                     type="text"
                     value={customBadgeText}
                     onChange={(e) => onChangeCustomBadgeText(e.target.value)}
-                    className="w-full min-h-[40px] px-3.5 py-2 bg-slate-950 border border-slate-700/90 rounded-xl text-sm text-white outline-none focus:border-emerald-500"
+                    placeholder={pick('Ví dụ: Đang trực tuyến trên ClSend...', 'e.g. Sharing fast with ClSend...', '例如：在线使用 ClSend...')}
+                    className="w-full min-h-[42px] px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-200 mb-1.5">
-                    {pick('Tiểu sử / Lời chào', 'Bio', '个人简介')}
+                  <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                    {pick('Tiểu sử / Lời chào', 'Personal Bio', '个人简介')}
                   </label>
                   <textarea
                     rows={3}
                     value={customBio}
                     onChange={(e) => onChangeCustomBio(e.target.value)}
-                    className="w-full p-3.5 bg-slate-950 border border-slate-700/90 rounded-xl text-sm text-white resize-none outline-none focus:border-emerald-500"
+                    placeholder={pick('Giới thiệu ngắn gọn về bạn...', 'Write a short bio...', '写一段简短的个人简介...')}
+                    className="w-full p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white resize-none outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
               </div>
@@ -953,20 +973,20 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
 
           {showProfile && showAppearance && <div className="border-t border-slate-800/80" />}
 
-          {/* SECTION 2: WEB CURSOR & DISPLAY */}
+          {/* 02. WEB CURSOR & DISPLAY LAYOUT */}
           {showAppearance && (
             <section className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
                     <Palette className="w-5 h-5 text-emerald-400" />
-                    <span>{pick('Con trỏ chuột Web & Hiển thị', 'Web Cursor & Display Layout', '网页指针与界面显示')}</span>
+                    <span>{pick('02. Con trỏ chuột Web & Hiển thị', '02. Web Cursor & Display Layout', '02. 网页指针与界面显示')}</span>
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
                     {pick(
-                      'Bộ trỏ chuột 4 trạng thái (Normal · Click · Text · Unavailable), bảng màu, thuộc tính chi tiết và kéo thả con trỏ yêu thích.',
-                      '4-state cursor set (Normal · Click · Text · Unavailable), color palette, detailed properties, and custom cursor upload.',
-                      '四态圆角指针（常规·点击·文本·不可用）、调色板、属性微调与自定义指针拖放上传。'
+                      'Bộ trỏ 4 trạng thái (Normal · Click · Text · Unavailable), bảng màu, thuộc tính và kéo thả con trỏ yêu thích.',
+                      '4-state cursor system (Normal · Click · Text · Unavailable), palette, fine properties & custom cursor upload.',
+                      '四态圆角指针（常规 · 点击 · 文本 · 不可用）、调色板与自定义指针拖放。'
                     )}
                   </p>
                 </div>
@@ -975,10 +995,10 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                   <button
                     type="button"
                     onClick={handleResetCursorDefaults}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{pick('Mặc định ảnh mẫu', 'Reset Classic', '恢复经典默认')}</span>
+                    <span>{pick('Mặc định ảnh mẫu', 'Reset Classic', '恢复默认')}</span>
                   </button>
 
                   <button
@@ -990,7 +1010,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     className="min-h-[44px] flex items-center gap-2 cursor-pointer"
                     aria-label={pick('Bật con trỏ tùy chỉnh', 'Enable custom cursor', '启用自定义指针')}
                   >
-                    <span className="text-xs font-semibold text-slate-300">
+                    <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">
                       {cursor.enabled ? pick('Đang bật', 'On', '开启') : pick('Đã tắt', 'Off', '关闭')}
                     </span>
                     <span
@@ -1012,19 +1032,18 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 <div className="lg:hidden">{renderCursorPreviewStage()}</div>
               )}
 
-              {/* 1. BẢNG MÀU CON TRỎ */}
+              {/* Cursor Color Palette */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                     <Palette className="w-3.5 h-3.5 text-emerald-400" />
                     <span>{pick('Bảng màu con trỏ (Normal & Click)', 'Cursor Color Palette (Normal & Click)', '指针调色板')}</span>
                   </h3>
                   <span className="text-[11px] text-slate-400">
-                    {pick('Text & Unavailable giữ nguyên màu chuẩn', 'Text & Unavailable keep iconic colors', 'Text 与 Unavailable 保持经典配色')}
+                    {pick('Text & Unavailable giữ nguyên màu chuẩn', 'Text & Unavailable keep iconic palette', 'Text 与 Unavailable 保持经典配色')}
                   </span>
                 </div>
 
-                {/* Preset Swatch Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {CURSOR_PRESETS.map((preset) => {
                     const isSelected =
@@ -1045,14 +1064,14 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                         className={`p-3 rounded-xl border text-left transition-colors flex items-center gap-2.5 cursor-pointer ${
                           isSelected
                             ? 'bg-emerald-500/15 border-emerald-400/70 text-white'
-                            : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
+                            : 'bg-[#101520] border-slate-800/90 text-slate-300 hover:border-slate-700'
                         }`}
                       >
                         <div className="w-8 h-8 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0">
                           <img src={thumbDataUrl} alt="" aria-hidden="true" width={22} height={22} className="object-contain" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold truncate">
+                          <div className="text-xs font-semibold truncate">
                             {pick(preset.nameVi, preset.nameEn, preset.nameZh)}
                           </div>
                           <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
@@ -1065,12 +1084,11 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                   })}
                 </div>
 
-                {/* Fill & Border Swatch Palette + Native Color Pickers */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
+                  <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <span className="text-xs font-bold text-slate-200">
+                        <span className="text-xs font-semibold text-slate-200">
                           {pick('Màu nền bên trong', 'Inside Fill Color', '内部填充色')}
                         </span>
                         <span className="ml-2 text-[11px] font-mono text-slate-400">{cursor.fill}</span>
@@ -1104,7 +1122,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                           className={`w-7 h-7 rounded-lg border transition-transform cursor-pointer ${
                             cursor.fill.toUpperCase() === hex
                               ? 'ring-2 ring-emerald-400 scale-110 border-white'
-                              : 'border-slate-600 opacity-85 hover:opacity-100'
+                              : 'border-slate-700 opacity-85 hover:opacity-100'
                           }`}
                           style={{ backgroundColor: hex }}
                           aria-label={hex}
@@ -1113,10 +1131,10 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
+                  <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <span className="text-xs font-bold text-slate-200">
+                        <span className="text-xs font-semibold text-slate-200">
                           {pick('Màu viền ngoài', 'Border Stroke Color', '外边框颜色')}
                         </span>
                         <span className="ml-2 text-[11px] font-mono text-slate-400">{cursor.stroke}</span>
@@ -1150,7 +1168,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                           className={`w-7 h-7 rounded-lg border transition-transform cursor-pointer ${
                             cursor.stroke.toUpperCase() === hex
                               ? 'ring-2 ring-emerald-400 scale-110 border-white'
-                              : 'border-slate-600 opacity-85 hover:opacity-100'
+                              : 'border-slate-700 opacity-85 hover:opacity-100'
                           }`}
                           style={{ backgroundColor: hex }}
                           aria-label={hex}
@@ -1161,18 +1179,17 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 </div>
               </div>
 
-              {/* 2. THUỘC TÍNH CON TRỎ */}
+              {/* Cursor Properties */}
               <div className="space-y-3">
-                <h3 className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
                   <span>{pick('Thuộc tính con trỏ chuột', 'Cursor Properties', '指针属性设置')}</span>
                 </h3>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Size */}
-                  <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
+                  <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-200">
+                      <span className="text-xs font-semibold text-slate-200">
                         {pick('Kích thước', 'Size', '尺寸大小')}
                       </span>
                       <span className="text-xs font-mono text-emerald-400 tabular-nums">
@@ -1207,7 +1224,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                                 customCursorSize: sizeTagFromPx(px),
                               })
                             }
-                            className={`min-h-[34px] rounded-lg text-[11px] font-mono tabular-nums font-bold border transition-colors cursor-pointer ${
+                            className={`min-h-[34px] rounded-lg text-[11px] font-mono tabular-nums font-semibold border transition-colors cursor-pointer ${
                               active
                                 ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                                 : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
@@ -1220,11 +1237,10 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     </div>
                   </div>
 
-                  {/* Stroke width + Opacity + Drop shadow */}
-                  <div className="rounded-xl bg-slate-900/70 border border-slate-800 p-4 space-y-3.5">
+                  <div className="rounded-xl bg-[#101520] border border-slate-800/90 p-4 space-y-3.5">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-200">
+                        <span className="text-xs font-semibold text-slate-200">
                           {pick('Độ dày viền', 'Border Thickness', '边框粗细')}
                         </span>
                         <span className="text-xs font-mono text-emerald-400 tabular-nums">
@@ -1248,7 +1264,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-200">
+                        <span className="text-xs font-semibold text-slate-200">
                           {pick('Độ rõ nét (Opacity)', 'Opacity', '不透明度')}
                         </span>
                         <span className="text-xs font-mono text-emerald-400 tabular-nums">
@@ -1270,8 +1286,8 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
-                      <span className="text-xs font-bold text-slate-200">
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
+                      <span className="text-xs font-semibold text-slate-200">
                         {pick('Đổ bóng mềm', 'Soft Drop Shadow', '柔和阴影')}
                       </span>
                       <button
@@ -1301,10 +1317,10 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 </div>
               </div>
 
-              {/* 3. KÉO THẢ TRỎ CHUỘT YÊU THÍCH */}
+              {/* Drop Favorite Cursor */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                  <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                     <MousePointer2 className="w-3.5 h-3.5 text-emerald-400" />
                     <span>{pick('Kéo thả con trỏ chuột yêu thích', 'Drop Your Favorite Custom Cursor', '拖放上传自定义指针')}</span>
                   </h3>
@@ -1352,8 +1368,8 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                     activeDropZone === 'cursor-drop'
                       ? 'bg-emerald-500/15 border-emerald-400 ring-2 ring-emerald-400/40'
                       : isDraggingOverSettings
-                      ? 'bg-slate-900/90 border-dashed border-emerald-500/50'
-                      : 'bg-slate-900/70 border-dashed border-slate-700'
+                      ? 'bg-[#101520] border-dashed border-emerald-500/50'
+                      : 'bg-[#101520] border-dashed border-slate-700'
                   }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1365,6 +1381,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                           <img
                             src={cursor.customImageUrl}
                             alt={pick('Trỏ chuột tùy chỉnh', 'Custom cursor', '自定义指针')}
+                            referrerPolicy="no-referrer"
                             className="w-8 h-8 object-contain"
                           />
                         ) : (
@@ -1372,7 +1389,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-white">
+                        <div className="text-xs font-semibold text-white">
                           {activeDropZone === 'cursor-drop'
                             ? pick('Thả tệp con trỏ vào đây ngay!', 'Drop cursor file right here!', '松开即可应用自定义指针！')
                             : cursor.customImageUrl
@@ -1382,7 +1399,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                         <p className="text-[11px] text-slate-400 mt-0.5">
                           {pick(
                             'Tự động chuẩn hóa kích thước & độ mờ, áp dụng làm Normal & Click trên toàn trang.',
-                            'Automatically resized to cursor-safe dimensions and applied across the web app.',
+                            'Automatically sized for web cursors and applied as Normal & Click states.',
                             '自动适配指针尺寸与透明度，并应用于网页操作。'
                           )}
                         </p>
@@ -1394,7 +1411,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                         type="button"
                         onClick={() => cursorFileInputRef.current?.click()}
                         disabled={isUploadingCursor}
-                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         <span>{cursor.customImageUrl ? pick('Đổi trỏ khác', 'Replace', '更换文件') : pick('Chọn tệp', 'Browse File', '选择文件')}</span>
@@ -1404,7 +1421,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                         <button
                           type="button"
                           onClick={() => patchCursor({ customCursorImageUrl: undefined })}
-                          className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>{pick('Xóa trỏ này', 'Remove', '移除')}</span>
@@ -1432,7 +1449,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                               key={opt.id}
                               type="button"
                               onClick={() => patchCursor({ customCursorHotspot: opt.id as CustomCursorHotspot })}
-                              className={`min-h-[34px] px-3 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              className={`min-h-[34px] px-3 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                                 active
                                   ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
                                   : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
@@ -1448,17 +1465,17 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                 </div>
               </div>
 
-              {/* 4. CHẾ ĐỘ GIAO DIỆN HIỂN THỊ */}
-              <div className="space-y-2.5 pt-1">
+              {/* Display Layout Mode */}
+              <div className="space-y-3 pt-1">
                 <div>
-                  <h3 className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                  <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                     <Monitor className="w-3.5 h-3.5 text-emerald-400" />
                     <span>{pick('Chế độ giao diện hiển thị', 'Display Layout Mode', '界面显示模式')}</span>
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {pick(
-                      'Chuyển nhanh giữa giao diện Tự động, Máy tính hoặc Điện thoại.',
-                      'Switch quickly between Automatic, Desktop, or Mobile layout.',
+                      'Chuyển nhanh giữa giao diện Tự động, Máy tính hoặc Điện thoại mà vẫn giữ nguyên mục đang chỉnh.',
+                      'Switch seamlessly between Automatic, Desktop, or Mobile layout without losing your current screen.',
                       '在自动、桌面端或移动端布局之间快速切换。'
                     )}
                   </p>
@@ -1494,10 +1511,10 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                         key={opt.id}
                         type="button"
                         onClick={() => onChangeViewMode(opt.id)}
-                        className={`min-h-[56px] p-3.5 rounded-xl border text-left transition-all flex items-center gap-3 cursor-pointer ${
+                        className={`min-h-[58px] p-3.5 rounded-xl border text-left transition-all flex items-center gap-3 cursor-pointer ${
                           active
                             ? 'bg-emerald-500/15 border-emerald-400/70 text-white'
-                            : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
+                            : 'bg-[#101520] border-slate-800/90 text-slate-300 hover:border-slate-700'
                         }`}
                       >
                         <div
@@ -1508,7 +1525,7 @@ export const ProfileAppearanceStudio: React.FC<ProfileAppearanceStudioProps> = (
                           <Icon className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">{opt.label}</div>
+                          <div className="text-xs font-semibold truncate">{opt.label}</div>
                           <div className="text-[11px] text-slate-400 truncate">{opt.desc}</div>
                         </div>
                       </button>

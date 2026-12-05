@@ -78,21 +78,27 @@ export const BugCreateModal: React.FC<BugCreateModalProps> = ({
   const [isDraggingImage, setIsDraggingImage] = useState(false);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-150">
-      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
-        <div className="shrink-0 px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md overscroll-contain overflow-hidden animate-in fade-in duration-150"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl max-h-[88dvh] sm:max-h-[90dvh] flex flex-col bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+      >
+        <div className="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <ReporterAvatar
               name={actorName}
               avatarUrl={actorAvatarUrl}
               avatarColor={actorAvatarColor}
-              sizeClass="w-8 h-8"
+              sizeClass="w-8 h-8 shrink-0"
             />
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-white leading-tight">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
                 {pick('Gửi báo cáo lỗi mới', 'Submit a New Bug Report', '提交新缺陷报告')}
               </h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-400 truncate">
                 {pick('Hiển thị với tên:', 'Displayed as:', '显示名称：')}{' '}
                 <span className="text-emerald-300 font-semibold">{getShortReporterName(actorName)}</span>
               </p>
@@ -101,13 +107,13 @@ export const BugCreateModal: React.FC<BugCreateModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={onSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={onSubmit} className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
           {createError && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-300 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />

@@ -22,19 +22,39 @@ import {
   ExternalLink,
   QrCode,
   KeyRound,
-  Mail
+  Mail,
+  ShieldCheck,
+  Bug
 } from 'lucide-react';
 import { QuickLoginModal } from './QuickLoginModal';
 import { EmailOtpLoginModal } from './EmailOtpLoginModal';
+import { getPageSegments, replacePageRoute } from '../../utils/urlRoute';
 
 type AccountSubMode = 'login' | 'register';
 type GenderOption = 'Nam' | 'Nữ' | 'Không Muốn Trả Lời';
 
 interface AuthModalProps {
   onBackToLanding?: () => void;
+  onOpenRules?: () => void;
+  onOpenBugsPage?: () => void;
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
+function detectInitialAuthSubMode(): AccountSubMode {
+  if (typeof window === 'undefined') return 'login';
+  const params = new URLSearchParams(window.location.search);
+  const seg0 = getPageSegments()[0] || '';
+  const tab = params.get('tab');
+  if (seg0 === 'register' || tab === 'register' || window.location.hash === '#register') {
+    return 'register';
+  }
+  return 'login';
+}
+
+export const AuthModal: React.FC<AuthModalProps> = ({
+  onBackToLanding,
+  onOpenRules,
+  onOpenBugsPage,
+}) => {
   const { 
     loginWithGoogle,
     loginWithFacebook,
@@ -52,9 +72,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
 
   const isDesktopApp = typeof window !== 'undefined' && Boolean((window as any).electronAPI?.isElectron);
 
-  const [accountSubMode, setAccountSubMode] = useState<AccountSubMode>('login');
+  const [accountSubMode, setAccountSubMode] = useState<AccountSubMode>(() => detectInitialAuthSubMode());
   const [isQuickLoginModalOpen, setIsQuickLoginModalOpen] = useState(false);
   const [isEmailOtpModalOpen, setIsEmailOtpModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncSubModeFromUrl = () => {
+      setAccountSubMode(detectInitialAuthSubMode());
+    };
+    window.addEventListener('popstate', syncSubModeFromUrl);
+    return () => window.removeEventListener('popstate', syncSubModeFromUrl);
+  }, []);
 
   // Form states
   const [username, setUsername] = useState('');
@@ -348,45 +377,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
   };
 
   return (
-    <div className="h-[100dvh] w-full flex flex-col items-center px-3 py-4 sm:p-6 bg-slate-950 text-slate-100 relative z-0 overflow-x-hidden overflow-y-auto font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
+    <div className="min-h-[100dvh] w-full flex flex-col items-center px-3 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 bg-[#070b13] text-slate-100 relative z-0 overflow-x-hidden overflow-y-auto font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
       {/* Living Silk Wave Ribbons & Floating Luminescent Starlight Background */}
       <SilkFabricBackground className="fixed inset-0 pointer-events-none -z-10" intensity="normal" showParticles={true} showGrid={true} />
 
       {/* Decorative top soft glow */}
-      <div className="fixed top-0 left-1/2 -translate-x-1/2 w-[800px] h-[350px] bg-gradient-to-b from-emerald-500/10 via-teal-500/5 to-transparent blur-3xl pointer-events-none rounded-full" />
+      <div className="fixed top-0 left-1/2 -translate-x-1/2 w-[720px] h-[300px] bg-gradient-to-b from-emerald-500/10 via-teal-500/5 to-transparent blur-3xl pointer-events-none rounded-full" />
 
       {/* Main Container */}
-      <div className="w-full max-w-md my-auto relative z-10 py-2 sm:py-4 shrink-0 transition-all duration-300">
+      <div className="w-full max-w-md my-auto relative z-10 py-1 sm:py-4 shrink-0 transition-all duration-300">
         
-        {/* Back button */}
+        {/* Top Bar: Back to Landing + subtle session hint */}
         {onBackToLanding && (
-          <div className="w-full flex items-center justify-between mb-4">
+          <div className="w-full flex items-center justify-between gap-2 mb-4">
             <button
               type="button"
               onClick={onBackToLanding}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 hover:border-emerald-500/40 text-xs font-semibold transition-all shadow-md active:scale-95 cursor-pointer group"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 hover:border-emerald-500/40 text-xs font-semibold transition-all shadow-md active:scale-95 cursor-pointer group"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-emerald-400 group-hover:-translate-x-0.5 transition-transform" />
               <span>{pick('Quay lại trang giới thiệu', 'Back to landing page', '返回介绍页面')}</span>
             </button>
-            <span className="text-[11px] text-slate-500 font-medium">{pick('Chưa đăng nhập', 'Not signed in', '未登录')}</span>
+            <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">{pick('Chưa đăng nhập', 'Not signed in', '未登录')}</span>
           </div>
         )}
 
         {/* Header with App Logo & Title */}
-        <div className="text-center mb-5 flex flex-col items-center">
+        <div className="text-center mb-4 sm:mb-5 flex flex-col items-center">
           <div className="relative group mb-2.5">
-            <div className="absolute -inset-2.5 bg-gradient-to-br from-emerald-500/30 via-teal-500/20 to-emerald-600/30 rounded-3xl blur-lg opacity-70 group-hover:opacity-100 transition duration-500" />
-            <div className="relative inline-flex items-center justify-center shadow-2xl rounded-2xl bg-slate-900 border border-emerald-500/40 p-1.5 transform group-hover:scale-105 transition-transform duration-300">
-              <CloudSendLogo className="w-16 h-16 sm:w-18 sm:h-18 rounded-xl" size={72} />
+            <div className="absolute -inset-2 bg-gradient-to-br from-emerald-500/25 via-teal-500/15 to-emerald-600/25 rounded-3xl blur-lg opacity-70 group-hover:opacity-100 transition duration-500" />
+            <div className="relative inline-flex items-center justify-center shadow-2xl rounded-2xl bg-slate-900 border border-emerald-500/35 p-1.5 transform group-hover:scale-105 transition-transform duration-300">
+              <CloudSendLogo className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl" size={64} />
             </div>
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center justify-center gap-2">
-            <span>CloudSend Relay</span>
-            <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-              v2.5
-            </span>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+            ClSend
           </h1>
           
           {/* Smooth Typewriter tagline */}
@@ -488,19 +514,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
           <div className="space-y-4 animate-tab-switch">
               
               {/* Switcher: Đăng Nhập vs Đăng Ký */}
-              <div className="flex items-center justify-between pb-1 border-b border-slate-800">
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{accountSubMode === 'login' ? pick('Đăng Nhập Tài Khoản', 'Sign In to Account', '登录账号') : pick('Tạo Tài Khoản Mới', 'Create New Account', '创建新账号')}</span>
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                <div className="text-xs font-bold text-white flex items-center gap-1.5 min-w-0 truncate">
+                  <KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate">{accountSubMode === 'login' ? pick('Đăng Nhập Tài Khoản', 'Sign In to Account', '登录账号') : pick('Tạo Tài Khoản Mới', 'Create New Account', '创建新账号')}</span>
                 </div>
-                <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       resetFormErrors();
                       setAccountSubMode('login');
+                      if (!isDesktopApp) replacePageRoute(['login']);
                     }}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                       accountSubMode === 'login'
                         ? 'bg-emerald-500 text-slate-950 shadow-sm'
                         : 'text-slate-400 hover:text-white'
@@ -513,8 +540,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                     onClick={() => {
                       resetFormErrors();
                       setAccountSubMode('register');
+                      if (!isDesktopApp) replacePageRoute(['register']);
                     }}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                       accountSubMode === 'register'
                         ? 'bg-emerald-500 text-slate-950 shadow-sm'
                         : 'text-slate-400 hover:text-white'
@@ -546,7 +574,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                           if (usernameRequiredHighlight) setUsernameRequiredHighlight(false);
                         }}
                         placeholder={pick('Nhập tên tài khoản, email hoặc SĐT', 'Enter username, email or phone', '输入用户名、邮箱或手机号')}
-                        className={`smooth-input w-full pl-10 pr-3 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none transition-all ${
+                        className={`smooth-input min-h-[44px] w-full pl-10 pr-3 py-2.5 rounded-xl text-sm focus:outline-none transition-all ${
                           usernameRequiredHighlight
                             ? 'bg-rose-950/25 border border-rose-500 text-rose-100 placeholder-rose-300/60 focus:border-rose-400'
                             : 'bg-slate-950/80 border border-slate-700/80 text-white placeholder-slate-500 focus:border-emerald-500'
@@ -569,13 +597,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={pick('Nhập mật khẩu', 'Enter password', '输入密码')}
-                        className="smooth-input w-full pl-10 pr-10 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-all"
+                        className="smooth-input min-h-[44px] w-full pl-10 pr-10 py-2.5 bg-slate-950/80 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-all"
                       />
                       <button
                         type="button"
                         tabIndex={-1}
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 rounded-lg transition-colors cursor-pointer"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-2 rounded-lg transition-colors cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -586,23 +614,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                     id="submit-login-btn"
                     type="submit"
                     disabled={isLoading}
-                    className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm transition-all shadow-lg shadow-emerald-950/50 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 border border-emerald-400/30 cursor-pointer"
+                    className="w-full min-h-[46px] mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-sm transition-all shadow-lg shadow-emerald-950/50 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {isLoading ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
                         <span>{pick('Đang xác thực...', 'Authenticating...', '正在验证...')}</span>
                       </>
                     ) : (
                       <>
-                        <LogIn className="w-4 h-4" />
+                        <LogIn className="w-4 h-4 stroke-[2.25]" />
                         <span>{pick('Đăng Nhập', 'Sign In', '登录')}</span>
                       </>
                     )}
                   </button>
 
                   {/* 2 Quick Options below Sign In: Đăng nhập nhanh & Đăng nhập bằng Email */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
                     <button
                       id="btn-open-quick-login"
                       type="button"
@@ -611,7 +639,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         resetFormErrors();
                         setIsQuickLoginModalOpen(true);
                       }}
-                      className="py-2.5 px-3 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-700/80 hover:border-emerald-500/45 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
+                      className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-700/80 hover:border-emerald-500/45 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
                     >
                       <QrCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span>{pick('Đăng nhập nhanh', 'Quick Sign-In', '快速登录')}</span>
@@ -637,7 +665,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         }
                         setIsEmailOtpModalOpen(true);
                       }}
-                      className="py-2.5 px-3 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-700/80 hover:border-sky-500/45 text-sky-300 hover:text-sky-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
+                      className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-950/90 hover:bg-slate-800 border border-slate-700/80 hover:border-sky-500/45 text-sky-300 hover:text-sky-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
                     >
                       <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                       <span>{pick('Đăng nhập bằng Email', 'Sign in with Email', '邮箱验证码登录')}</span>
@@ -715,11 +743,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                       type="button"
                       onClick={handleGuestLogin}
                       disabled={isLoading}
-                      className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl bg-slate-950/90 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 font-semibold text-xs transition-all duration-200 border border-slate-800 hover:border-emerald-500/40 active:scale-[0.99] disabled:opacity-50 shadow-sm group cursor-pointer"
+                      className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-950/90 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 font-semibold text-xs transition-all duration-200 border border-slate-800 hover:border-emerald-500/40 active:scale-[0.99] disabled:opacity-50 shadow-sm group cursor-pointer"
                     >
-                      <div className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30 group-hover:scale-105 transition-transform">
-                        <Sparkles className="w-3 h-3 text-emerald-400" />
-                      </div>
+                      <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>{pick('Đăng nhập bằng tài khoản khách', 'Sign in with Guest account', '使用访客账号登录')}</span>
                     </button>
 
@@ -768,7 +794,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder={pick('Tối thiểu 3 ký tự', 'At least 3 characters', '至少 3 个字符')}
-                        className="smooth-input w-full pl-9 pr-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        className="smooth-input min-h-[44px] w-full pl-9 pr-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                   </div>
@@ -784,7 +810,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={pick('Tối thiểu 6 ký tự', 'At least 6 characters', '至少 6 个字符')}
-                        className="smooth-input w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        className="smooth-input min-h-[44px] w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                     <div>
@@ -797,7 +823,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder={pick('Nhập lại mật khẩu', 'Re-enter password', '再次输入密码')}
-                        className="smooth-input w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        className="smooth-input min-h-[44px] w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                   </div>
@@ -814,7 +840,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="example@gmail.com"
-                        className="smooth-input w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        className="smooth-input min-h-[44px] w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                     <div>
@@ -827,7 +853,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="09xx xxx xxx"
-                        className="smooth-input w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        className="smooth-input min-h-[44px] w-full px-3 py-2 bg-slate-950/80 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                   </div>
@@ -841,7 +867,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                       <button
                         type="button"
                         onClick={() => setShowWheelDatePicker(true)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700 text-xs text-left text-slate-300 hover:text-white flex items-center justify-between"
+                        className="min-h-[44px] w-full px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-700 text-xs sm:text-sm text-left text-slate-300 hover:text-white flex items-center justify-between cursor-pointer"
                       >
                         <span>{dob || pick('Chọn ngày sinh', 'Select date of birth', '选择出生日期')}</span>
                         <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -858,7 +884,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                             key={opt}
                             type="button"
                             onClick={() => setGender(opt)}
-                            className={`py-1.5 px-1 rounded-lg text-[10px] font-semibold border transition-all ${
+                            className={`min-h-[44px] py-1.5 px-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
                               gender === opt
                                 ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
                                 : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
@@ -879,16 +905,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
                     id="submit-register-btn"
                     type="submit"
                     disabled={isLoading}
-                    className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm transition-all shadow-lg shadow-emerald-950/50 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 border border-emerald-400/30 cursor-pointer"
+                    className="w-full min-h-[46px] mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-sm transition-all shadow-lg shadow-emerald-950/50 active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {isLoading ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
                         <span>{pick('Đang tạo tài khoản...', 'Creating account...', '正在创建账号...')}</span>
                       </>
                     ) : (
                       <>
-                        <UserPlus className="w-4 h-4" />
+                        <UserPlus className="w-4 h-4 stroke-[2.25]" />
                         <span>{pick('Đăng Ký Tài Khoản', 'Create Account', '注册账号')}</span>
                       </>
                     )}
@@ -898,9 +924,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onBackToLanding }) => {
             </div>
         </div>
 
-        {/* Footer info note */}
-        <div className="mt-4 text-center text-[11px] text-slate-500">
-          {pick('ClSend Relay • Mã hóa đầu cuối E2EE • Hoạt động đa nền tảng', 'ClSend Relay • End-to-End Encrypted E2EE • Cross-Platform', 'ClSend Relay • E2EE 端到端加密 • 多平台支持')}
+        {/* Footer info & quick links */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-slate-500 text-center">
+          <span>{pick('ClSend Relay · E2EE · Đa nền tảng', 'ClSend Relay · E2EE · Cross-Platform', 'ClSend Relay · E2EE · 多平台')}</span>
+          {onOpenRules && (
+            <>
+              <span className="text-slate-700">·</span>
+              <button
+                type="button"
+                onClick={onOpenRules}
+                className="inline-flex items-center gap-1 text-emerald-400/90 hover:text-emerald-300 font-medium cursor-pointer"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>{pick('Nội quy & Bảo mật', 'Rules & Privacy', '规则与隐私')}</span>
+              </button>
+            </>
+          )}
+          {onOpenBugsPage && (
+            <>
+              <span className="text-slate-700">·</span>
+              <button
+                type="button"
+                onClick={onOpenBugsPage}
+                className="inline-flex items-center gap-1 text-slate-400 hover:text-emerald-300 font-medium cursor-pointer"
+              >
+                <Bug className="w-3 h-3" />
+                <span>{pick('Báo lỗi & DEV', 'Bugs & DEV', '缺陷反馈')}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 

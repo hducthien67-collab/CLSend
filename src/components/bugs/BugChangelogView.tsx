@@ -40,16 +40,16 @@ export const BugChangelogView: React.FC<BugChangelogViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {changelogGroups.map(([version, items]) => (
-            <section key={version} className="space-y-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+            <section key={version} className="space-y-3 bg-[#101624] border border-slate-800/90 rounded-2xl p-4 sm:p-5">
               <div className="flex items-center gap-2.5">
                 <span className="font-mono font-bold text-sm text-emerald-400">{version}</span>
-                <span className="text-slate-600">·</span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
                 <span className="text-xs text-slate-400 tabular-nums">
                   {items.length} {pick('lỗi đã sửa', 'fixed issues', '项已修复')}
                 </span>
               </div>
 
-              <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl bg-slate-950/60 overflow-hidden">
+              <div className="divide-y divide-slate-800/80 border border-slate-800/80 rounded-xl bg-[#0a0f1a] overflow-hidden">
                 {items.map((item) => (
                   <div
                     key={item.id}

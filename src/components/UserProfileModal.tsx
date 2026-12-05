@@ -654,7 +654,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
 
         {/* Banner Area */}
         <div
-          className="h-26 w-full bg-cover bg-center relative rounded-t-2xl overflow-hidden"
+          className="h-36 sm:h-40 w-full bg-cover bg-center relative rounded-t-2xl overflow-hidden"
           style={{ background: 'linear-gradient(to right, #059669, #0d9488, #4f46e5)' }}
         >
           {mergedUser.bannerUrl && (
@@ -667,6 +667,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ user, anchor
               }}
             />
           )}
+          <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#1e1f22]/75 via-[#1e1f22]/25 to-transparent pointer-events-none" />
           {mergedUser.customBadgeText && (
             <div className="absolute top-3 right-12 z-10 px-2 py-0.5 bg-black/60 backdrop-blur-xs rounded-full border border-emerald-500/40 text-[10.5px] text-emerald-300 font-bold shadow-md max-w-[140px] truncate">
               {mergedUser.customBadgeText}

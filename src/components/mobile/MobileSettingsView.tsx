@@ -84,6 +84,7 @@ export interface MobileSettingsViewProps {
   onOpenAchievementsPage?: () => void;
   onOpenBugsPage?: () => void;
   onOpenQuickLogin?: () => void;
+  onActiveTabChange?: (tabSeg?: string) => void;
   basePage?: string;
   initialScreen?: string;
 }
@@ -133,6 +134,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   onOpenAchievementsPage,
   onOpenBugsPage,
   onOpenQuickLogin,
+  onActiveTabChange,
   basePage = 'send',
   initialScreen,
 }) => {
@@ -168,11 +170,23 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const [studioInitialSection, setStudioInitialSection] = useState<StudioSectionFilter>(() =>
     getInitialMobileStudioSection(initialScreen)
   );
+  const wasOpenRef = useRef(false);
+  const lastAppliedInitialScreenRef = useRef<string | undefined>(initialScreen);
+  const selfReportedTabRef = useRef<string | undefined>(undefined);
+
+  const getMobileTabSegment = (nextScreen: MobileSettingsScreen) =>
+    nextScreen === 'hub'
+      ? undefined
+      : nextScreen === 'profile_appearance'
+      ? 'profile-appearance'
+      : nextScreen;
 
   const syncMobileSettingsRoute = (nextScreen: MobileSettingsScreen) => {
     const base = basePage || 'send';
-    const segName = nextScreen === 'profile_appearance' ? 'profile-appearance' : nextScreen;
-    const segs = nextScreen === 'hub' ? [base, 'settings'] : [base, 'settings', segName];
+    const segName = getMobileTabSegment(nextScreen);
+    selfReportedTabRef.current = segName;
+    onActiveTabChange?.(segName);
+    const segs = !segName ? [base, 'settings'] : [base, 'settings', segName];
     pushPageRoute(segs);
   };
 
@@ -307,21 +321,25 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
-      setScreen(normalizeMobileSettingsScreen(initialScreen));
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const justOpened = !wasOpenRef.current;
+    const externalInitialChanged =
+      initialScreen !== lastAppliedInitialScreenRef.current &&
+      initialScreen !== selfReportedTabRef.current;
+
+    if (justOpened || externalInitialChanged) {
+      wasOpenRef.current = true;
+      lastAppliedInitialScreenRef.current = initialScreen;
+      const normalized = normalizeMobileSettingsScreen(initialScreen);
+      setScreen(normalized);
       setStudioInitialSection(getInitialMobileStudioSection(initialScreen));
-      setDeviceName(settings.deviceName);
-      setAvatarColor(settings.avatarColor);
-      setAutoAccept(settings.autoAccept);
-      setSoundEnabled(settings.soundEnabled);
-      setCustomBadgeText(settings.customBadgeText || pick('Thành viên ClSend', 'ClSend Member', 'ClSend 成员'));
-      setCustomBio(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed data transfer.', '随时准备高速收发数据。'));
-      setCustomAvatarUrl(settings.customAvatarUrl);
-      setCustomBannerUrl(settings.bannerUrl);
-      setViewMode(settings.viewMode || 'auto');
-      setEditDisplayName(userProfile?.displayName || currentUser?.displayName || '');
-      setLinkEmailInput(isLinkedEmail ? currentUser?.email || userProfile?.linkedEmail || '' : '');
-      setPhoneInput(currentLinkedPhone);
+      const tabSeg = getMobileTabSegment(normalized);
+      selfReportedTabRef.current = tabSeg;
+      onActiveTabChange?.(tabSeg);
       setLinkEmailError(null);
       setLinkEmailSuccess(null);
       setOtpServerNote(null);
@@ -338,6 +356,23 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       setShowLogoutAllConfirm(false);
       getPwaStorageEstimate().then(setStorageInfo).catch(() => {});
     }
+  }, [isOpen, initialScreen]);
+
+  // Keep local form fields synced with live settings/profile without kicking user off their active screen
+  useEffect(() => {
+    if (!isOpen) return;
+    setDeviceName(settings.deviceName);
+    setAvatarColor(settings.avatarColor);
+    setAutoAccept(settings.autoAccept);
+    setSoundEnabled(settings.soundEnabled);
+    setCustomBadgeText(settings.customBadgeText || pick('Thành viên ClSend', 'ClSend Member', 'ClSend 成员'));
+    setCustomBio(settings.customBio || pick('Sẵn sàng truyền nhận dữ liệu tốc độ cao.', 'Ready for high-speed data transfer.', '随时准备高速收发数据。'));
+    setCustomAvatarUrl(settings.customAvatarUrl);
+    setCustomBannerUrl(settings.bannerUrl);
+    setViewMode(settings.viewMode || 'auto');
+    setEditDisplayName(userProfile?.displayName || currentUser?.displayName || '');
+    setLinkEmailInput(isLinkedEmail ? currentUser?.email || userProfile?.linkedEmail || '' : '');
+    setPhoneInput(currentLinkedPhone);
   }, [isOpen, settings, currentUser, userProfile, isLinkedEmail, currentLinkedPhone]);
 
   const fetchSessions = async () => {
@@ -818,48 +853,59 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
           {/* ======================= HUB SCREEN ======================= */}
           {screen === 'hub' && (
             <>
-              {/* Profile Summary Card */}
+              {/* Profile Summary Card with Taller Mobile Cover Banner */}
               <button
                 type="button"
                 onClick={() => {
                   setStudioInitialSection('all');
                   navigateScreen('profile_appearance');
                 }}
-                className="w-full text-left rounded-3xl bg-slate-900/90 border border-slate-800 overflow-hidden shadow-lg active:scale-[0.99] transition-transform cursor-pointer"
+                className="w-full text-left rounded-3xl bg-slate-900/95 border border-slate-800/90 hover:border-emerald-500/40 overflow-hidden shadow-xl active:scale-[0.99] transition-all cursor-pointer group"
               >
                 <div
-                  className="h-14 w-full relative overflow-hidden opacity-90"
+                  className="h-32 sm:h-36 w-full relative overflow-hidden"
                   style={{
-                    background: 'linear-gradient(120deg, rgba(16,185,129,0.42), rgba(14,165,233,0.32))'
+                    background: 'linear-gradient(125deg, #047857 0%, #0f766e 50%, #1e293b 100%)'
                   }}
                 >
                   {customBannerUrl && (
                     <img
                       src={customBannerUrl}
                       alt={displayName}
-                      className="absolute inset-0 w-full h-full object-cover"
+                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                       onError={(e) => {
                         (e.target as HTMLElement).style.display = 'none';
                       }}
                     />
                   )}
+                  <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0f172a] via-[#0f172a]/50 to-transparent pointer-events-none" />
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+                    {customBadgeText ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 backdrop-blur-md border border-white/10 text-[11px] font-semibold text-emerald-300 truncate max-w-[70%]">
+                        {customBadgeText}
+                      </span>
+                    ) : <span />}
+                    <span className="px-2 py-1 rounded-lg bg-slate-950/70 backdrop-blur-md border border-white/10 text-[10px] font-semibold text-slate-200 shrink-0">
+                      {pick('Tùy chỉnh', 'Customize', '自定义')}
+                    </span>
+                  </div>
                 </div>
-                <div className="px-4 pb-4 pt-2 flex items-center justify-between gap-3 relative">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="px-4 pb-4 pt-1 flex items-end justify-between gap-3 relative bg-[#0f172a]">
+                  <div className="flex items-end gap-3.5 min-w-0">
                     <img
                       src={displayAvatar}
                       alt={displayName}
-                      className="w-14 h-14 -mt-7 rounded-full object-cover ring-4 ring-[#131926] bg-slate-800 shadow-md shrink-0"
+                      className="w-16 h-16 -mt-8 rounded-full object-cover ring-4 ring-[#0f172a] bg-slate-800 shadow-lg shrink-0 relative z-10"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 pb-0.5">
                       <div className="text-base font-bold text-white truncate">{displayName}</div>
                       <div className="text-xs text-slate-400 truncate font-mono mt-0.5">
-                        @{displayUsername} · {customBadgeText || 'ClSend'}
+                        @{displayUsername}
                       </div>
                     </div>
                   </div>
-                  <div className="min-w-[44px] min-h-[44px] flex items-center justify-end text-slate-400 shrink-0">
-                    <ChevronRight className="w-5 h-5" />
+                  <div className="min-w-[40px] min-h-[40px] rounded-xl bg-slate-800/70 flex items-center justify-center text-slate-300 shrink-0">
+                    <ChevronRight className="w-4 h-4" />
                   </div>
                 </div>
               </button>
@@ -1203,7 +1249,6 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onClose();
                         onOpenQuickLogin();
                       }}
                       className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
@@ -1254,14 +1299,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   <button
                     id="mobile-settings-achievements-btn"
                     type="button"
-                    onClick={() => {
-                      if (onOpenAchievementsPage) {
-                        onClose();
-                        onOpenAchievementsPage();
-                      } else {
-                        navigateScreen('achievements');
-                      }
-                    }}
+                    onClick={() => navigateScreen('achievements')}
                     className="w-full min-h-[60px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -1296,7 +1334,6 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     id="mobile-settings-bugs-btn"
                     type="button"
                     onClick={() => {
-                      onClose();
                       onOpenBugsPage();
                     }}
                     className="w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
@@ -1322,7 +1359,6 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onClose();
                       onOpenRules();
                     }}
                     className="w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
@@ -1343,9 +1379,11 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onClose();
                       if (onOpenDevPage) onOpenDevPage();
-                      else if (onOpenDevConsole) onOpenDevConsole();
+                      else if (onOpenDevConsole) {
+                        onClose();
+                        onOpenDevConsole();
+                      }
                     }}
                     className="w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
                   >
@@ -1370,7 +1408,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                   <button
                     id="mobile-settings-dev-mode-btn"
                     type="button"
-                    onClick={() => setScreen('developer')}
+                    onClick={() => navigateScreen('developer')}
                     className="w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-800/70 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -2180,10 +2218,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       <AccountSwitcherModal
         isOpen={isAccountSwitcherOpen}
         onClose={() => setIsAccountSwitcherOpen(false)}
-        onOpenQuickLoginApprover={onOpenQuickLogin ? () => {
-          onClose();
-          onOpenQuickLogin();
-        } : undefined}
+        onOpenQuickLoginApprover={onOpenQuickLogin}
       />
     </div>
   );

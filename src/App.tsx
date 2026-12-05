@@ -116,6 +116,19 @@ function MainApp() {
     const segs = getPageSegments();
     return segs[1] === 'sync' || segs[0] === 'quick-approve';
   });
+
+  type ReturnOrigin =
+    | { kind: 'main'; tab: 'send' | 'receive' | 'chat' | 'drive' }
+    | { kind: 'landing' }
+    | { kind: 'login' }
+    | { kind: 'settings'; baseTab: 'send' | 'receive' | 'chat' | 'drive'; settingsTab?: string }
+    | { kind: 'dev_console'; baseTab: 'send' | 'receive' | 'chat' | 'drive'; consoleTab?: string }
+    | { kind: 'bugs'; bugId?: string }
+    | { kind: 'rules' };
+
+  const returnOriginStackRef = useRef<ReturnOrigin[]>([]);
+  const [currentReturnOrigin, setCurrentReturnOrigin] = useState<ReturnOrigin | null>(null);
+  const activeSettingsTabRef = useRef<string | undefined>(settingsInitialTab);
   const [urlSyncCode, setUrlSyncCode] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -209,8 +222,11 @@ function MainApp() {
   const [isRulesPage, setIsRulesPage] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const seg0 = getPageSegments()[0] || '';
+      const segs = getPageSegments();
+      const seg0 = segs[0] || '';
+      const seg1 = segs[1] || '';
       const tab = params.get('tab');
+      if (seg0 === 'demo' && (seg1 === 'rules' || seg1 === 'terms')) return true;
       return seg0 === 'rules' || seg0 === 'terms' || seg0 === 'privacy' || seg0 === 'chinh-sach-bao-mat' || seg0 === 'dieu-khoan' || tab === 'rules' || tab === 'terms' || tab === 'privacy' || window.location.pathname === '/privacy' || window.location.hash === '#rules' || window.location.hash === '#terms' || window.location.hash === '#privacy';
     }
     return false;
@@ -238,15 +254,20 @@ function MainApp() {
   const [isBugsPage, setIsBugsPage] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const seg0 = getPageSegments()[0] || '';
+      const segs = getPageSegments();
+      const seg0 = segs[0] || '';
+      const seg1 = segs[1] || '';
       const tab = params.get('tab');
+      if (seg0 === 'demo' && seg1 !== 'rules' && seg1 !== 'terms') return true;
       return (
         seg0 === 'bugs' ||
         seg0 === 'feedback' ||
         tab === 'bugs' ||
         tab === 'feedback' ||
+        tab === 'demo' ||
         window.location.hash === '#bugs' ||
-        window.location.hash === '#feedback'
+        window.location.hash === '#feedback' ||
+        window.location.hash === '#demo'
       );
     }
     return false;
@@ -278,19 +299,38 @@ function MainApp() {
   // Track whether an unauthenticated visitor has clicked to open the AuthModal
   const [showAuthModal, setShowAuthModal] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab');
       const segs = getPageSegments();
       const seg0 = segs[0] || '';
-      return seg0 === 'login' || seg0 === 'auth' || seg0 === 'register' || seg0 === 'quick-login' || seg0 === 'quick-approve';
+      return (
+        seg0 === 'login' ||
+        seg0 === 'auth' ||
+        seg0 === 'register' ||
+        seg0 === 'quick-login' ||
+        seg0 === 'quick-approve' ||
+        tab === 'login' ||
+        tab === 'auth' ||
+        tab === 'register' ||
+        window.location.hash === '#login' ||
+        window.location.hash === '#register'
+      );
     }
     return false;
   });
 
-  // Normalize legacy ?page=login/quick or ?page=quick-login -> ?page=login
+  // Normalize legacy ?page=login/quick or ?page=demo/* -> official separate pages
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const segs = getPageSegments();
     if (segs[0] === 'quick-login' || (segs[0] === 'login' && segs[1] === 'quick')) {
       replacePageRoute(['login']);
+    } else if (segs[0] === 'demo') {
+      if (segs[1] === 'rules' || segs[1] === 'terms') {
+        replacePageRoute(['rules']);
+      } else {
+        replacePageRoute(['bugs']);
+      }
     }
   }, []);
 
@@ -324,6 +364,7 @@ function MainApp() {
         !isAchievementsPage &&
         !isBugsPage &&
         seg0 !== 'login' && 
+        seg0 !== 'register' &&
         seg0 !== 'quick-approve' &&
         seg0 !== 'auth' && 
         seg0 !== 'datastore' &&
@@ -336,7 +377,8 @@ function MainApp() {
         seg0 !== 'watch' &&
         seg0 !== 'achievements' &&
         seg0 !== 'bugs' &&
-        seg0 !== 'feedback'
+        seg0 !== 'feedback' &&
+        seg0 !== 'demo'
       ) {
         if (seg0 !== 'landing') {
           replacePageRoute(['landing']);
@@ -936,12 +978,6 @@ function MainApp() {
     setIsMandatoryRules(false);
   }, [currentUser?.uid]);
 
-  const handleOpenRulesManually = React.useCallback(() => {
-    setIsMandatoryRules(false);
-    pushPageRoute(['rules']);
-    setIsRulesPage(true);
-  }, []);
-
   // Keep standard crisp responsive sizing on TV and automatic high-DPI handling
   const isTv = settings?.deviceType === 'tv' || settings?.tvModeEnabled || isSmartTv();
 
@@ -993,9 +1029,190 @@ function MainApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isTv, isSettingsOpen, isDevConsoleOpen, isRulesOpen, isMandatoryRules]);
 
-  const handleTabChange = React.useCallback((tab: 'send' | 'receive' | 'chat' | 'drive') => {
+  const isSettingsOpenRef = useRef(isSettingsOpen);
+  isSettingsOpenRef.current = isSettingsOpen;
+  const isDevConsoleOpenRef = useRef(isDevConsoleOpen);
+  isDevConsoleOpenRef.current = isDevConsoleOpen;
+  const isBugsPageRef = useRef(isBugsPage);
+  isBugsPageRef.current = isBugsPage;
+  const isRulesPageRef = useRef(isRulesPage);
+  isRulesPageRef.current = isRulesPage;
+  const isLandingTabRef = useRef(isLandingTab);
+  isLandingTabRef.current = isLandingTab;
+  const showAuthModalRef = useRef(showAuthModal);
+  showAuthModalRef.current = showAuthModal;
+  const initialBugIdRef = useRef(initialBugId);
+  initialBugIdRef.current = initialBugId;
+  const devConsoleInitialTabRef = useRef(devConsoleInitialTab);
+  devConsoleInitialTabRef.current = devConsoleInitialTab;
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
+  const captureCurrentOrigin = React.useCallback((): ReturnOrigin => {
+    if (isBugsPageRef.current) {
+      return { kind: 'bugs', bugId: initialBugIdRef.current };
+    }
+    if (isRulesPageRef.current) {
+      return { kind: 'rules' };
+    }
+    if (isDevConsoleOpenRef.current) {
+      return {
+        kind: 'dev_console',
+        baseTab: activeTabRef.current,
+        consoleTab: devConsoleInitialTabRef.current,
+      };
+    }
+    if (isSettingsOpenRef.current) {
+      return {
+        kind: 'settings',
+        baseTab: activeTabRef.current,
+        settingsTab: activeSettingsTabRef.current,
+      };
+    }
+    if (!currentUserRef.current) {
+      if (isLandingTabRef.current) {
+        return { kind: 'landing' };
+      }
+      if (showAuthModalRef.current) {
+        return { kind: 'login' };
+      }
+      return { kind: 'landing' };
+    }
+    if (isLandingTabRef.current) {
+      return { kind: 'landing' };
+    }
+    return { kind: 'main', tab: activeTabRef.current };
+  }, []);
+
+  const pushReturnOrigin = React.useCallback((origin: ReturnOrigin) => {
+    returnOriginStackRef.current = [...returnOriginStackRef.current, origin];
+    setCurrentReturnOrigin(origin);
+  }, []);
+
+  const clearReturnOrigins = React.useCallback(() => {
+    returnOriginStackRef.current = [];
+    setCurrentReturnOrigin(null);
+  }, []);
+
+  const popReturnOrigin = React.useCallback(() => {
+    const stack = [...returnOriginStackRef.current];
+    const popped = stack.pop();
+    returnOriginStackRef.current = stack;
+    setCurrentReturnOrigin(stack[stack.length - 1] || null);
+
     setIsAchievementsPage(false);
     setIsBugsPage(false);
+    setIsRulesPage(false);
+    setIsDatastorePage(false);
+    setIsDesktopSyncOpen(false);
+
+    let target: ReturnOrigin =
+      popped ||
+      (currentUserRef.current
+        ? { kind: 'main', tab: activeTabRef.current }
+        : { kind: 'landing' });
+
+    if (
+      !currentUserRef.current &&
+      target.kind !== 'landing' &&
+      target.kind !== 'login' &&
+      target.kind !== 'bugs' &&
+      target.kind !== 'rules'
+    ) {
+      target = { kind: 'landing' };
+    }
+
+    if (target.kind === 'login') {
+      setIsSettingsOpen(false);
+      setIsDevConsoleOpen(false);
+      setIsLandingTab(false);
+      setShowAuthModal(true);
+      pushPageRoute(['login']);
+      return;
+    }
+
+    if (target.kind === 'landing') {
+      setIsSettingsOpen(false);
+      setIsDevConsoleOpen(false);
+      setShowAuthModal(false);
+      setIsLandingTab(true);
+      pushPageRoute(['landing']);
+      return;
+    }
+
+    if (target.kind === 'settings') {
+      setActiveTab(target.baseTab);
+      setIsLandingTab(false);
+      setIsDevConsoleOpen(false);
+      setSettingsInitialTab(target.settingsTab);
+      activeSettingsTabRef.current = target.settingsTab;
+      setIsSettingsOpen(true);
+      pushPageRoute(
+        target.settingsTab
+          ? [target.baseTab, 'settings', target.settingsTab]
+          : [target.baseTab, 'settings']
+      );
+      return;
+    }
+
+    if (target.kind === 'dev_console') {
+      setActiveTab(target.baseTab);
+      setIsLandingTab(false);
+      setIsSettingsOpen(false);
+      setDevConsoleInitialTab(target.consoleTab);
+      setIsDevConsoleOpen(true);
+      pushPageRoute(
+        target.consoleTab
+          ? [target.baseTab, 'dev-console', target.consoleTab]
+          : [target.baseTab, 'dev-console']
+      );
+      return;
+    }
+
+    if (target.kind === 'bugs') {
+      setIsLandingTab(false);
+      setIsSettingsOpen(false);
+      setIsDevConsoleOpen(false);
+      setInitialBugId(target.bugId);
+      setIsBugsPage(true);
+      pushPageRoute(target.bugId ? ['bugs', target.bugId] : ['bugs']);
+      return;
+    }
+
+    if (target.kind === 'rules') {
+      setIsLandingTab(false);
+      setIsSettingsOpen(false);
+      setIsDevConsoleOpen(false);
+      setIsRulesPage(true);
+      pushPageRoute(['rules']);
+      return;
+    }
+
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
+    setIsLandingTab(false);
+    setActiveTab(target.tab);
+    pushPageRoute([target.tab]);
+  }, []);
+
+  const handleOpenRulesManually = React.useCallback(() => {
+    pushReturnOrigin(captureCurrentOrigin());
+    setIsMandatoryRules(false);
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
+    setIsBugsPage(false);
+    setIsAchievementsPage(false);
+    setIsDatastorePage(false);
+    pushPageRoute(['rules']);
+    setIsRulesPage(true);
+  }, [captureCurrentOrigin, pushReturnOrigin]);
+
+  const handleTabChange = React.useCallback((tab: 'send' | 'receive' | 'chat' | 'drive') => {
+    clearReturnOrigins();
+    setIsAchievementsPage(false);
+    setIsBugsPage(false);
+    setIsRulesPage(false);
+    setIsDatastorePage(false);
     setIsSettingsOpen(false);
     setIsDevConsoleOpen(false);
     setIsDesktopModalOpen(false);
@@ -1003,10 +1220,12 @@ function MainApp() {
     queueMicrotask(() => {
       pushPageRoute([tab]);
     });
-  }, []);
+  }, [clearReturnOrigins]);
 
   const handleOpenSettings = React.useCallback(() => {
-    setSettingsInitialTab(undefined);
+    const initialTab = isMobileMode ? undefined : 'account';
+    activeSettingsTabRef.current = initialTab;
+    setSettingsInitialTab(initialTab);
     setIsSettingsOpen(true);
     pushPageRoute([activeTabRef.current, 'settings', isMobileMode ? '' : 'account'].filter(Boolean));
   }, [isMobileMode]);
@@ -1028,6 +1247,7 @@ function MainApp() {
   }, []);
 
   const handleOpenAchievementsPage = React.useCallback(() => {
+    pushReturnOrigin(captureCurrentOrigin());
     setIsSettingsOpen(false);
     setIsDevConsoleOpen(false);
     setIsDesktopModalOpen(false);
@@ -1037,9 +1257,10 @@ function MainApp() {
     setAchievementsCategory('all');
     setIsAchievementsPage(true);
     pushPageRoute(['achievements']);
-  }, []);
+  }, [captureCurrentOrigin, pushReturnOrigin]);
 
   const handleOpenBugsPage = React.useCallback((bugId?: string) => {
+    pushReturnOrigin(captureCurrentOrigin());
     setIsSettingsOpen(false);
     setIsDevConsoleOpen(false);
     setIsDesktopModalOpen(false);
@@ -1051,20 +1272,28 @@ function MainApp() {
     setInitialBugId(bugId);
     setIsBugsPage(true);
     pushPageRoute(bugId ? ['bugs', bugId] : ['bugs']);
-  }, []);
+  }, [captureCurrentOrigin, pushReturnOrigin]);
 
   const handleOpenDevPage = React.useCallback(() => {
+    pushReturnOrigin(captureCurrentOrigin());
+    setIsSettingsOpen(false);
+    setIsDevConsoleOpen(false);
     setIsBugsPage(false);
+    setIsRulesPage(false);
+    setIsAchievementsPage(false);
     pushPageRoute(['datastore']);
     setIsDatastorePage(true);
-  }, []);
+  }, [captureCurrentOrigin, pushReturnOrigin]);
 
   const handleOpenQuickLogin = React.useCallback(() => {
+    if (isSettingsOpenRef.current) {
+      pushReturnOrigin(captureCurrentOrigin());
+    }
     setIsSettingsOpen(false);
     setIsDevConsoleOpen(false);
     setIsDesktopSyncOpen(true);
     pushPageRoute([activeTabRef.current, 'sync']);
-  }, []);
+  }, [captureCurrentOrigin, pushReturnOrigin]);
 
   const handleCopyTransferNoticeText = React.useCallback((text: string) => {
     navigator.clipboard.writeText(text);
@@ -1089,6 +1318,7 @@ function MainApp() {
   // Keep route in sync with browser navigation (Back / Forward / Hash)
   useEffect(() => {
     const handlePopState = () => {
+      clearReturnOrigins();
       const params = new URLSearchParams(window.location.search);
       const segs = getPageSegments();
       const seg0 = segs[0] || '';
@@ -1103,13 +1333,18 @@ function MainApp() {
         window.location.hash === '#player' || window.location.hash === '#watch';
       setIsPlayerPage(nextIsPlayer);
 
-      if (seg0 === 'rules' || seg0 === 'terms' || seg0 === 'privacy' || seg0 === 'chinh-sach-bao-mat' || seg0 === 'dieu-khoan' || window.location.pathname === '/privacy' || window.location.hash === '#rules' || window.location.hash === '#terms' || window.location.hash === '#privacy') {
+      if (
+        seg0 === 'rules' || seg0 === 'terms' || seg0 === 'privacy' || seg0 === 'chinh-sach-bao-mat' || seg0 === 'dieu-khoan' ||
+        (seg0 === 'demo' && (seg1 === 'rules' || seg1 === 'terms')) ||
+        window.location.pathname === '/privacy' || window.location.hash === '#rules' || window.location.hash === '#terms' || window.location.hash === '#privacy'
+      ) {
         setIsRulesPage(true);
         setIsAchievementsPage(false);
         setIsBugsPage(false);
         setIsLandingTab(false);
         setShowAuthModal(false);
         setIsDatastorePage(false);
+        if (seg0 === 'demo') replacePageRoute(['rules']);
       } else if (seg0 === 'achievements') {
         setIsAchievementsPage(true);
         setAchievementsCategory(parseAchievementCategorySegment(seg1));
@@ -1119,23 +1354,38 @@ function MainApp() {
         setShowAuthModal(false);
         setIsDatastorePage(false);
         setIsSettingsOpen(false);
-      } else if (seg0 === 'bugs' || seg0 === 'feedback' || tabParam === 'bugs' || tabParam === 'feedback' || window.location.hash === '#bugs' || window.location.hash === '#feedback') {
+      } else if (
+        seg0 === 'bugs' || seg0 === 'feedback' || seg0 === 'demo' ||
+        tabParam === 'bugs' || tabParam === 'feedback' || tabParam === 'demo' ||
+        window.location.hash === '#bugs' || window.location.hash === '#feedback' || window.location.hash === '#demo'
+      ) {
         setIsBugsPage(true);
-        setInitialBugId(seg1 || undefined);
+        setInitialBugId(seg0 === 'demo' ? undefined : seg1 || undefined);
         setIsAchievementsPage(false);
         setIsRulesPage(false);
         setIsLandingTab(false);
         setShowAuthModal(false);
         setIsDatastorePage(false);
         setIsSettingsOpen(false);
-      } else if (seg0 === 'landing' || seg0 === 'intro' || window.location.hash === '#landing') {
+        if (seg0 === 'demo') replacePageRoute(['bugs']);
+      } else if (seg0 === 'landing' || seg0 === 'intro' || tabParam === 'landing' || window.location.hash === '#landing') {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
         setIsBugsPage(false);
         setIsLandingTab(true);
         setShowAuthModal(false);
         setIsDatastorePage(false);
-      } else if (seg0 === 'login' || seg0 === 'auth' || seg0 === 'register' || seg0 === 'quick-login') {
+      } else if (
+        seg0 === 'login' ||
+        seg0 === 'auth' ||
+        seg0 === 'register' ||
+        seg0 === 'quick-login' ||
+        tabParam === 'login' ||
+        tabParam === 'auth' ||
+        tabParam === 'register' ||
+        window.location.hash === '#login' ||
+        window.location.hash === '#register'
+      ) {
         setIsRulesPage(false);
         setIsAchievementsPage(false);
         setIsBugsPage(false);
@@ -1188,11 +1438,25 @@ function MainApp() {
       setIsStorageAvatarsModalOpen(seg1 === 'storage-avatars');
     };
 
+    const handleHashChange = () => {
+      const hash = window.location.hash || '';
+      // Ignore in-page anchor jumps inside legal/document pages so ReturnOrigin & modal state stay intact
+      if (
+        hash === '#privacy-policy' ||
+        hash === '#terms-rules' ||
+        hash.startsWith('#article-') ||
+        hash.startsWith('#clause-')
+      ) {
+        return;
+      }
+      handlePopState();
+    };
+
     window.addEventListener('popstate', handlePopState);
-    window.addEventListener('hashchange', handlePopState);
+    window.addEventListener('hashchange', handleHashChange);
     return () => {
       window.removeEventListener('popstate', handlePopState);
-      window.removeEventListener('hashchange', handlePopState);
+      window.removeEventListener('hashchange', handleHashChange);
     };
   }, []);
 
@@ -1320,6 +1584,47 @@ function MainApp() {
     };
   }, [currentUser?.uid, userProfile?.displayName, settings?.deviceName, settings?.soundEnabled, settings?.autoAccept]);
 
+  const returnBackLabels = React.useMemo(() => {
+    if (!currentReturnOrigin) return null;
+    if (currentReturnOrigin.kind === 'settings') {
+      return {
+        full: pick('Quay lại Cài đặt', 'Back to Settings', '返回设置'),
+        short: pick('Quay lại', 'Back', '返回'),
+      };
+    }
+    if (currentReturnOrigin.kind === 'bugs') {
+      return {
+        full: pick('Quay lại Báo lỗi', 'Back to Bug Tracker', '返回缺陷反馈'),
+        short: pick('Quay lại', 'Back', '返回'),
+      };
+    }
+    if (currentReturnOrigin.kind === 'rules') {
+      return {
+        full: pick('Quay lại Điều khoản', 'Back to Terms', '返回条款'),
+        short: pick('Quay lại', 'Back', '返回'),
+      };
+    }
+    if (currentReturnOrigin.kind === 'dev_console') {
+      return {
+        full: pick('Quay lại DEV Console', 'Back to DEV Console', '返回控制台'),
+        short: pick('Quay lại', 'Back', '返回'),
+      };
+    }
+    if (currentReturnOrigin.kind === 'landing') {
+      return {
+        full: pick('Quay lại Trang chủ', 'Back to Home', '返回首页'),
+        short: pick('Quay lại', 'Back', '返回'),
+      };
+    }
+    if (currentReturnOrigin.kind === 'login') {
+      return {
+        full: pick('Quay lại Đăng nhập', 'Back to Sign In', '返回登录'),
+        short: pick('Quay lại', 'Back', '返回'),
+      };
+    }
+    return null;
+  }, [currentReturnOrigin, currentLang]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-white">
@@ -1357,13 +1662,10 @@ function MainApp() {
           </p>
           <button
             type="button"
-            onClick={() => {
-              window.history.pushState(null, '', '/');
-              setIsDatastorePage(false);
-            }}
+            onClick={popReturnOrigin}
             className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition-all shadow-md active:scale-95"
           >
-            {pick('Quay lại ứng dụng CloudSend', 'Back to ClSend App', '返回 ClSend 应用')}
+            {returnBackLabels?.full || pick('Quay lại ứng dụng CloudSend', 'Back to ClSend App', '返回 ClSend 应用')}
           </button>
         </div>
       );
@@ -1372,10 +1674,8 @@ function MainApp() {
     // 3. Là DEV chính chủ -> Cho phép vào (tương thích 100% cả Mobile, Tablet, PC & TV)
     return (
       <DevDatastorePage
-        onBackToApp={() => {
-          window.history.pushState(null, '', '/');
-          setIsDatastorePage(false);
-        }}
+        backLabel={returnBackLabels?.full}
+        onBackToApp={popReturnOrigin}
       />
     );
   }
@@ -1407,15 +1707,8 @@ function MainApp() {
   if (isRulesPage) {
     return (
       <TermsOfServicePage
-        onBack={() => {
-          setIsRulesPage(false);
-          if (currentUser) {
-            pushPageRoute([activeTab]);
-          } else {
-            pushPageRoute(['landing']);
-            setIsLandingTab(true);
-          }
-        }}
+        backLabel={returnBackLabels?.full}
+        onBack={popReturnOrigin}
       />
     );
   }
@@ -1426,19 +1719,13 @@ function MainApp() {
       <React.Suspense fallback={<div className="min-h-screen bg-[#070b13] flex items-center justify-center text-white text-xs">{pick('Đang tải Thành tựu...', 'Loading Achievements...', '正在加载成就...')}</div>}>
         <AchievementsPage
           initialCategory={achievementsCategory}
+          backLabel={returnBackLabels?.full}
+          backLabelShort={returnBackLabels?.short}
           onCategoryChange={(cat) => {
             setAchievementsCategory(cat);
             pushPageRoute(cat === 'all' ? ['achievements'] : ['achievements', cat]);
           }}
-          onBack={() => {
-            setIsAchievementsPage(false);
-            if (currentUser) {
-              pushPageRoute([activeTab]);
-            } else {
-              pushPageRoute(['landing']);
-              setIsLandingTab(true);
-            }
-          }}
+          onBack={popReturnOrigin}
         />
       </React.Suspense>
     );
@@ -1450,20 +1737,10 @@ function MainApp() {
       <React.Suspense fallback={<div className="min-h-screen bg-[#070b13] flex items-center justify-center text-white text-xs">{pick('Đang tải Trung tâm Báo lỗi...', 'Loading Bug Tracker...', '正在加载缺陷反馈...')}</div>}>
         <BugFeedbackPage
           initialBugId={initialBugId}
-          onOpenRules={() => {
-            setIsBugsPage(false);
-            setIsRulesPage(true);
-            pushPageRoute(['rules']);
-          }}
-          onBack={() => {
-            setIsBugsPage(false);
-            if (currentUser) {
-              pushPageRoute([activeTab]);
-            } else {
-              pushPageRoute(['landing']);
-              setIsLandingTab(true);
-            }
-          }}
+          backLabel={returnBackLabels?.full}
+          backLabelShort={returnBackLabels?.short}
+          onOpenRules={handleOpenRulesManually}
+          onBack={popReturnOrigin}
         />
       </React.Suspense>
     );
@@ -1529,7 +1806,12 @@ function MainApp() {
   // Priority 2: If not signed in -> Prioritize Landing Page on Web, or AuthModal directly on Desktop / Nativefier / Tauri / PWA App
   if (!currentUser) {
     if (isInstalledApp) {
-      return <AuthModal />;
+      return (
+        <AuthModal
+          onOpenRules={handleOpenRulesManually}
+          onOpenBugsPage={() => handleOpenBugsPage()}
+        />
+      );
     }
 
     // On Web: Prioritize Landing Page for new / unauthenticated visitors
@@ -1590,6 +1872,8 @@ function MainApp() {
           setIsLandingTab(true);
           pushPageRoute(['landing']);
         }}
+        onOpenRules={handleOpenRulesManually}
+        onOpenBugsPage={() => handleOpenBugsPage()}
       />
     );
   }
@@ -1612,6 +1896,10 @@ function MainApp() {
           onOpenDevConsole={handleOpenDevConsole}
           onOpenDevPage={handleOpenDevPage}
           onOpenQuickLogin={handleOpenQuickLogin}
+          onSettingsTabChange={(tabSeg) => {
+            activeSettingsTabRef.current = tabSeg;
+            setSettingsInitialTab(tabSeg);
+          }}
           unreadMessagesCount={unreadMessagesCount}
           onResetUnreadChat={() => setUnreadMessagesCount(0)}
           onOpenInstall={() => {
@@ -1639,11 +1927,7 @@ function MainApp() {
             onClose={handleCloseDevConsole}
             basePage={activeTab}
             initialTab={devConsoleInitialTab}
-            onSwitchToStandalone={() => {
-              setIsDevConsoleOpen(false);
-              pushPageRoute(['datastore']);
-              setIsDatastorePage(true);
-            }}
+            onSwitchToStandalone={handleOpenDevPage}
           />
         )}
 
@@ -1699,8 +1983,12 @@ function MainApp() {
             <DesktopSyncModal
               isOpen={isDesktopSyncOpen}
               onClose={() => {
-                setIsDesktopSyncOpen(false);
-                pushPageRoute([activeTab]);
+                if (returnOriginStackRef.current.length > 0) {
+                  popReturnOrigin();
+                } else {
+                  setIsDesktopSyncOpen(false);
+                  pushPageRoute([activeTab]);
+                }
               }}
               initialCode={urlSyncCode}
               initialSessionId={urlSessionId}
@@ -1847,14 +2135,14 @@ function MainApp() {
           onClose={handleCloseSettings}
           onOpenRules={handleOpenRulesManually}
           onOpenDevConsole={handleOpenDevConsole}
-          onOpenDevPage={() => {
-            setIsSettingsOpen(false);
-            pushPageRoute(['datastore']);
-            setIsDatastorePage(true);
-          }}
+          onOpenDevPage={handleOpenDevPage}
           onOpenAchievementsPage={handleOpenAchievementsPage}
           onOpenBugsPage={() => handleOpenBugsPage()}
           onOpenQuickLogin={handleOpenQuickLogin}
+          onActiveTabChange={(tabSeg) => {
+            activeSettingsTabRef.current = tabSeg;
+            setSettingsInitialTab(tabSeg);
+          }}
           basePage={activeTab}
           initialTab={settingsInitialTab}
           showDataChannelAvatars={showDataChannelAvatars}
@@ -1879,11 +2167,7 @@ function MainApp() {
           onClose={handleCloseDevConsole}
           basePage={activeTab}
           initialTab={devConsoleInitialTab}
-          onSwitchToStandalone={() => {
-            setIsDevConsoleOpen(false);
-            pushPageRoute(['datastore']);
-            setIsDatastorePage(true);
-          }}
+          onSwitchToStandalone={handleOpenDevPage}
         />
       )}
 
@@ -1950,8 +2234,12 @@ function MainApp() {
           <DesktopSyncModal
             isOpen={isDesktopSyncOpen}
             onClose={() => {
-              setIsDesktopSyncOpen(false);
-              pushPageRoute([activeTab]);
+              if (returnOriginStackRef.current.length > 0) {
+                popReturnOrigin();
+              } else {
+                setIsDesktopSyncOpen(false);
+                pushPageRoute([activeTab]);
+              }
             }}
             initialCode={urlSyncCode}
             initialSessionId={urlSessionId}

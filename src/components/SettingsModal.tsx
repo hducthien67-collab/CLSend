@@ -11,7 +11,9 @@ import {
   Bell,
   Code2,
   Trophy,
-  Bug
+  Bug,
+  Scale,
+  Maximize2
 } from 'lucide-react';
 import { LoginSession } from './types';
 import { getDeviceTypeInfo, generateDefaultDeviceName } from '../utils/device';
@@ -51,6 +53,7 @@ interface SettingsModalProps {
   onOpenAchievementsPage?: () => void;
   onOpenBugsPage?: () => void;
   onOpenQuickLogin?: () => void;
+  onActiveTabChange?: (tabSeg?: string) => void;
   basePage?: string;
   initialTab?: string;
   showDataChannelAvatars?: boolean;
@@ -89,6 +92,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenAchievementsPage,
   onOpenBugsPage,
   onOpenQuickLogin,
+  onActiveTabChange,
   basePage = 'send',
   initialTab,
   forceMobileLayout = false,
@@ -140,25 +144,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { canAccessDevTab } = useLocalDevMode(isDev);
   const { blockedPeers, guardMode, setGuardMode, unblockPeer } = usePeerSafety();
 
+  const prevTabBeforeStudioRef = useRef<SettingsTab>('account');
+  const wasOpenRef = useRef(false);
+  const lastAppliedInitialTabRef = useRef<string | undefined>(initialTab);
+  const selfReportedTabRef = useRef<string | undefined>(undefined);
+
+  const getTabSegment = (tab: SettingsTab) =>
+    tab === 'notifications'
+      ? 'security'
+      : tab === 'profile_appearance'
+      ? 'profile-appearance'
+      : tab;
+
   const syncSettingsRoute = (tab: SettingsTab) => {
-    const tabSeg =
-      tab === 'notifications'
-        ? 'security'
-        : tab === 'profile_appearance'
-        ? 'profile-appearance'
-        : tab;
+    const tabSeg = getTabSegment(tab);
+    selfReportedTabRef.current = tabSeg;
+    onActiveTabChange?.(tabSeg);
     pushPageRoute([basePage || 'send', 'settings', tabSeg]);
   };
 
   const handleSelectSettingsTab = (tab: SettingsTab) => {
+    if (tab === 'profile_appearance' && activeTab !== 'profile_appearance') {
+      prevTabBeforeStudioRef.current = activeTab;
+    }
     setActiveTab(tab);
     syncSettingsRoute(tab);
   };
 
   useEffect(() => {
-    if (isOpen && initialTab) {
-      setActiveTab(normalizeDesktopSettingsTab(initialTab));
-      setStudioInitialSection(getInitialStudioSection(initialTab));
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const justOpened = !wasOpenRef.current;
+    const externalTabChanged =
+      Boolean(initialTab) &&
+      initialTab !== lastAppliedInitialTabRef.current &&
+      initialTab !== selfReportedTabRef.current;
+
+    if (justOpened || externalTabChanged) {
+      wasOpenRef.current = true;
+      lastAppliedInitialTabRef.current = initialTab;
+      if (initialTab) {
+        const normalized = normalizeDesktopSettingsTab(initialTab);
+        setActiveTab(normalized);
+        setStudioInitialSection(getInitialStudioSection(initialTab));
+        if (!forceMobileLayout && !isSmallScreen) {
+          const seg = getTabSegment(normalized);
+          selfReportedTabRef.current = seg;
+          onActiveTabChange?.(seg);
+        }
+      } else if (!forceMobileLayout && !isSmallScreen) {
+        const seg = getTabSegment(activeTab);
+        selfReportedTabRef.current = seg;
+        onActiveTabChange?.(seg);
+      }
     }
   }, [isOpen, initialTab]);
 
@@ -666,6 +706,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onOpenAchievementsPage={onOpenAchievementsPage}
         onOpenBugsPage={onOpenBugsPage}
         onOpenQuickLogin={onOpenQuickLogin}
+        onActiveTabChange={onActiveTabChange}
         basePage={basePage}
         initialScreen={initialTab}
       />
@@ -681,7 +722,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <ProfileAppearanceStudio
         currentLang={currentLang}
         initialSection={studioInitialSection}
-        onBack={() => handleSelectSettingsTab('account')}
+        onBack={() => handleSelectSettingsTab(prevTabBeforeStudioRef.current)}
         onCloseAll={onClose}
         onSave={handleSave}
         isSaving={isSaving}
@@ -839,14 +880,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 id="settings-tab-achievements"
                 type="button"
-                onClick={() => {
-                  if (onOpenAchievementsPage) {
-                    onClose();
-                    onOpenAchievementsPage();
-                  } else {
-                    handleSelectSettingsTab('achievements');
-                  }
-                }}
+                onClick={() => handleSelectSettingsTab('achievements')}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'achievements'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
@@ -869,7 +903,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   id="settings-tab-bugs"
                   type="button"
                   onClick={() => {
-                    onClose();
                     onOpenBugsPage();
                   }}
                   className="w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800/60 hover:text-emerald-300 transition-colors text-left cursor-pointer"
@@ -877,6 +910,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Bug className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="truncate">{pick('Báo lỗi & Phản hồi DEV', 'Bug Tracker & DEV', '缺陷反馈')}</span>
+                  </div>
+                </button>
+              )}
+
+              {onOpenRules && (
+                <button
+                  id="settings-tab-rules"
+                  type="button"
+                  onClick={() => {
+                    onOpenRules();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800/60 hover:text-emerald-300 transition-colors text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Scale className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="truncate">{pick('Xem Nội Quy & Điều Khoản', 'Rules & Terms', '社区规范与条款')}</span>
                   </div>
                 </button>
               )}
@@ -1021,10 +1070,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onLogoutSession={handleLogoutSession}
               onDirectLogout={handleDirectLogout}
               onOpenSwitchAccount={() => setIsAccountSwitcherOpen(true)}
-              onOpenQuickLogin={onOpenQuickLogin ? () => {
-                onClose();
-                onOpenQuickLogin();
-              } : undefined}
+              onOpenQuickLogin={onOpenQuickLogin}
               formatSessionTime={formatSessionTime}
               t={t}
               pick={pick}
@@ -1033,7 +1079,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* TAB 4: 100 THÀNH TỰU CLSEND */}
           {activeTab === 'achievements' && (
-            <AchievementsShowcase />
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
+              {onOpenAchievementsPage && (
+                <button
+                  type="button"
+                  onClick={onOpenAchievementsPage}
+                  className="absolute top-3 right-28 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-emerald-300 transition-colors cursor-pointer"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>{pick('Toàn màn hình', 'Full view', '全屏查看')}</span>
+                </button>
+              )}
+              <AchievementsShowcase />
+            </div>
           )}
 
           {/* TAB 5 (ẨN): CHẾ ĐỘ NHÀ PHÁT TRIỂN CỤC BỘ */}
@@ -1051,10 +1109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <AccountSwitcherModal
         isOpen={isAccountSwitcherOpen}
         onClose={() => setIsAccountSwitcherOpen(false)}
-        onOpenQuickLoginApprover={onOpenQuickLogin ? () => {
-          onClose();
-          onOpenQuickLogin();
-        } : undefined}
+        onOpenQuickLoginApprover={onOpenQuickLogin}
       />
     </div>
   );

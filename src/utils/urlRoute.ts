@@ -1,7 +1,7 @@
 export function getPageSegments(): string[] {
   if (typeof window === 'undefined') return [];
   const params = new URLSearchParams(window.location.search);
-  const raw = params.get('page');
+  const raw = params.get('page') || params.get('/page');
   if (!raw) return [];
   return raw
     .split('/')

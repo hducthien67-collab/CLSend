@@ -56,6 +56,7 @@ import { BugChangelogView } from './bugs/BugChangelogView';
 import { BugDetailModal } from './bugs/BugDetailModal';
 import { BugCreateModal } from './bugs/BugCreateModal';
 import { getDemoBugReports } from './bugs/demoBugSamples';
+import { playDeleteSound } from '../utils/sound';
 
 interface BugFeedbackPageProps {
   onBack: () => void;
@@ -573,6 +574,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
   const handleDeleteBug = async (bug: BugReport) => {
     const canOwnerDelete = bug.reporterUid === actorUid;
     if (!effectiveDevMode && !canOwnerDelete) return;
+    playDeleteSound();
 
     if (isDemoSampleMode || bug.isDemoSeed || (!realIsDev && demoDevPreview && !canOwnerDelete)) {
       setDemoDeletedIds((prev) => ({ ...prev, [bug.id]: true }));
@@ -774,7 +776,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveView('tracker')}
-              className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`clsend-nav-item min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeView === 'tracker'
                   ? 'bg-emerald-500 text-slate-950 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -786,7 +788,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveView('changelog')}
-              className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`clsend-nav-item min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeView === 'changelog'
                   ? 'bg-emerald-500 text-slate-950 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -804,7 +806,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveView('tracker')}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`clsend-nav-item min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeView === 'tracker'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400'
@@ -815,7 +817,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveView('changelog')}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`clsend-nav-item min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 activeView === 'changelog'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400'
@@ -842,7 +844,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
                   setActiveView('tracker');
                   setStatusFilter(st.key);
                 }}
-                className={`min-h-[32px] px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`clsend-nav-item min-h-[32px] px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeView === 'tracker' && statusFilter === st.key
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45 font-semibold'
                     : 'bg-slate-950/70 text-slate-400 hover:text-slate-200 border-slate-800'
@@ -999,6 +1001,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
 
       {/* MAIN ISSUE TRACKER GRID */}
       <main className="flex-1 min-h-0 w-full overflow-y-auto px-3 sm:px-6 py-3.5 sm:py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div key={`${activeView}-${statusFilter}`} className="clsend-enter h-full">
         {activeView === 'tracker' ? (
           !isDemoSampleMode && !hasLoadedCloud ? (
             <div className="h-full min-h-[240px] flex flex-col items-center justify-center gap-2 text-slate-400">
@@ -1075,7 +1078,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
                   <article
                     key={bug.id}
                     onClick={() => openBugDetail(bug)}
-                    className="group bg-[#0e1422] sm:bg-[#101624] hover:bg-[#131b2c] border border-slate-800/90 hover:border-emerald-500/45 rounded-xl sm:rounded-2xl p-3 sm:p-4 cursor-pointer transition-colors"
+                    className="clsend-card-interactive group bg-[#0e1422] sm:bg-[#101624] hover:bg-[#131b2c] border border-slate-800/90 hover:border-emerald-500/45 rounded-xl sm:rounded-2xl p-3 sm:p-4 cursor-pointer transition-colors"
                   >
                     {/* OFFICIAL COMPACT MOBILE CARD (< sm) */}
                     <div className="flex sm:hidden items-start gap-2.5">
@@ -1263,6 +1266,7 @@ export const BugFeedbackPage: React.FC<BugFeedbackPageProps> = ({
             pick={pick}
           />
         )}
+        </div>
       </main>
 
       {selectedBug && (

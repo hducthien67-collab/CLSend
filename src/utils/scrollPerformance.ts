@@ -1,17 +1,20 @@
 import { LanguageCode, getLocaleTag } from '../context/LanguageContext';
 
 const scrollTimers = new WeakMap<HTMLElement, number>();
+const scrollingElements = new WeakSet<HTMLElement>();
 let bodyScrollTimer: number | null = null;
+let isBodyScrolling = false;
 
 /**
  * Zero-React-state scroll-activity toggle.
  * Adds `.is-scrolling` to the scrollable element and `document.body` while scrolling,
  * suppressing expensive hover hit-testing, CSS transitions, and background canvas/aurora repaints.
  */
-export function notifyScrolling(el: HTMLElement | null, idleDelayMs = 140): void {
+export function notifyScrolling(el: HTMLElement | null, idleDelayMs = 130): void {
   if (typeof document === 'undefined') return;
 
-  if (!document.body.classList.contains('is-scrolling')) {
+  if (!isBodyScrolling) {
+    isBodyScrolling = true;
     document.body.classList.add('is-scrolling');
   }
   if (bodyScrollTimer !== null) {
@@ -19,11 +22,13 @@ export function notifyScrolling(el: HTMLElement | null, idleDelayMs = 140): void
   }
   bodyScrollTimer = window.setTimeout(() => {
     bodyScrollTimer = null;
+    isBodyScrolling = false;
     document.body.classList.remove('is-scrolling');
   }, idleDelayMs);
 
   if (!el) return;
-  if (!el.classList.contains('is-scrolling')) {
+  if (!scrollingElements.has(el)) {
+    scrollingElements.add(el);
     el.classList.add('is-scrolling');
   }
   const existingTimer = scrollTimers.get(el);
@@ -32,6 +37,7 @@ export function notifyScrolling(el: HTMLElement | null, idleDelayMs = 140): void
   }
   const nextTimer = window.setTimeout(() => {
     scrollTimers.delete(el);
+    scrollingElements.delete(el);
     el.classList.remove('is-scrolling');
   }, idleDelayMs);
   scrollTimers.set(el, nextTimer);

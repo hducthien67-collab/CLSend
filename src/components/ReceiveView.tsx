@@ -59,7 +59,7 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
-import { playReceiveSound } from '../utils/sound';
+import { playReceiveSound, playDeleteSound } from '../utils/sound';
 import { isImageFile, isVideoFile } from '../utils/fileUpload';
 import { FileDocIcon, getDocumentTypeInfo } from './FileDocIcon';
 import { extractUrls, hasUrls, renderClickableText } from '../utils/textFormat';
@@ -281,6 +281,7 @@ const ReceiveViewComponent: React.FC = () => {
 
   // Handle Decline: Xóa ngay lập tức khỏi hệ thống khi người nhận từ chối
   const handleDecline = async (id: string) => {
+    playDeleteSound();
     setTransfers(prev => prev.filter(t => t.id !== id));
     showToast(pick('Đã từ chối và xóa tệp gửi đến.', 'Declined and removed incoming file.', '已拒绝并移除传入文件。'), 'info');
     try {
@@ -292,6 +293,7 @@ const ReceiveViewComponent: React.FC = () => {
 
   // Handle Delete Single
   const handleDelete = async (id: string) => {
+    playDeleteSound();
     setP2pTransfers(prev => prev.filter(t => t.id !== id));
     setTransfers(prev => prev.filter(t => t.id !== id));
     showToast(pick('Đã xóa mục khỏi lịch sử nhận.', 'Removed item from received history.', '已从接收记录中移除。'), 'info');
@@ -324,6 +326,7 @@ const ReceiveViewComponent: React.FC = () => {
   // Handle Clear All
   const handleClearAllTransfers = async () => {
     if (!currentUser || transfers.length === 0) return;
+    playDeleteSound();
     setIsClearingAll(true);
     setTransfers([]);
     try {
@@ -690,7 +693,7 @@ const ReceiveViewComponent: React.FC = () => {
       )}
 
       {/* Ready to Receive Header & Quick Controls (Single-Elevation, Zero Nested Card Clutter) */}
-      <div className="bg-slate-900/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+      <div className="clsend-enter bg-slate-900/95 border border-slate-800/90 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div
@@ -835,7 +838,7 @@ const ReceiveViewComponent: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('all')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`clsend-nav-item flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'all'
                   ? 'bg-emerald-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
@@ -848,7 +851,7 @@ const ReceiveViewComponent: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('files')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`clsend-nav-item flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'files'
                   ? 'bg-emerald-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
@@ -862,7 +865,7 @@ const ReceiveViewComponent: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('text')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`clsend-nav-item flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'text'
                   ? 'bg-teal-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
@@ -876,7 +879,7 @@ const ReceiveViewComponent: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSelectReceiveTab('saved_cloud')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              className={`clsend-nav-item flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                 activeTab === 'saved_cloud'
                   ? 'bg-sky-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-sky-300 hover:bg-slate-800/70'
@@ -891,7 +894,7 @@ const ReceiveViewComponent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleSelectReceiveTab('pending')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+                className={`clsend-nav-item flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
                   activeTab === 'pending'
                     ? 'bg-amber-500 text-slate-950 font-bold'
                     : 'text-amber-300 hover:bg-slate-800/70'
@@ -1001,6 +1004,7 @@ const ReceiveViewComponent: React.FC = () => {
         )}
 
         {/* Transfer Item List (Clean & Simplified) */}
+        <div key={activeTab} className="clsend-enter">
         {filteredTransfers.length === 0 ? (
           <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-10 sm:p-14 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-slate-800/80 text-slate-400 mx-auto flex items-center justify-center">
@@ -1017,7 +1021,7 @@ const ReceiveViewComponent: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredTransfers.map((item) => {
+            {filteredTransfers.map((item, itemIdx) => {
               const isPending = item.status === 'pending';
               const isDeclined = item.status === 'declined';
               const hasFile = !!(item.fileData || item.fileUrl);
@@ -1044,7 +1048,8 @@ const ReceiveViewComponent: React.FC = () => {
                 <div
                   key={item.id}
                   id={`transfer-item-${item.id}`}
-                  className={`bg-slate-900/95 border rounded-2xl p-4 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
+                  style={{ '--stagger-index': itemIdx } as React.CSSProperties}
+                  className={`clsend-enter-stagger clsend-card-interactive scroll-card-item bg-slate-900/95 border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
                     isUnsafeFile
                       ? 'border-rose-500/50 bg-rose-950/20'
                       : isPending
@@ -1330,6 +1335,7 @@ const ReceiveViewComponent: React.FC = () => {
             })}
           </div>
         )}
+        </div>
       </div>
 
       {/* Media Preview Modal (Image & Video) */}

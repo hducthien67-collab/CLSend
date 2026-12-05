@@ -4312,8 +4312,8 @@ Return strictly valid JSON:
       // Gmail SMTP credentials configuration
       const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
       const smtpPort = Number(process.env.SMTP_PORT) || 465;
-      const smtpUser = process.env.GMAIL_USER || process.env.SMTP_USER || 'clsendmailer@gmail.com';
-      const smtpPass = (process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS || 'camqrxtpaznfxxkz').replace(/\s+/g, '');
+      const smtpUser = process.env.GMAIL_USER || process.env.SMTP_USER || '';
+      const smtpPass = (process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS || '').replace(/\s+/g, '');
 
       let emailSentReal = false;
       let emailError: string | null = null;

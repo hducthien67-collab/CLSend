@@ -35,6 +35,7 @@ import {
   type FriendshipSnapshotState,
 } from '../../utils/friends';
 import { MemberMetaEntry } from './ChatMessageFeed';
+import { notifyScrolling } from '../../utils/scrollPerformance';
 
 interface ChatRoomSidebarProps {
   db: Firestore;
@@ -179,7 +180,7 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
               key={tabItem.id}
               type="button"
               onClick={() => onChangeSidebarFilter(tabItem.id)}
-              className={`py-1 px-1 rounded-md transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1 ${
+              className={`clsend-nav-item py-1 px-1 rounded-md transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1 ${
                 sidebarFilter === tabItem.id
                   ? 'bg-slate-800 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -197,7 +198,11 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
       </div>
 
       {/* Compact High-Density Room, Unified Search Actions & DM List */}
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+      <div
+        key={sidebarFilter}
+        onScroll={(e) => notifyScrolling(e.currentTarget)}
+        className="clsend-enter flex-1 overflow-y-auto p-1.5 space-y-1"
+      >
         {/* Unified Search Actions: Add Friend / DM Users */}
         {sidebarSearch.trim() && unifiedSearchUsers.length > 0 && (
             <div className="mb-1.5 p-1.5 rounded-xl bg-slate-900/85 border border-slate-800/90 space-y-1">
@@ -384,7 +389,7 @@ export const ChatRoomSidebar: React.FC<ChatRoomSidebarProps> = ({
                   onSelectRoom(room.id);
                   onSwitchToChatTab();
                 }}
-                className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors flex items-center gap-2.5 group cursor-pointer border ${
+                className={`clsend-card-interactive w-full text-left px-2.5 py-2 rounded-lg transition-colors flex items-center gap-2.5 group cursor-pointer border ${
                   isActive
                     ? 'bg-emerald-500/12 border-emerald-500/30 text-white'
                     : 'text-slate-300 hover:bg-slate-800/55 border-transparent'

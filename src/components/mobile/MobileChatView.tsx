@@ -59,7 +59,7 @@ import {
 import { uploadFileToServer, ensureReadableFileSnapshot, isImageFile, isVideoFile, isGifFile, generateImageThumbnail, compressImageForDirectTransfer, extractVideoModerationFrames, fileToBase64, createClientFallbackFileInfo } from '../../utils/fileUpload';
 import { formatFileSize } from '../../utils/device';
 import { wrapSecureBase64Message, unwrapSecureBase64Message } from '../../utils/base64Security';
-import { playSendSound, playReceiveSound, playShieldAlertSound } from '../../utils/sound';
+import { playSendSound, playChatSendSound, playChatReceiveSound, playReceiveSound, playDeleteSound, playShieldAlertSound } from '../../utils/sound';
 import { cleanFirestoreObject } from '../../utils/firestoreClean';
 import { censorProfanity, moderateUploadedImage, moderateUploadedVideo, deleteServerUploadedFile } from '../../utils/moderation';
 import { inspectFileSecurity } from '../../utils/fileSecurity';
@@ -994,7 +994,7 @@ export const MobileChatView: React.FC = () => {
 
           if (!isUnacceptedDirect) {
             if (soundEnabledRef.current) {
-              playReceiveSound();
+              playChatReceiveSound();
             }
             if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
               triggerIncomingChatMessageNotification(externalCount);
@@ -1531,7 +1531,7 @@ export const MobileChatView: React.FC = () => {
         : {}),
     };
 
-    if (settings?.soundEnabled) playSendSound();
+    if (settings?.soundEnabled) playChatSendSound();
     setRecentMessages((prev) => [...prev.filter((m) => m.id !== tempId), basePayload as ChatMessage]);
     requestAnimationFrame(() => scrollToBottom(true));
 
@@ -1728,7 +1728,7 @@ export const MobileChatView: React.FC = () => {
     }
 
     if (sentAny) {
-      if (settings?.soundEnabled) playSendSound();
+      if (settings?.soundEnabled) playChatSendSound();
       scrollToBottom(true);
     }
   };
@@ -1759,7 +1759,7 @@ export const MobileChatView: React.FC = () => {
       }
     }
 
-    if (settings?.soundEnabled) playSendSound();
+    if (settings?.soundEnabled) playChatSendSound();
 
     const isDev = isDevUser(currentUser.email);
     const myIsWebAdmin = !isDev && Boolean(userProfile?.isWebAdmin);
@@ -1876,6 +1876,7 @@ export const MobileChatView: React.FC = () => {
   };
 
   const handleDeleteMessage = async (msgId: string) => {
+    playDeleteSound();
     setRecentMessages(prev => prev.filter(m => m.id !== msgId));
     setOlderMessages(prev => prev.filter(m => m.id !== msgId));
     removeCachedRoomMessage(activeRoomId, msgId);
@@ -2671,7 +2672,7 @@ export const MobileChatView: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div ref={feedContentRef} className={`space-y-1.5 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
+          <div key={activeRoomId} ref={feedContentRef} className={`clsend-enter space-y-1.5 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
             <MobileChatMessageFeed
               visibleMessages={visibleMessages}
               isLoadingOlder={isLoadingOlder}
@@ -2742,6 +2743,7 @@ export const MobileChatView: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                playDeleteSound();
                 attachments.forEach((att) => {
                   if (att.clientId) cancelledUploadClientIdsRef.current.add(att.clientId);
                 });
@@ -2796,6 +2798,7 @@ export const MobileChatView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      playDeleteSound();
                       if (att.clientId) cancelledUploadClientIdsRef.current.add(att.clientId);
                       setAttachments((prev) => prev.filter((_, i) => i !== idx));
                     }}

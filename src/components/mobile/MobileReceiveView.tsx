@@ -36,6 +36,7 @@ import { useLanguage, pickLang, getLocaleTag } from '../../context/LanguageConte
 import { openMediaInLargeViewer } from '../../utils/mediaViewerSession';
 import { inspectFileSecurity } from '../../utils/fileSecurity';
 import { usePeerSafety } from '../../utils/peerSafety';
+import { playDeleteSound } from '../../utils/sound';
 
 type MobileReceiveFilter = 'all' | 'files' | 'text';
 
@@ -225,6 +226,7 @@ export const MobileReceiveView: React.FC = () => {
   };
 
   const handleDeleteTransfer = async (id: string) => {
+    playDeleteSound();
     if (id.startsWith('p2p_')) {
       setP2pTransfers((prev) => prev.filter((item) => item.id !== id));
       showToast(pick('Đã xóa khỏi danh sách', 'Removed item', '已从列表中删除'));
@@ -239,6 +241,7 @@ export const MobileReceiveView: React.FC = () => {
   };
 
   const handleClearAll = async () => {
+    playDeleteSound();
     try {
       const promises = transfers.map((item) => deleteDoc(doc(db, 'transfers', item.id)));
       await Promise.all(promises);
@@ -260,7 +263,7 @@ export const MobileReceiveView: React.FC = () => {
       )}
 
       {/* Clean Mobile Header Card */}
-      <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800/90 space-y-3">
+      <div className="clsend-enter p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800/90 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
@@ -323,7 +326,7 @@ export const MobileReceiveView: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilter('all')}
-            className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+            className={`clsend-nav-item min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
               filter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -332,7 +335,7 @@ export const MobileReceiveView: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilter('files')}
-            className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+            className={`clsend-nav-item min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
               filter === 'files' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -341,7 +344,7 @@ export const MobileReceiveView: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilter('text')}
-            className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+            className={`clsend-nav-item min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
               filter === 'text' ? 'bg-teal-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -351,6 +354,7 @@ export const MobileReceiveView: React.FC = () => {
       </div>
 
       {/* Transfers List */}
+      <div key={filter} className="clsend-enter flex-1 flex flex-col">
       {filteredTransfers.length === 0 ? (
         <div className="flex-1 min-h-[220px] rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 flex flex-col items-center justify-center p-6 text-center space-y-2">
           <div className="w-11 h-11 rounded-2xl bg-slate-800/80 flex items-center justify-center text-slate-400">
@@ -361,7 +365,7 @@ export const MobileReceiveView: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-2.5 pb-2">
-          {filteredTransfers.map((item) => {
+          {filteredTransfers.map((item, itemIdx) => {
             const hasFile = Boolean(item.fileName || item.fileUrl || item.fileData);
             const isTextOnly = Boolean(item.textContent) && !hasFile;
             const isPending = item.status === 'pending';
@@ -409,7 +413,8 @@ export const MobileReceiveView: React.FC = () => {
             return (
               <div
                 key={item.id}
-                className={`p-3.5 rounded-2xl border transition-colors space-y-2.5 ${
+                style={{ '--stagger-index': itemIdx } as React.CSSProperties}
+                className={`clsend-enter-stagger clsend-card-interactive scroll-card-item p-3.5 rounded-2xl border space-y-2.5 ${
                   isUnsafeFile
                     ? 'bg-rose-950/25 border-rose-500/40'
                     : isPending
@@ -600,6 +605,7 @@ export const MobileReceiveView: React.FC = () => {
           })}
         </div>
       )}
+      </div>
 
       {/* Fullscreen Image Preview */}
       {previewImage && (

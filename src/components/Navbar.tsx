@@ -166,13 +166,13 @@ const NavbarComponent: React.FC<NavbarProps> = ({
               id="nav-send-tab"
               type="button"
               onClick={() => setActiveTab('send')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 transform-gpu active:scale-95 cursor-pointer ${
+              className={`group clsend-nav-item flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 transform-gpu cursor-pointer ${
                 activeTab === 'send'
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
               }`}
             >
-              <Send className="w-3.5 h-3.5" />
+              <Send className={`w-3.5 h-3.5 transition-transform duration-150 ${activeTab === 'send' ? 'scale-105' : 'group-hover:-translate-y-0.5'}`} />
               <span>{t('nav.send')}</span>
             </button>
 
@@ -180,13 +180,13 @@ const NavbarComponent: React.FC<NavbarProps> = ({
               id="nav-receive-tab"
               type="button"
               onClick={() => setActiveTab('receive')}
-              className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 transform-gpu active:scale-95 cursor-pointer ${
+              className={`group clsend-nav-item relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 transform-gpu cursor-pointer ${
                 activeTab === 'receive'
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
               }`}
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className={`w-3.5 h-3.5 transition-transform duration-150 ${activeTab === 'receive' ? 'scale-105' : 'group-hover:translate-y-0.5'}`} />
               <span>{t('nav.receive')}</span>
               {incomingCount > 0 && (
                 <span className="w-4 h-4 rounded-full bg-emerald-500 text-slate-950 font-bold text-[10px] flex items-center justify-center animate-bounce">
@@ -202,14 +202,14 @@ const NavbarComponent: React.FC<NavbarProps> = ({
                 setActiveTab('chat');
                 onResetUnreadChat?.();
               }}
-              className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 transform-gpu active:scale-95 cursor-pointer ${
+              className={`group clsend-nav-item relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 transform-gpu cursor-pointer ${
                 activeTab === 'chat'
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
               }`}
             >
               <div className="relative">
-                <MessagesSquare className="w-3.5 h-3.5" />
+                <MessagesSquare className={`w-3.5 h-3.5 transition-transform duration-150 ${activeTab === 'chat' ? 'scale-105' : 'group-hover:scale-110'}`} />
                 {unreadMessagesCount > 0 && (
                   <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-slate-950 animate-pulse" />
                 )}
@@ -226,13 +226,13 @@ const NavbarComponent: React.FC<NavbarProps> = ({
               id="nav-drive-tab"
               type="button"
               onClick={() => setActiveTab('drive')}
-              className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 transform-gpu active:scale-95 cursor-pointer ${
+              className={`group clsend-nav-item relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 transform-gpu cursor-pointer ${
                 activeTab === 'drive'
-                  ? 'bg-emerald-600 text-white shadow-sm'
+                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
               }`}
             >
-              <Cloud className="w-3.5 h-3.5" />
+              <Cloud className={`w-3.5 h-3.5 transition-transform duration-150 ${activeTab === 'drive' ? 'scale-105' : 'group-hover:scale-110'}`} />
               <span>{t('nav.drive')}</span>
             </button>
           </nav>
@@ -366,12 +366,15 @@ const NavbarComponent: React.FC<NavbarProps> = ({
           {/* User Avatar with Dropdown Menu Popup */}
           <div className="relative">
             <div
+              role="button"
+              tabIndex={0}
               onClick={() => setIsAvatarMenuOpen(!isAvatarMenuOpen)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIsAvatarMenuOpen(!isAvatarMenuOpen); } }}
               title={pickLang(currentLang, "{name} - Nhấn để mở menu", "{name} - Click to open menu", "{name} - 点击打开菜单").replace(
                 '{name}',
                 userProfile?.displayName || currentUser?.displayName || pickLang(currentLang, 'Tài khoản', 'Account', '账号')
               )}
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-white text-xs font-bold cursor-pointer ring-2 ring-emerald-500/40 hover:ring-emerald-400 transition-all shadow-md overflow-hidden relative"
+              className="w-8 h-8 rounded-xl flex items-center justify-center text-white text-xs font-bold cursor-pointer ring-2 ring-emerald-500/40 hover:ring-emerald-400 hover:scale-105 transition-all shadow-md overflow-hidden relative"
               style={{ backgroundColor: settings.avatarColor }}
             >
               <span>

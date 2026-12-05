@@ -464,7 +464,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
     const next = !soundEnabled;
     setSoundEnabled(next);
     await updateSettings({ soundEnabled: next });
-    if (next) playReceiveSound();
+    if (next) playReceiveSound(true);
     showQuickToast(t('settings.save_success_toast'));
   };
 
@@ -840,7 +840,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
       )}
 
       {screen === 'achievements' ? (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden max-w-lg mx-auto w-full">
+        <div key="achievements" className="clsend-enter flex-1 min-h-0 flex flex-col overflow-hidden max-w-lg mx-auto w-full">
           <AchievementsShowcase compact />
         </div>
       ) : (
@@ -849,7 +849,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
         className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 space-y-5"
         style={{ paddingBottom: 'max(28px, calc(env(safe-area-inset-bottom, 0px) + 24px))' }}
       >
-        <div className="max-w-lg mx-auto w-full space-y-5">
+        <div key={screen} className="clsend-enter max-w-lg mx-auto w-full space-y-5">
           {/* ======================= HUB SCREEN ======================= */}
           {screen === 'hub' && (
             <>
@@ -1037,7 +1037,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => playReceiveSound()}
+                      onClick={() => playReceiveSound(true)}
                       className="min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white active:bg-slate-800 shrink-0 cursor-pointer"
                     >
                       {t('settings.test_sound', 'Thử')}

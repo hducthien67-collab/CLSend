@@ -47,7 +47,7 @@ import {
   ShieldAlert, 
 } from 'lucide-react';
 import { isDevUser } from './utils/devModeration';
-import { playReceiveSound } from './utils/sound';
+import { playReceiveSound, playChatReceiveSound, setSoundEffectsEnabled } from './utils/sound';
 import { formatFileSize, isSmartTv } from './utils/device';
 import { autoCalibrateAndApplyDpi } from './utils/dpi';
 import { setTabNotificationBadge, registerUnreadCountListener } from './utils/tabNotification';
@@ -70,6 +70,7 @@ import {
   IncomingTransferNotice,
 } from './components/app/FloatingNotifications';
 import { CustomCursorManager } from './components/CustomCursorManager';
+import { TouchFeedbackManager } from './components/TouchFeedbackManager';
 
 function MainApp() {
   const { currentUser, loading, settings, verifyEmailCodeAndLink, userProfile } = useAuth();
@@ -563,6 +564,32 @@ function MainApp() {
 
   const [incomingTransferNotice, setIncomingTransferNotice] = useState<IncomingTransferNotice | null>(null);
 
+  // Keep global Web Audio sound effects preference synchronized
+  useEffect(() => {
+    setSoundEffectsEnabled(settings?.soundEnabled ?? true);
+  }, [settings?.soundEnabled]);
+
+  // Prevent browser file navigation when dropping onto areas without an active dropzone
+  useEffect(() => {
+    const handleSafeWindowDragOver = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'none';
+      }
+    };
+    const handleSafeWindowDrop = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', handleSafeWindowDragOver);
+    window.addEventListener('drop', handleSafeWindowDrop);
+    return () => {
+      window.removeEventListener('dragover', handleSafeWindowDragOver);
+      window.removeEventListener('drop', handleSafeWindowDrop);
+    };
+  }, []);
+
   // Keep tab notification badge (Facebook green dot favicon + Discord (N) title) synchronized with unreadMessagesCount
   useEffect(() => {
     setTabNotificationBadge(unreadMessagesCount);
@@ -628,7 +655,7 @@ function MainApp() {
             if (!isViewingChat) {
               setUnreadMessagesCount((prev) => prev + 1);
               if (settings?.soundEnabled) {
-                playReceiveSound();
+                playChatReceiveSound();
               }
 
               const annTransPref = readChatUserPreferences(currentUser.uid).roomTranslationByRoom?.[PUBLIC_ANNOUNCEMENT_ROOM_ID];
@@ -834,7 +861,7 @@ function MainApp() {
                 if (!isViewingChat) {
                   setUnreadMessagesCount((prev) => prev + 1);
                   if (activeTabRef.current !== 'chat' && settings?.soundEnabled) {
-                    playReceiveSound();
+                    playChatReceiveSound();
                   }
 
                   const rawText = msg.text ? unwrapSecureBase64Message(msg.text) : '';
@@ -987,14 +1014,24 @@ function MainApp() {
     // Automatically calibrate DPI, high-density screen adjustments, and TV adaptations
     autoCalibrateAndApplyDpi();
 
+    let resizeTimer: number | null = null;
     const handleDpiChange = () => {
-      autoCalibrateAndApplyDpi();
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        autoCalibrateAndApplyDpi();
+      }, 120);
     };
 
-    window.addEventListener('resize', handleDpiChange);
-    window.addEventListener('orientationchange', handleDpiChange);
+    window.addEventListener('resize', handleDpiChange, { passive: true });
+    window.addEventListener('orientationchange', handleDpiChange, { passive: true });
 
     return () => {
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
       window.removeEventListener('resize', handleDpiChange);
       window.removeEventListener('orientationchange', handleDpiChange);
     };
@@ -2066,13 +2103,24 @@ function MainApp() {
                 contain: activeTab === 'send' ? 'layout paint' : 'strict',
                 contentVisibility: activeTab === 'send' ? 'visible' : 'hidden'
               }}
-              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 transition-opacity duration-100 ${
+              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 ${
                 activeTab === 'send' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                   : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
               }`}
             >
-              <SendView />
+              <SendView
+                isActive={
+                  activeTab === 'send' &&
+                  !isSettingsOpen &&
+                  !isRulesOpen &&
+                  !isDevConsoleOpen &&
+                  !isDesktopModalOpen &&
+                  !isDesktopSyncOpen &&
+                  !isStorageAvatarsModalOpen &&
+                  !isGoogleDisplayNameOpen
+                }
+              />
             </div>
           )}
 
@@ -2083,9 +2131,9 @@ function MainApp() {
                 contain: activeTab === 'receive' ? 'layout paint' : 'strict',
                 contentVisibility: activeTab === 'receive' ? 'visible' : 'hidden'
               }}
-              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 transition-opacity duration-100 ${
+              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 ${
                 activeTab === 'receive' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                   : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
               }`}
             >
@@ -2100,9 +2148,9 @@ function MainApp() {
                 contain: activeTab === 'drive' ? 'layout paint' : 'strict',
                 contentVisibility: activeTab === 'drive' ? 'visible' : 'hidden'
               }}
-              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 transition-opacity duration-100 ${
+              className={`w-full h-full flex flex-col overflow-y-auto smooth-scroll-pane pb-20 md:pb-6 ${
                 activeTab === 'drive' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                   : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
               }`}
             >
@@ -2116,9 +2164,9 @@ function MainApp() {
                 contain: activeTab === 'chat' ? 'layout paint' : 'strict',
                 contentVisibility: activeTab === 'chat' ? 'visible' : 'hidden'
               }}
-              className={`w-full h-full flex flex-col overflow-hidden pb-16 md:pb-0 transition-opacity duration-100 ${
+              className={`w-full h-full flex flex-col overflow-hidden pb-16 md:pb-0 ${
                 activeTab === 'chat' 
-                  ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                  ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                   : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
               }`}
             >
@@ -2262,6 +2310,7 @@ export default function App() {
       <AppHealthCheck>
         <AuthProvider>
           <CustomCursorManager />
+          <TouchFeedbackManager />
           <AchievementProvider>
             <React.Suspense fallback={
               <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 text-white">

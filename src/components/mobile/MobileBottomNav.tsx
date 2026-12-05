@@ -61,7 +61,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               type="button"
               onClick={() => onTabChange(item.id)}
               title={item.label}
-              className={`relative flex items-center justify-center flex-1 h-9 rounded-xl transition-all duration-150 active:scale-90 ${
+              className={`clsend-nav-item relative flex items-center justify-center flex-1 h-9 rounded-xl transition-all duration-150 ${
                 isActive
                   ? 'text-emerald-400'
                   : 'text-slate-400 hover:text-slate-200'
@@ -69,13 +69,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             >
               {/* Active Pill Highlight */}
               <div
-                className={`relative flex items-center justify-center w-10 h-7 rounded-full transition-all duration-200 ${
+                className={`relative flex items-center justify-center w-10 h-7 rounded-full transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   isActive
                     ? 'bg-emerald-500/20 text-emerald-400 scale-105 shadow-sm shadow-emerald-500/10'
-                    : 'bg-transparent'
+                    : 'bg-transparent scale-100'
                 }`}
               >
-                <IconComponent className={`w-4 h-4 transition-transform ${isActive ? 'stroke-[2.5]' : 'stroke-2'}`} />
+                <IconComponent className={`w-4 h-4 transition-transform duration-200 ${isActive ? 'stroke-[2.5] scale-110' : 'stroke-2'}`} />
 
                 {/* Badge Counter */}
                 {item.badge > 0 && (
@@ -93,9 +93,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           type="button"
           onClick={onOpenSettings}
           title={t('nav.mobile_settings', 'Cài đặt')}
-          className="flex items-center justify-center flex-1 h-9 rounded-xl text-slate-400 hover:text-slate-200 transition-all active:scale-95"
+          className="clsend-nav-item flex items-center justify-center flex-1 h-9 rounded-xl text-slate-400 hover:text-slate-200 transition-all"
         >
-          <div className="flex items-center justify-center w-10 h-7 rounded-full hover:bg-slate-800/60">
+          <div className="flex items-center justify-center w-10 h-7 rounded-full hover:bg-slate-800/60 transition-colors">
             <Settings className="w-4 h-4 stroke-2" />
           </div>
         </button>

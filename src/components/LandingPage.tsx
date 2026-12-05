@@ -201,20 +201,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Main Hero Area */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-12 flex items-center justify-center relative z-10">
-        <div className="w-full bg-[#0d1320]/95 rounded-2xl sm:rounded-3xl shadow-2xl shadow-black/70 border border-slate-800/90 hover:border-emerald-500/35 p-5 sm:p-9 lg:p-12 backdrop-blur-xl relative overflow-hidden transition-colors duration-300">
+        <div className="clsend-enter w-full bg-[#0d1320]/95 rounded-2xl sm:rounded-3xl shadow-2xl shadow-black/70 border border-slate-800/90 hover:border-emerald-500/35 p-5 sm:p-9 lg:p-12 backdrop-blur-xl relative overflow-hidden transition-colors duration-300">
           <div className="absolute -top-28 -left-28 w-72 h-72 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute -bottom-28 -right-28 w-72 h-72 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center relative z-10">
             {/* Left Column */}
             <div className="lg:col-span-6 xl:col-span-7 flex flex-col justify-center text-left min-w-0">
-              <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-emerald-400 font-semibold mb-2">
+              <p style={{ '--stagger-index': 1 } as React.CSSProperties} className="clsend-enter-stagger text-[11px] font-mono uppercase tracking-[0.14em] text-emerald-400 font-semibold mb-2">
                 {isMobile
                   ? pick('ClSend Mobile · Web & PWA', 'ClSend Mobile · Web & PWA', 'ClSend 移动版 · Web & PWA')
                   : pick('ClSend Relay · Web & Desktop PWA', 'ClSend Relay · Web & Desktop PWA', 'ClSend 中继 · Web 与桌面 PWA')}
               </p>
 
-              <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-extrabold text-white leading-[1.2] tracking-tight mb-3 [text-wrap:balance]">
+              <h1 style={{ '--stagger-index': 2 } as React.CSSProperties} className="clsend-enter-stagger text-2xl sm:text-3xl lg:text-[34px] font-extrabold text-white leading-[1.2] tracking-tight mb-3 [text-wrap:balance]">
                 {isMobile
                   ? pick(
                       'Truyền tệp & Chat đa thiết bị ngay trên trình duyệt',
@@ -228,7 +228,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     )}
               </h1>
 
-              <p className="text-xs sm:text-sm lg:text-base font-medium text-slate-300 leading-relaxed mb-5 sm:mb-7">
+              <p style={{ '--stagger-index': 3 } as React.CSSProperties} className="clsend-enter-stagger text-xs sm:text-sm lg:text-base font-medium text-slate-300 leading-relaxed mb-5 sm:mb-7">
                 {isMobile
                   ? pick(
                       'Dùng trực tiếp trên trình duyệt hoặc ghim thành ứng dụng Web (PWA) trên Android & iPhone chỉ với 1 chạm.',
@@ -244,7 +244,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               {/* Feature Checklist */}
               <ul className="space-y-3 mb-6 sm:mb-8 text-slate-200 text-xs sm:text-sm font-medium">
-                <li className="flex items-start gap-2.5">
+                <li style={{ '--stagger-index': 4 } as React.CSSProperties} className="clsend-enter-stagger flex items-start gap-2.5">
                   <span className="w-5 h-5 mt-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/35 flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                   </span>
@@ -257,7 +257,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </span>
                 </li>
 
-                <li className="flex items-start gap-2.5">
+                <li style={{ '--stagger-index': 5 } as React.CSSProperties} className="clsend-enter-stagger flex items-start gap-2.5">
                   <span className="w-5 h-5 mt-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/35 flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                   </span>
@@ -270,7 +270,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </span>
                 </li>
 
-                <li className="flex items-start gap-2.5">
+                <li style={{ '--stagger-index': 6 } as React.CSSProperties} className="clsend-enter-stagger flex items-start gap-2.5">
                   <span className="w-5 h-5 mt-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/35 flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                   </span>
@@ -356,7 +356,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             {/* Right Column: Laptop & Smartphone Preview Mockup (overflow-safe down to 320px) */}
-            <div className="lg:col-span-6 xl:col-span-5 flex items-center justify-center relative mt-2 lg:mt-0 select-none pointer-events-none overflow-hidden px-1">
+            <div style={{ '--stagger-index': 4 } as React.CSSProperties} className="clsend-enter-stagger lg:col-span-6 xl:col-span-5 flex items-center justify-center relative mt-2 lg:mt-0 select-none pointer-events-none overflow-hidden px-1">
               <div className="relative w-full max-w-[380px] aspect-[4/3] flex items-center justify-center mx-auto">
                 {/* Laptop Frame */}
                 <div className="w-[86%] max-w-[340px] flex flex-col items-center">

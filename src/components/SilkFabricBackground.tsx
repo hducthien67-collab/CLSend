@@ -129,14 +129,22 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
     let currentMouseX = targetMouseX;
     let currentMouseY = targetMouseY;
 
+    const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let isSystemReducedMotion = Boolean(reducedMotionQuery?.matches);
+
     const shouldPauseLoop = () =>
+      isSystemReducedMotion ||
       document.hidden ||
       document.body.classList.contains('modal-open') ||
       document.body.classList.contains('is-scrolling') ||
       document.documentElement.classList.contains('clsend-reduce-motion');
 
+    let lastMouseEventTs = 0;
     const handleMouseMove = (e: MouseEvent) => {
       if (shouldPauseLoop()) return;
+      const now = performance.now();
+      if (now - lastMouseEventTs < 32) return;
+      lastMouseEventTs = now;
       targetMouseX = e.clientX;
       targetMouseY = e.clientY;
     };
@@ -189,7 +197,8 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
 
     let time = 0;
     let lastTime = performance.now();
-    const minFrameInterval = 66; // ~15 FPS ambient motion using timer-paced RAF (0 idle main-thread spin)
+    const isNarrowViewport = width < 768;
+    const minFrameInterval = isNarrowViewport ? 48 : 33; // Smooth ~30 FPS desktop / ~20 FPS mobile with zero idle spin
 
     const cancelScheduled = () => {
       if (frameTimerId !== null) {
@@ -213,14 +222,7 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
       }, minFrameInterval);
     };
 
-    const render = (now: number) => {
-      animationFrameId = null;
-      if (isDisposed || shouldPauseLoop()) {
-        return;
-      }
-
-      const delta = Math.min(90, now - lastTime);
-      lastTime = now;
+    const drawFrame = (delta: number) => {
       time += delta;
 
       currentMouseX += (targetMouseX - currentMouseX) * 0.08;
@@ -326,7 +328,16 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
         }
         ctx.globalAlpha = 1.0;
       }
+    };
 
+    const render = (now: number) => {
+      animationFrameId = null;
+      if (isDisposed || shouldPauseLoop()) {
+        return;
+      }
+      const delta = Math.min(90, now - lastTime);
+      lastTime = now;
+      drawFrame(delta);
       scheduleNextFrame();
     };
 
@@ -341,13 +352,22 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
       }
     };
 
+    const handleReducedMotionChange = (e: MediaQueryListEvent) => {
+      isSystemReducedMotion = e.matches;
+      handleStateSync();
+    };
+
     document.addEventListener('visibilitychange', handleStateSync);
+    reducedMotionQuery?.addEventListener?.('change', handleReducedMotionChange);
     const classObserver = new MutationObserver(handleStateSync);
     classObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
     if (!shouldPauseLoop()) {
       animationFrameId = requestAnimationFrame(render);
+    } else {
+      // Draw one static ambient frame when reduced motion is enabled
+      drawFrame(0);
     }
 
     return () => {
@@ -355,6 +375,7 @@ export const SilkFabricBackgroundComponent: React.FC<SilkFabricBackgroundProps> 
       window.removeEventListener('resize', resizeCanvas);
       window.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('visibilitychange', handleStateSync);
+      reducedMotionQuery?.removeEventListener?.('change', handleReducedMotionChange);
       classObserver.disconnect();
       cancelScheduled();
     };

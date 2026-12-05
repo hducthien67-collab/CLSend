@@ -59,6 +59,7 @@ import { PersistentVideoPlayerModal } from './PersistentVideoPlayerModal';
 import { saveVideoToIndexedDB } from './AllInOneVideoPlayer';
 import { subscribeUserCloudFiles } from '../utils/cloudSync';
 import { ViewportModalPortal } from './ViewportModalPortal';
+import { playDeleteSound } from '../utils/sound';
 
 const CloudDriveViewComponent: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
@@ -707,6 +708,7 @@ const CloudDriveViewComponent: React.FC = () => {
 
   // Perform actual single file delete
   const performDeleteFile = async (file: CloudDriveFile) => {
+    playDeleteSound();
     try {
       // 1. Delete Firestore record
       await deleteDoc(doc(db, 'cloud_files', file.id));
@@ -760,6 +762,7 @@ const CloudDriveViewComponent: React.FC = () => {
   // Confirm bulk delete from modal
   const confirmBulkDelete = async () => {
     if (!bulkPendingDelete) return;
+    playDeleteSound();
     const { count, catLabel, targetFiles } = bulkPendingDelete;
     setBulkPendingDelete(null);
 
@@ -805,7 +808,7 @@ const CloudDriveViewComponent: React.FC = () => {
     <>
       <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Top Banner & Storage Bar */}
-      <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
+      <div className="clsend-enter bg-slate-900/95 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
@@ -951,7 +954,7 @@ const CloudDriveViewComponent: React.FC = () => {
           }
         }}
         onClick={() => fileInputRef.current?.click()}
-        className={`border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer ${
+        className={`clsend-enter clsend-card-interactive border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer ${
           dragOver
             ? 'border-emerald-400 bg-emerald-500/10 scale-[1.01]'
             : 'border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900/60'
@@ -985,7 +988,7 @@ const CloudDriveViewComponent: React.FC = () => {
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 border ${
+                className={`clsend-nav-item px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 border ${
                   isSelected
                     ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
                     : 'bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800/80 border-slate-800'
@@ -1053,6 +1056,7 @@ const CloudDriveViewComponent: React.FC = () => {
       </div>
 
       {/* Files Grid / List */}
+      <div key={selectedCategory} className="clsend-enter">
       {loading ? (
         <div className="py-20 text-center">
           <Loader2 className="w-8 h-8 text-emerald-400 animate-spin mx-auto mb-3" />
@@ -1109,11 +1113,12 @@ const CloudDriveViewComponent: React.FC = () => {
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {filteredFiles.map((file) => (
+          {filteredFiles.map((file, fileIdx) => (
             <div
               key={file.id}
               onClick={() => handleFileCardClick(file)}
-              className="scroll-card-item group bg-slate-900/90 border border-slate-800 hover:border-slate-700/80 hover:bg-slate-850/80 rounded-2xl p-4 transition-colors shadow-sm cursor-pointer flex flex-col justify-between"
+              style={{ '--stagger-index': Math.min(fileIdx, 10) } as React.CSSProperties}
+              className="scroll-card-item clsend-enter-stagger clsend-card-interactive group bg-slate-900/90 border border-slate-800 hover:border-slate-700/80 hover:bg-slate-850/80 rounded-2xl p-4 transition-colors shadow-sm cursor-pointer flex flex-col justify-between"
             >
               {/* Card Header & Preview Thumbnail */}
               <div>
@@ -1330,6 +1335,7 @@ const CloudDriveViewComponent: React.FC = () => {
         </div>
       </>
     )}
+      </div>
 
       {/* Preview Modal */}
       {previewFile && (() => {

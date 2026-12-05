@@ -135,9 +135,9 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
                   contain: activeTab === 'send' ? 'layout paint' : 'strict',
                   contentVisibility: activeTab === 'send' ? 'visible' : 'hidden'
                 }}
-                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane transition-opacity duration-100 ${
+                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane ${
                   activeTab === 'send' 
-                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                     : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
                 }`}
               >
@@ -152,9 +152,9 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
                   contain: activeTab === 'receive' ? 'layout paint' : 'strict',
                   contentVisibility: activeTab === 'receive' ? 'visible' : 'hidden'
                 }}
-                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane transition-opacity duration-100 ${
+                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane ${
                   activeTab === 'receive' 
-                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                     : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
                 }`}
               >
@@ -168,9 +168,9 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
                   contain: activeTab === 'chat' ? 'layout paint' : 'strict',
                   contentVisibility: activeTab === 'chat' ? 'visible' : 'hidden'
                 }}
-                className={`w-full h-full flex flex-col overflow-hidden transition-opacity duration-100 ${
+                className={`w-full h-full flex flex-col overflow-hidden ${
                   activeTab === 'chat' 
-                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                     : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
                 }`}
               >
@@ -185,9 +185,9 @@ export const MobileLayout: React.FC<MobileLayoutProps> = ({
                   contain: activeTab === 'drive' ? 'layout paint' : 'strict',
                   contentVisibility: activeTab === 'drive' ? 'visible' : 'hidden'
                 }}
-                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane transition-opacity duration-100 ${
+                className={`w-full h-full overflow-y-auto no-scrollbar smooth-scroll-pane ${
                   activeTab === 'drive' 
-                    ? 'relative z-10 opacity-100 pointer-events-auto visible' 
+                    ? 'relative z-10 opacity-100 pointer-events-auto visible clsend-tab-panel-active' 
                     : 'absolute inset-0 -z-10 opacity-0 pointer-events-none invisible'
                 }`}
               >

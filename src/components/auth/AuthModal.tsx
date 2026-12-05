@@ -403,7 +403,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         )}
 
         {/* Header with App Logo & Title */}
-        <div className="text-center mb-4 sm:mb-5 flex flex-col items-center">
+        <div className="clsend-enter text-center mb-4 sm:mb-5 flex flex-col items-center">
           <div className="relative group mb-2.5">
             <div className="absolute -inset-2 bg-gradient-to-br from-emerald-500/25 via-teal-500/15 to-emerald-600/25 rounded-3xl blur-lg opacity-70 group-hover:opacity-100 transition duration-500" />
             <div className="relative inline-flex items-center justify-center shadow-2xl rounded-2xl bg-slate-900 border border-emerald-500/35 p-1.5 transform group-hover:scale-105 transition-transform duration-300">
@@ -445,7 +445,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* ============================================================ */}
         {/* MAIN ACCOUNT SIGN-IN / REGISTER CARD                         */}
         {/* ============================================================ */}
-        <div className="w-full bg-slate-900/95 border border-slate-800/90 backdrop-blur-2xl rounded-3xl p-5 sm:p-7 shadow-2xl space-y-4">
+        <div className="clsend-modal-enter w-full bg-slate-900/95 border border-slate-800/90 backdrop-blur-2xl rounded-3xl p-5 sm:p-7 shadow-2xl space-y-4">
 
           {/* Error Message Alert */}
           {errorMsg && (
@@ -555,7 +555,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {/* Form Đăng Nhập */}
               {accountSubMode === 'login' && (
-                <form onSubmit={handleLoginSubmit} className="space-y-3.5">
+                <form key="auth-login-form" onSubmit={handleLoginSubmit} className="space-y-3.5 animate-tab-switch">
                   <div>
                     <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                       {pick('Tên tài khoản, Email hoặc SĐT', 'Username, Email or Phone', '用户名、邮箱或手机号')}
@@ -780,7 +780,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {/* Form Đăng Ký */}
               {accountSubMode === 'register' && (
-                <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                <form key="auth-register-form" onSubmit={handleRegisterSubmit} className="space-y-3 animate-tab-switch">
                   <div>
                     <label className="block text-xs font-semibold text-slate-200 mb-1">
                       {pick('Tên tài khoản mới', 'New username', '新用户名')}

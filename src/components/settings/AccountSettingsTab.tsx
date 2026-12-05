@@ -206,7 +206,7 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => playReceiveSound()}
+              onClick={() => playReceiveSound(true)}
               className="px-3 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
             >
               {pick('Thử chuông', 'Test sound', '试听')}
@@ -214,7 +214,10 @@ export const AccountSettingsTab: React.FC<AccountSettingsTabProps> = ({
             <input
               type="checkbox"
               checked={soundEnabled}
-              onChange={(e) => onChangeSoundEnabled(e.target.checked)}
+              onChange={(e) => {
+                onChangeSoundEnabled(e.target.checked);
+                if (e.target.checked) playReceiveSound(true);
+              }}
               className="w-4 h-4 rounded text-emerald-500 bg-slate-950 border-slate-700 cursor-pointer"
             />
           </div>

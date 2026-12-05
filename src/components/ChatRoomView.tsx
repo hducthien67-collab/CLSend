@@ -74,7 +74,7 @@ import {
   Bell
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
-import { playSendSound, playReceiveSound, playDestructSound, playShieldAlertSound } from '../utils/sound';
+import { playSendSound, playChatSendSound, playChatReceiveSound, playReceiveSound, playDestructSound, playDeleteSound, playShieldAlertSound } from '../utils/sound';
 import { censorProfanity, moderateUploadedImage, moderateUploadedVideo, deleteServerUploadedFile } from '../utils/moderation';
 import { inspectFileSecurity } from '../utils/fileSecurity';
 import { checkContentWithAI } from '../utils/aiModeration';
@@ -1254,7 +1254,7 @@ const ChatRoomViewComponent: React.FC = () => {
                 initialMessageIdsRef.current.add(change.doc.id);
                 if (
                   data.senderId !== currentUser.uid &&
-                  msgTime > roomMountTimeRef.current + 1500
+                  msgTime > roomMountTimeRef.current - 500
                 ) {
                   addedExternalCount += 1;
                   latestExternalMsg = { id: change.doc.id, ...data } as ChatMessage;
@@ -1325,7 +1325,7 @@ const ChatRoomViewComponent: React.FC = () => {
 
           if (!isUnacceptedDirect) {
             if (soundEnabledRef.current) {
-              playReceiveSound();
+              playChatReceiveSound();
             }
             if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
               triggerIncomingChatMessageNotification(addedExternalCount);
@@ -1881,6 +1881,7 @@ const ChatRoomViewComponent: React.FC = () => {
   };
 
   const handleRemoveAttachment = (indexToRemove: number) => {
+    playDeleteSound();
     setAttachments((prev) => {
       const target = prev[indexToRemove];
       if (target?.clientId) {
@@ -2081,7 +2082,7 @@ const ChatRoomViewComponent: React.FC = () => {
     }
 
     if (settings.soundEnabled) {
-      requestAnimationFrame(() => playSendSound());
+      requestAnimationFrame(() => playChatSendSound());
     }
 
     await yieldToMain();
@@ -2393,7 +2394,7 @@ const ChatRoomViewComponent: React.FC = () => {
     }
 
     if (settings.soundEnabled) {
-      requestAnimationFrame(() => playSendSound());
+      requestAnimationFrame(() => playChatSendSound());
     }
 
     const tempId = 'temp-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
@@ -2510,7 +2511,7 @@ const ChatRoomViewComponent: React.FC = () => {
         await deleteDoc(doc(db, 'rooms', activeRoomId, 'messages', messageId));
       }
 
-      playDestructSound();
+      playDeleteSound();
     } catch (err) {
       console.error('Delete message error:', err);
     }
@@ -3204,7 +3205,7 @@ const ChatRoomViewComponent: React.FC = () => {
           >
             {isActiveRoomWaitingDM && activeDmPeerUid ? (
               <div className="h-full min-h-[280px] flex items-center justify-center p-4">
-                <div className="w-full max-w-md rounded-3xl bg-slate-950/85 border border-slate-800 p-6 text-center space-y-4 shadow-xl">
+                <div className="clsend-modal-enter w-full max-w-md rounded-3xl bg-slate-950/85 border border-slate-800 p-6 text-center space-y-4 shadow-xl">
                   <div
                     className="w-16 h-16 mx-auto rounded-full flex items-center justify-center text-white font-bold text-xl border border-white/10 overflow-hidden"
                     style={{ backgroundColor: activeDmPeer?.avatarColor || '#10b981' }}
@@ -3260,7 +3261,7 @@ const ChatRoomViewComponent: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div ref={feedContentRef} className={`space-y-3 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
+              <div key={activeRoomId} ref={feedContentRef} className={`clsend-enter space-y-3 ${activeRoom?.blockExternalShare ? 'select-none' : ''}`}>
                 <ChatMessageFeed
                   visibleMessages={visibleMessages}
                   isLoadingOlder={isLoadingOlder}

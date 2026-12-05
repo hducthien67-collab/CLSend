@@ -60,7 +60,7 @@ import {
   Play
 } from 'lucide-react';
 import { formatFileSize } from '../utils/device';
-import { playSendSound } from '../utils/sound';
+import { playSendSound, playDeleteSound } from '../utils/sound';
 import { censorProfanity } from '../utils/moderation';
 import { extractUrls, hasUrls, renderClickableText } from '../utils/textFormat';
 import { 
@@ -109,7 +109,11 @@ export interface SendFileItem {
   isTeraBox?: boolean;
 }
 
-const SendViewComponent: React.FC = () => {
+interface SendViewProps {
+  isActive?: boolean;
+}
+
+const SendViewComponent: React.FC<SendViewProps> = ({ isActive = true }) => {
   const { currentUser, userProfile, settings, updatePresence } = useAuth();
   const { t, currentLang } = useLanguage();
   const pick = <T,>(vi: T, en: T, zh: T): T => pickLang(currentLang, vi, en, zh);
@@ -131,6 +135,7 @@ const SendViewComponent: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const sendRootRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -453,27 +458,60 @@ const SendViewComponent: React.FC = () => {
     return () => window.removeEventListener('paste', handleGlobalPaste);
   }, [currentLang]);
 
-  // Global drag & drop handler for the entire window
+  // Reset drag highlight immediately whenever Send tab becomes inactive
   useEffect(() => {
-    const isModalDropOpen = () =>
-      Boolean(
-        document.getElementById('settings-modal-card') ||
-          document.getElementById('mobile-settings-frame')
-      );
+    if (!isActive) {
+      setIsDragOver(false);
+    }
+  }, [isActive]);
 
-    const handleWindowDragOver = (e: DragEvent) => {
-      if (isModalDropOpen()) {
-        e.preventDefault();
-        return;
-      }
+  const hasDroppablePayload = (dt: DataTransfer | null | undefined) => {
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    const types = Array.from(dt.types || []);
+    return types.includes('Files') || types.includes('text/uri-list');
+  };
+
+  const hasBlockingModalOverlay = () =>
+    Boolean(
+      isCloudPickerOpen ||
+        isTextModalOpen ||
+        isUrlModalOpen ||
+        showQuickChoiceModal ||
+        document.querySelector(
+          '#settings-modal-card, #mobile-settings-frame, [role="dialog"], [aria-modal="true"], [data-modal-drop-boundary="true"]'
+        )
+    );
+
+  // Scoped drag & drop handler: strictly active ONLY inside the Send tab workspace when visible and unobstructed
+  useEffect(() => {
+    if (!isActive) return;
+    const rootEl = sendRootRef.current;
+    if (!rootEl) return;
+
+    const handleRootDragOver = (e: DragEvent) => {
+      if (hasBlockingModalOverlay()) return;
+      if (!hasDroppablePayload(e.dataTransfer)) return;
       e.preventDefault();
       e.stopPropagation();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
       setIsDragOver(true);
     };
 
-    const handleWindowDrop = (e: DragEvent) => {
-      if (isModalDropOpen()) {
-        e.preventDefault();
+    const handleRootDragLeave = (e: DragEvent) => {
+      const nextTarget = e.relatedTarget as Node | null;
+      if (nextTarget && rootEl.contains(nextTarget)) return;
+      setIsDragOver(false);
+    };
+
+    const handleRootDrop = (e: DragEvent) => {
+      if (hasBlockingModalOverlay()) {
+        setIsDragOver(false);
+        return;
+      }
+      if (!hasDroppablePayload(e.dataTransfer)) {
         setIsDragOver(false);
         return;
       }
@@ -483,23 +521,37 @@ const SendViewComponent: React.FC = () => {
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
         handleFilesAdded(e.dataTransfer.files);
         setMode('file');
-        setStatusMessage(pick(
-          '📂 Đã nhận {count} tệp kéo thả vào vùng gửi.',
-          '📂 Received {count} dropped file(s) in send area.',
-          '📂 已接收拖放到发送区的 {count} 个文件。'
-        ).replace('{count}', String(e.dataTransfer.files.length)));
+        setStatusMessage(
+          pick(
+            '📂 Đã nhận {count} tệp kéo thả vào vùng gửi.',
+            '📂 Received {count} dropped file(s) in send area.',
+            '📂 已接收拖放到发送区的 {count} 个文件。'
+          ).replace('{count}', String(e.dataTransfer.files.length))
+        );
         setTimeout(() => setStatusMessage(null), 3500);
+        return;
+      }
+      const droppedUrl =
+        e.dataTransfer?.getData('text/uri-list') || e.dataTransfer?.getData('text/plain');
+      if (droppedUrl && droppedUrl.trim().startsWith('http')) {
+        handleUrlAdded(droppedUrl.trim());
       }
     };
 
-    window.addEventListener('dragover', handleWindowDragOver);
-    window.addEventListener('drop', handleWindowDrop);
+    const handleDragReset = () => setIsDragOver(false);
+
+    rootEl.addEventListener('dragover', handleRootDragOver);
+    rootEl.addEventListener('dragleave', handleRootDragLeave);
+    rootEl.addEventListener('drop', handleRootDrop);
+    window.addEventListener('dragend', handleDragReset);
 
     return () => {
-      window.removeEventListener('dragover', handleWindowDragOver);
-      window.removeEventListener('drop', handleWindowDrop);
+      rootEl.removeEventListener('dragover', handleRootDragOver);
+      rootEl.removeEventListener('dragleave', handleRootDragLeave);
+      rootEl.removeEventListener('drop', handleRootDrop);
+      window.removeEventListener('dragend', handleDragReset);
     };
-  }, [currentLang]);
+  }, [isActive, currentLang, isCloudPickerOpen, isTextModalOpen, isUrlModalOpen, showQuickChoiceModal]);
 
   // Handle file addition (supports multiple files from local disk with strict security checks)
   const handleFilesAdded = async (fileList: FileList | File[]) => {
@@ -632,10 +684,12 @@ const SendViewComponent: React.FC = () => {
   };
 
   const handleRemoveFile = (index: number) => {
+    playDeleteSound();
     setSelectedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
   const handleClearAllFiles = () => {
+    playDeleteSound();
     setSelectedFiles([]);
     setFileThumbnails({});
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -644,17 +698,33 @@ const SendViewComponent: React.FC = () => {
   };
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (!isActive || hasBlockingModalOverlay()) return;
+    if (!hasDroppablePayload(e.dataTransfer)) return;
     e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
     setIsDragOver(true);
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
     e.preventDefault();
     setIsDragOver(false);
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (!isActive || hasBlockingModalOverlay()) {
+      setIsDragOver(false);
+      return;
+    }
+    if (!hasDroppablePayload(e.dataTransfer)) {
+      setIsDragOver(false);
+      return;
+    }
     e.preventDefault();
+    e.stopPropagation();
     setIsDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       handleFilesAdded(e.dataTransfer.files);
@@ -1213,6 +1283,7 @@ const SendViewComponent: React.FC = () => {
   };
 
   const handleDeleteSentItem = async (transferId: string) => {
+    playDeleteSound();
     try {
       await deleteDoc(doc(db, 'transfers', transferId));
     } catch (e) {
@@ -1416,9 +1487,12 @@ const SendViewComponent: React.FC = () => {
   };
 
   return (
-    <div className="w-full max-w-6xl 2xl:max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+    <div
+      ref={sendRootRef}
+      className="w-full max-w-6xl 2xl:max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5"
+    >
       {/* Compact Device Bar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="clsend-enter bg-slate-900 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div
             className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 overflow-hidden relative"
@@ -1466,7 +1540,7 @@ const SendViewComponent: React.FC = () => {
       </div>
 
       {/* Content Picker Card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div style={{ '--stagger-index': 1 } as React.CSSProperties} className="clsend-enter-stagger bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <div className="flex items-center justify-between gap-3 mb-3">
           <h2 className="text-sm font-bold text-white flex items-center gap-2">
             <UploadCloud className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1694,7 +1768,8 @@ const SendViewComponent: React.FC = () => {
                       return (
                         <div
                           key={`${file.name}_${file.size}_${idx}`}
-                          className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-left hover:border-slate-700 transition-all"
+                          style={{ '--stagger-index': idx } as React.CSSProperties}
+                          className="clsend-enter-stagger flex items-center justify-between gap-2.5 p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-left hover:border-slate-700 transition-all"
                         >
                           <div
                             onClick={(e) => {
@@ -1807,9 +1882,9 @@ const SendViewComponent: React.FC = () => {
                       e.stopPropagation();
                       fileInputRef.current?.click();
                     }}
-                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none"
+                    className="clsend-card-interactive min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none"
                   >
-                    <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <FileText className="w-5 h-5 text-emerald-400 shrink-0 transition-transform duration-150 group-hover:scale-110" />
                     <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
                       {t('send.file')}
                     </span>
@@ -1822,9 +1897,9 @@ const SendViewComponent: React.FC = () => {
                       e.stopPropagation();
                       folderInputRef.current?.click();
                     }}
-                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none"
+                    className="clsend-card-interactive min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none"
                   >
-                    <Folder className="w-5 h-5 text-amber-400 shrink-0" />
+                    <Folder className="w-5 h-5 text-amber-400 shrink-0 transition-transform duration-150 group-hover:scale-110" />
                     <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
                       {t('send.folder')}
                     </span>
@@ -1839,9 +1914,9 @@ const SendViewComponent: React.FC = () => {
                         handleOpenTextModal();
                       });
                     }}
-                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-sky-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
+                    className="clsend-card-interactive min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-sky-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:outline-none"
                   >
-                    <AlignLeft className="w-5 h-5 text-sky-400 shrink-0" />
+                    <AlignLeft className="w-5 h-5 text-sky-400 shrink-0 transition-transform duration-150 group-hover:scale-110" />
                     <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
                       {t('send.text')}
                     </span>
@@ -1856,9 +1931,9 @@ const SendViewComponent: React.FC = () => {
                         handlePasteAction();
                       });
                     }}
-                    className="min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-teal-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none transition-colors group focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:outline-none"
+                    className="clsend-card-interactive min-h-[68px] p-3 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-teal-500/50 flex items-center justify-center gap-2.5 cursor-pointer select-none group focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:outline-none"
                   >
-                    <Clipboard className="w-5 h-5 text-teal-400 shrink-0" />
+                    <Clipboard className="w-5 h-5 text-teal-400 shrink-0 transition-transform duration-150 group-hover:scale-110" />
                     <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
                       {t('send.paste')}
                     </span>
@@ -1923,7 +1998,7 @@ const SendViewComponent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPeerFilter('all')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`clsend-nav-item px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   peerFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -1932,7 +2007,7 @@ const SendViewComponent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPeerFilter('verified')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                className={`clsend-nav-item px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
                   peerFilter === 'verified' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -1943,7 +2018,7 @@ const SendViewComponent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPeerFilter('blocked')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                className={`clsend-nav-item px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
                   peerFilter === 'blocked' ? 'bg-rose-500/20 text-rose-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -1999,6 +2074,7 @@ const SendViewComponent: React.FC = () => {
         </div>
 
         {/* Blocked Peers Management Tab */}
+        <div key={peerFilter} className="clsend-enter">
         {peerFilter === 'blocked' ? (
           blockedPeers.length === 0 ? (
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center space-y-2">
@@ -2046,7 +2122,7 @@ const SendViewComponent: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {filteredDevices.map((device) => {
+            {filteredDevices.map((device, deviceIdx) => {
               const status = transferStatus[device.uid] || 'idle';
               const isSendingToThis = sendingTargetId === device.uid;
               const verified = isDeviceVerified(device);
@@ -2056,7 +2132,8 @@ const SendViewComponent: React.FC = () => {
                 <div
                   key={device.uid}
                   id={`peer-card-${device.uid}`}
-                  className="bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-4 transition-colors flex flex-col justify-between gap-3.5 group"
+                  style={{ '--stagger-index': deviceIdx } as React.CSSProperties}
+                  className="clsend-enter-stagger clsend-card-interactive bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-4 flex flex-col justify-between gap-3.5 group"
                 >
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex items-center gap-3 min-w-0">
@@ -2179,6 +2256,7 @@ const SendViewComponent: React.FC = () => {
             })}
           </div>
         )}
+        </div>
       </div>
 
       {/* Sent History (Compact rows) */}
@@ -2199,7 +2277,7 @@ const SendViewComponent: React.FC = () => {
               return (
                 <div
                   key={item.id}
-                  className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3"
+                  className="clsend-card-interactive bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {isImage ? (

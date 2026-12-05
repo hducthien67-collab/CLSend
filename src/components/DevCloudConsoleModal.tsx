@@ -705,7 +705,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectConsoleTab('users_audit')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
+            className={`clsend-nav-item flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
               activeTab === 'users_audit'
                 ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -718,7 +718,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectConsoleTab('rooms_feed')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
+            className={`clsend-nav-item flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
               activeTab === 'rooms_feed'
                 ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -731,7 +731,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
           <button
             type="button"
             onClick={() => handleSelectConsoleTab('bans_manager')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
+            className={`clsend-nav-item flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
               activeTab === 'bans_manager'
                 ? 'bg-rose-600 text-white shadow-md shadow-rose-600/30'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -744,7 +744,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
 
         {/* TAB 1: USERS AVATAR ROSTER & DEEP AI CONTENT AUDIT */}
         {activeTab === 'users_audit' && (
-          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-slate-950">
+          <div key="tab-users-audit" className="clsend-enter flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-slate-950">
             {/* View A: When NO user is selected OR on desktop left list */}
             <div className={`flex-1 min-h-0 flex flex-col ${selectedUser ? 'hidden md:flex md:w-80 md:flex-none border-r border-slate-800' : 'w-full'}`}>
               {/* Search & Filter Bar */}
@@ -1257,7 +1257,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
 
         {/* TAB 2: ROOMS RAW FEED AUDIT (Optional overview of chat rooms) */}
         {activeTab === 'rooms_feed' && (
-          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+          <div key="tab-rooms-feed" className="clsend-enter flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
             {/* Left rooms list */}
             <div className="w-full md:w-64 border-b md:border-b-0 md:border-r border-slate-800 bg-slate-900/40 p-3 overflow-y-auto shrink-0">
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center justify-between">
@@ -1364,7 +1364,7 @@ export const DevCloudConsoleModal: React.FC<DevCloudConsoleModalProps> = ({
 
         {/* TAB 3: BANNED & SANCTIONS MANAGER */}
         {activeTab === 'bans_manager' && (
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-slate-950">
+          <div key="tab-bans-manager" className="clsend-enter flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-slate-950">
             <div className="max-w-4xl mx-auto space-y-4">
               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-1">
                 <div className="font-bold flex items-center gap-1.5">

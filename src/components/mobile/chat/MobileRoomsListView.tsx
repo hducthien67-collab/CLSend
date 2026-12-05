@@ -179,7 +179,7 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
               key={tabItem.id}
               type="button"
               onClick={() => onChangeSidebarFilter(tabItem.id)}
-              className={`py-1 px-1 rounded-md transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1 ${
+              className={`clsend-nav-item py-1 px-1 rounded-md transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-1 ${
                 sidebarFilter === tabItem.id
                   ? 'bg-slate-800 text-white'
                   : 'text-slate-400 hover:text-slate-200'
@@ -197,7 +197,7 @@ export const MobileRoomsListView: React.FC<MobileRoomsListViewProps> = ({
       </div>
 
       {/* Rooms Scroll List & Unified Search Results */}
-      <div className="flex-1 overflow-y-auto no-scrollbar p-2 space-y-1.5">
+      <div key={sidebarFilter} className="clsend-enter flex-1 overflow-y-auto no-scrollbar p-2 space-y-1.5">
         {roomSearchQuery.trim() && unifiedSearchUsers.length > 0 && (
             <div className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5 mb-2">
               {unifiedSearchUsers.map((peer) => {

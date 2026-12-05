@@ -518,7 +518,7 @@ export const MobileSendView: React.FC = () => {
       )}
 
       {/* Compact Quick Action Grid */}
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="clsend-enter grid grid-cols-3 gap-1.5">
         <button
           type="button"
           onClick={() => {
@@ -527,7 +527,7 @@ export const MobileSendView: React.FC = () => {
             }
             cameraInputRef.current?.click();
           }}
-          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-emerald-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+          className="clsend-card-interactive min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-emerald-500/50 flex flex-col items-center justify-center gap-1"
         >
           <Camera className="w-4 h-4 text-emerald-400" />
           <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.camera')}</span>
@@ -536,7 +536,7 @@ export const MobileSendView: React.FC = () => {
         <button
           type="button"
           onClick={() => galleryInputRef.current?.click()}
-          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-sky-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+          className="clsend-card-interactive min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-sky-500/50 flex flex-col items-center justify-center gap-1"
         >
           <ImageIcon className="w-4 h-4 text-sky-400" />
           <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.gallery')}</span>
@@ -545,7 +545,7 @@ export const MobileSendView: React.FC = () => {
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-amber-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+          className="clsend-card-interactive min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-amber-500/50 flex flex-col items-center justify-center gap-1"
         >
           <FileText className="w-4 h-4 text-amber-400" />
           <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.file')}</span>
@@ -559,7 +559,7 @@ export const MobileSendView: React.FC = () => {
             }
             setIsTextSheetOpen(true);
           }}
-          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-sky-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+          className="clsend-card-interactive min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-sky-500/50 flex flex-col items-center justify-center gap-1"
         >
           <AlignLeft className="w-4 h-4 text-sky-400" />
           <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.text')}</span>
@@ -568,7 +568,7 @@ export const MobileSendView: React.FC = () => {
         <button
           type="button"
           onClick={() => handlePasteAndSend()}
-          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-teal-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+          className="clsend-card-interactive min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-teal-500/50 flex flex-col items-center justify-center gap-1"
         >
           <Clipboard className="w-4 h-4 text-teal-400" />
           <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.paste')}</span>
@@ -577,7 +577,7 @@ export const MobileSendView: React.FC = () => {
         <button
           type="button"
           onClick={() => setIsCloudPickerOpen(true)}
-          className="min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-indigo-500/50 flex flex-col items-center justify-center gap-1 active:scale-95 transition-transform"
+          className="clsend-card-interactive min-h-[58px] p-2 rounded-xl bg-slate-900 border border-slate-800 active:border-indigo-500/50 flex flex-col items-center justify-center gap-1"
         >
           <Cloud className="w-4 h-4 text-indigo-400" />
           <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">{t('send.cloud_pick')}</span>
@@ -670,7 +670,7 @@ export const MobileSendView: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2">
-            {filteredDevices.map((device) => {
+            {filteredDevices.map((device, deviceIdx) => {
               const devName = device.deviceName || device.displayName || pick('Thiết bị', 'Device', '设备');
               const verified = isDeviceVerified(device);
               const guest = isDeviceGuest(device);
@@ -678,11 +678,21 @@ export const MobileSendView: React.FC = () => {
               return (
                 <div
                   key={device.deviceId || device.uid}
+                  role="button"
+                  tabIndex={0}
+                  style={{ '--stagger-index': deviceIdx } as React.CSSProperties}
                   onClick={() => {
                     setSelectedTargetDevice(device);
                     setIsActionSheetOpen(true);
                   }}
-                  className="min-h-[64px] p-3 rounded-2xl bg-slate-900 border border-slate-800 active:border-emerald-500/50 flex items-center justify-between gap-2.5 active:scale-[0.99] transition-transform cursor-pointer"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedTargetDevice(device);
+                      setIsActionSheetOpen(true);
+                    }
+                  }}
+                  className="clsend-enter-stagger clsend-card-interactive min-h-[64px] p-3 rounded-2xl bg-slate-900 border border-slate-800 active:border-emerald-500/50 flex items-center justify-between gap-2.5 cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-11 h-11 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">

@@ -801,7 +801,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div 
         id="settings-modal-card"
         data-modal-drop-boundary="true"
-        className={`relative w-full ${activeTab === 'achievements' ? 'max-w-6xl' : 'max-w-5xl'} h-[86vh] min-h-[480px] md:min-h-[620px] max-h-[90vh] bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 flex flex-col md:flex-row overflow-hidden z-10`}
+        className={`clsend-modal-enter relative w-full ${activeTab === 'achievements' ? 'max-w-6xl' : 'max-w-5xl'} h-[86vh] min-h-[480px] md:min-h-[620px] max-h-[90vh] bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 flex flex-col md:flex-row overflow-hidden z-10`}
       >
         
         {/* NÚT THOÁT Ở TRÊN GÓC PHẢI */}
@@ -839,7 +839,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleSelectSettingsTab('account')}
-                className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
+                className={`clsend-nav-item w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'account'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
                     : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
@@ -856,7 +856,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setStudioInitialSection('all');
                   handleSelectSettingsTab('profile_appearance');
                 }}
-                className="w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer text-slate-300 hover:bg-slate-800/60 hover:text-white"
+                className="clsend-nav-item w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer text-slate-300 hover:bg-slate-800/60 hover:text-white"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Palette className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -867,7 +867,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleSelectSettingsTab('notifications')}
-                className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
+                className={`clsend-nav-item w-full flex items-center gap-2.5 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'notifications'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
                     : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
@@ -881,7 +881,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 id="settings-tab-achievements"
                 type="button"
                 onClick={() => handleSelectSettingsTab('achievements')}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
+                className={`clsend-nav-item w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                   activeTab === 'achievements'
                     ? 'bg-emerald-600 text-white shadow-sm font-bold'
                     : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
@@ -905,7 +905,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => {
                     onOpenBugsPage();
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800/60 hover:text-emerald-300 transition-colors text-left cursor-pointer"
+                  className="clsend-nav-item w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800/60 hover:text-emerald-300 transition-colors text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Bug className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -921,7 +921,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => {
                     onOpenRules();
                   }}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800/60 hover:text-emerald-300 transition-colors text-left cursor-pointer"
+                  className="clsend-nav-item w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800/60 hover:text-emerald-300 transition-colors text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Scale className="w-4 h-4 text-slate-400 shrink-0" />
@@ -935,7 +935,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   id="settings-tab-developer"
                   type="button"
                   onClick={() => handleSelectSettingsTab('developer')}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
+                  className={`clsend-nav-item w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-xs font-medium transition-colors text-left cursor-pointer ${
                     activeTab === 'developer'
                       ? 'bg-emerald-600 text-white shadow-sm font-bold'
                       : 'text-emerald-300/90 hover:bg-emerald-500/15 hover:text-emerald-200 border border-emerald-500/25'
@@ -976,7 +976,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </aside>
 
         {/* NỘI DUNG TƯƠNG ỨNG CỦA CÁC TAB PHÍA BÊN PHẢI */}
-        <main className={activeTab === 'achievements' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'flex-1 min-h-0 p-6 md:p-8 overflow-y-auto no-scrollbar space-y-5'}>
+        <main className={activeTab === 'achievements' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'flex-1 min-h-0 p-6 md:p-8 overflow-y-auto no-scrollbar'}>
+          <div key={activeTab} className={activeTab === 'achievements' ? 'flex-1 min-h-0 flex flex-col overflow-hidden animate-tab-switch' : 'animate-tab-switch space-y-5'}>
           
           {/* TAB 1: TÀI KHOẢN & THIẾT BỊ */}
           {activeTab === 'account' && (
@@ -1102,6 +1103,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           )}
 
+          </div>
         </main>
 
       </div>

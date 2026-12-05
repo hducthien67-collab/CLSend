@@ -52,6 +52,7 @@ import { PersistentVideoPlayerModal } from '../PersistentVideoPlayerModal';
 import { saveVideoToIndexedDB } from '../AllInOneVideoPlayer';
 import { storeFileBlobLocally } from '../../utils/idbStorage';
 import { subscribeUserCloudFiles } from '../../utils/cloudSync';
+import { playDeleteSound } from '../../utils/sound';
 
 export const MobileCloudView: React.FC = () => {
   const { currentUser, userProfile, settings } = useAuth();
@@ -259,6 +260,7 @@ export const MobileCloudView: React.FC = () => {
   };
 
   const handleDeleteFile = async (file: CloudDriveFile) => {
+    playDeleteSound();
     try {
       await deleteDoc(doc(db, 'cloud_files', file.id));
       const objectId =
@@ -342,7 +344,7 @@ export const MobileCloudView: React.FC = () => {
       )}
 
       {/* Top Cloud Storage Header */}
-      <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 shadow-sm space-y-2">
+      <div className="clsend-enter p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 shadow-sm space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
@@ -395,7 +397,7 @@ export const MobileCloudView: React.FC = () => {
             key={cat.id}
             type="button"
             onClick={() => setSelectedCategory(cat.id)}
-            className={`px-2.5 py-1 rounded-lg font-medium text-[11px] whitespace-nowrap transition-all ${
+            className={`clsend-nav-item px-2.5 py-1 rounded-lg font-medium text-[11px] whitespace-nowrap transition-all ${
               selectedCategory === cat.id
                 ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm'
                 : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -432,6 +434,7 @@ export const MobileCloudView: React.FC = () => {
       )}
 
       {/* File Grid (2-columns) */}
+      <div key={selectedCategory} className="clsend-enter flex-1 flex flex-col">
       {filteredFiles.length === 0 ? (
         <div className="flex-1 min-h-[160px] rounded-xl border border-dashed border-slate-800 bg-slate-900/30 flex flex-col items-center justify-center p-5 text-center space-y-1.5">
           <HardDrive className="w-7 h-7 text-slate-600" />
@@ -440,11 +443,12 @@ export const MobileCloudView: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2">
-          {filteredFiles.map((file) => (
+          {filteredFiles.map((file, fileIdx) => (
             <div
               key={file.id}
               onClick={() => handleMobileCardClick(file)}
-              className="scroll-card-item p-2 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-slate-700 flex flex-col justify-between space-y-1.5 shadow-sm active:scale-98 transition-colors cursor-pointer relative group"
+              style={{ '--stagger-index': Math.min(fileIdx, 10) } as React.CSSProperties}
+              className="scroll-card-item clsend-enter-stagger clsend-card-interactive p-2 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-slate-700 flex flex-col justify-between space-y-1.5 shadow-sm active:scale-98 transition-colors cursor-pointer relative group"
             >
               {/* Thumbnail */}
               <div className="w-full h-20 rounded-lg bg-slate-950 flex items-center justify-center overflow-hidden border border-slate-800 relative">
@@ -507,6 +511,7 @@ export const MobileCloudView: React.FC = () => {
           ))}
         </div>
       )}
+      </div>
 
       {/* Floating Action Button (FAB +) for Mobile Upload */}
       <button
@@ -533,7 +538,7 @@ export const MobileCloudView: React.FC = () => {
               setIsUploadSheetOpen(false);
               cameraInputRef.current?.click();
             }}
-            className="p-3.5 rounded-2xl bg-slate-800 border border-slate-700 flex flex-col items-center justify-center gap-2 active:scale-95 transition-all text-center"
+            className="clsend-card-interactive p-3.5 rounded-2xl bg-slate-800 border border-slate-700 flex flex-col items-center justify-center gap-2 active:scale-95 transition-all text-center"
           >
             <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
               <Camera className="w-5 h-5" />
@@ -547,7 +552,7 @@ export const MobileCloudView: React.FC = () => {
               setIsUploadSheetOpen(false);
               fileInputRef.current?.click();
             }}
-            className="p-3.5 rounded-2xl bg-slate-800 border border-slate-700 flex flex-col items-center justify-center gap-2 active:scale-95 transition-all text-center"
+            className="clsend-card-interactive p-3.5 rounded-2xl bg-slate-800 border border-slate-700 flex flex-col items-center justify-center gap-2 active:scale-95 transition-all text-center"
           >
             <div className="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center">
               <FolderPlus className="w-5 h-5" />

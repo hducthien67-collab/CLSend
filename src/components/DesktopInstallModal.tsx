@@ -212,7 +212,7 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
                   setInstallStatusMessage(null);
                   if (basePage) pushPageRoute([basePage, 'install', 'mobile']);
                 }}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold transition-all cursor-pointer ${
+                className={`clsend-nav-item flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold transition-all cursor-pointer ${
                   activeTab === 'mobile'
                     ? 'bg-emerald-600 text-white shadow-md'
                     : 'text-slate-400 hover:text-slate-200'
@@ -229,7 +229,7 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
                   setInstallStatusMessage(null);
                   if (basePage) pushPageRoute([basePage, 'install', 'pc']);
                 }}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold transition-all cursor-pointer ${
+                className={`clsend-nav-item flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-bold transition-all cursor-pointer ${
                   activeTab === 'pc'
                     ? 'bg-emerald-600 text-white shadow-md'
                     : 'text-slate-400 hover:text-slate-200'
@@ -255,7 +255,7 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
 
           {/* TAB 1: MOBILE */}
           {activeTab === 'mobile' && (
-            <div className="space-y-4">
+            <div key="install-mobile" className="clsend-enter space-y-4">
               {isMobile ? (
                 <>
                   <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-950/50 via-slate-900 to-slate-950 border border-emerald-500/40 space-y-3.5 shadow-xl">
@@ -380,7 +380,7 @@ export const DesktopInstallModal: React.FC<DesktopInstallModalProps> = ({
 
           {/* TAB 2: PC */}
           {activeTab === 'pc' && (
-            <div className="space-y-4">
+            <div key="install-pc" className="clsend-enter space-y-4">
               <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-950 border border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="space-y-1 text-center sm:text-left">
                   <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap sm:flex-nowrap">
